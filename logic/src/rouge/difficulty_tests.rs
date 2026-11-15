@@ -241,31 +241,33 @@ fn difficulty_one_is_a_deep_no_op_for_fight_and_extra_attributes() {
 }
 
 #[test]
-fn local_progression_is_bounded_monotonic_and_preserves_zero_step_baseline() {
+fn local_progression_uses_bounded_area_stage_and_extrapolates_high_difficulty() {
     let tables = tables();
     let mut first = profile(tables, 1, Encounter::MinorObstacle).unwrap();
-    apply_local_progression(&mut first, 0);
-    assert!(first.enemy_attributes.is_empty());
+    apply_local_progression(&mut first, 0, 0, false);
+    assert_eq!(first.enemy_attributes[&101], 232);
+    assert_eq!(first.enemy_attributes[&102], -150);
     let mut midway = profile(tables, 7, Encounter::MinorObstacle).unwrap();
-    apply_local_progression(&mut midway, 10);
-    assert_eq!(midway.enemy_attributes[&101], 250);
-    assert_eq!(midway.enemy_attributes[&102], 150); // configured difficulty only
+    apply_local_progression(&mut midway, 1, 2, false);
+    assert_eq!(midway.enemy_attributes[&101], 1207);
+    assert!(!midway.enemy_attributes.contains_key(&102));
     let mut capped = profile(tables, 20, Encounter::FinalBoss).unwrap();
-    apply_local_progression(&mut capped, i32::MAX);
-    assert_eq!(capped.enemy_attributes[&101], 775);
-    assert_eq!(capped.enemy_attributes[&102], 550);
+    apply_local_progression(&mut capped, i32::MAX, i32::MAX, false);
+    assert_eq!(capped.enemy_attributes[&101], 3111);
+    assert_eq!(capped.enemy_attributes[&102], 400);
     let mut negative = profile(tables, 1, Encounter::MinorObstacle).unwrap();
-    apply_local_progression(&mut negative, i32::MIN);
-    assert!(negative.enemy_attributes.is_empty());
+    apply_local_progression(&mut negative, i32::MIN, i32::MIN, false);
+    assert_eq!(negative.enemy_attributes[&101], 232);
+    assert_eq!(negative.enemy_attributes[&102], -150);
 }
 
 #[test]
-fn completed_nodes_change_the_local_hp_approximation_without_extra_attack_growth() {
+fn map_stage_changes_health_without_extra_attack_growth() {
     let tables = tables();
     let mut first = profile(tables, 6, Encounter::MinorObstacle).unwrap();
     let mut later = first.clone();
-    apply_local_progression(&mut first, 0);
-    apply_local_progression(&mut later, 10);
+    apply_local_progression(&mut first, 0, 1, false);
+    apply_local_progression(&mut later, 0, 4, false);
     let fight = Fight {
         defender: Some(FightTeam {
             entitys: vec![enemy(-1)],
@@ -279,10 +281,10 @@ fn completed_nodes_change_the_local_hp_approximation_without_extra_attack_growth
     apply_to_defenders(tables, &mut later_fight, &mut vec![], &mut vec![], &later);
     let early = early_fight.defender.unwrap().entitys.remove(0);
     let late = later_fight.defender.unwrap().entitys.remove(0);
-    assert_eq!(early.attr.as_ref().unwrap().attack, Some(1150));
-    assert_eq!(late.attr.as_ref().unwrap().attack, Some(1150));
-    assert_eq!(early.attr.unwrap().hp, Some(1125));
-    assert_eq!(late.attr.unwrap().hp, Some(1225));
+    assert_eq!(early.attr.as_ref().unwrap().attack, Some(1000));
+    assert_eq!(late.attr.as_ref().unwrap().attack, Some(1000));
+    assert_eq!(early.attr.unwrap().hp, Some(1815));
+    assert_eq!(late.attr.unwrap().hp, Some(2064));
 }
 
 #[test]
@@ -300,18 +302,18 @@ fn inferred_health_scales_current_max_and_base_only_for_defenders() {
         ..Default::default()
     };
     let mut profile = profile(tables, 7, Encounter::MinorObstacle).unwrap();
-    apply_local_progression(&mut profile, 10);
+    apply_local_progression(&mut profile, 0, 4, false);
     apply_to_defenders(tables, &mut fight, &mut vec![], &mut vec![], &profile);
     let defender = &fight.defender.as_ref().unwrap().entitys[0];
-    assert_eq!(defender.attr.as_ref().unwrap().hp, Some(1250));
-    assert_eq!(defender.base_attr.as_ref().unwrap().hp, Some(1250));
-    assert_eq!(defender.current_hp, Some(937));
+    assert_eq!(defender.attr.as_ref().unwrap().hp, Some(2064));
+    assert_eq!(defender.base_attr.as_ref().unwrap().hp, Some(2064));
+    assert_eq!(defender.current_hp, Some(1548));
     assert_eq!(
         fight.attacker.as_ref().unwrap().entitys[0].current_hp,
         Some(750)
     );
     let context = runtime_context(&profile, &fight).unwrap();
-    assert!(context.enemy_attributes.contains(&(101, 250)));
+    assert!(context.enemy_attributes.contains(&(101, 1064)));
     assert_eq!(context.initial_enemy_uids, vec![-1]);
 }
 
@@ -329,7 +331,7 @@ fn saturated_health_scaling_preserves_wounded_fraction() {
 }
 
 #[test]
-fn run_progress_uses_archived_and_current_resolved_nodes_once() {
+fn preview_and_fight_use_current_stage_and_selected_ending() {
     let graph = super::super::map::LayerMap {
         layer_id: 111,
         stages: 4,
@@ -392,20 +394,73 @@ fn run_progress_uses_archived_and_current_resolved_nodes_once() {
         details: String::new(),
     };
     let result = for_run(tables(), &start, &run).unwrap();
-    assert_eq!(result.enemy_attributes[&101], 250); // 7 archived + 3 unique nodes
-    assert_eq!(result.enemy_attributes[&102], 150);
-    assert_eq!(hp_rate_for_run(tables(), &start, &run).unwrap(), 250);
-    run.map_type = 2; // final boss retains the current layer's graph
+    assert_eq!(result.enemy_attributes[&101], 981);
+    assert!(!result.enemy_attributes.contains_key(&102));
+    assert_eq!(hp_rate_for_run(tables(), &start, &run).unwrap(), 981);
+    run.step_count = 100; // scoring history is not a second stage increment
+    assert_eq!(hp_rate_for_run(tables(), &start, &run).unwrap(), 981);
+    run.map_type = 2; // a safe-zone encounter is not necessarily an ending
     let final_boss = for_run(tables(), &start, &run).unwrap();
-    assert_eq!(final_boss.enemy_attributes[&101], 250);
+    assert_eq!(final_boss.enemy_attributes[&101], 981);
     run.graph = "{}".into(); // migration 099 default; node accounting survives
     let legacy_final = for_run(tables(), &start, &run).unwrap();
     assert_eq!(legacy_final.enemy_attributes, final_boss.enemy_attributes);
+    run.details = r#"{"end_episode":2902322}"#.into();
+    assert_eq!(
+        for_run(tables(), &start, &run).unwrap().enemy_attributes[&101],
+        3663
+    );
+    assert_eq!(hp_rate_for_run(tables(), &start, &run).unwrap(), 3663);
     run.map_type = 1; // ordinary encounters still require their real map node
     assert!(for_run(tables(), &start, &run).is_err());
     // The monster preview is still useful before a normal node is selected.
-    assert_eq!(hp_rate_for_run(tables(), &start, &run).unwrap(), 250);
+    assert_eq!(hp_rate_for_run(tables(), &start, &run).unwrap(), 981);
     let mut unselected = start.clone();
     unselected.difficulty = 0;
     assert_eq!(hp_rate_for_run(tables(), &unselected, &run).unwrap(), 0);
+}
+
+#[test]
+fn captured_first_and_fourth_area_samples_match_local_baseline() {
+    let cases = [
+        (1, 0, 4, false, 516, 1220),
+        (4, 0, 4, false, 516, 1220),
+        (5, 0, 4, false, 516, 1435),
+        (6, 0, 4, false, 1064, 1435),
+        (1, 3, 7, false, 1486, 1220),
+        (5, 3, 7, false, 1486, 1435),
+        (6, 3, 7, false, 2323, 1435),
+        (5, 4, 5, true, 2524, 1435),
+        (6, 4, 5, true, 3663, 1435),
+    ];
+    for (difficulty, area, stage, ending, expected_hp_rate, expected_attack) in cases {
+        let mut profile = profile(tables(), difficulty, Encounter::Crisis).unwrap();
+        apply_local_progression(&mut profile, area, stage, ending);
+        assert_eq!(profile.enemy_attributes[&101], expected_hp_rate);
+        let mut target = enemy(-1);
+        target.model_id = Some(801120103);
+        for attr in [&mut target.attr, &mut target.base_attr]
+            .into_iter()
+            .flatten()
+        {
+            attr.hp = Some(33698);
+            attr.attack = Some(1435);
+        }
+        target.current_hp = Some(33698);
+        let mut fight = Fight {
+            defender: Some(FightTeam {
+                entitys: vec![target],
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        apply_to_defenders(tables(), &mut fight, &mut vec![], &mut vec![], &profile);
+        let target = &fight.defender.unwrap().entitys[0];
+        assert_eq!(target.attr.as_ref().unwrap().attack, Some(expected_attack));
+        assert_eq!(target.current_hp, target.attr.as_ref().unwrap().hp);
+        assert_eq!(
+            target.attr.as_ref().unwrap().hp,
+            Some(33698 * (1000 + expected_hp_rate) / 1000)
+        );
+    }
 }

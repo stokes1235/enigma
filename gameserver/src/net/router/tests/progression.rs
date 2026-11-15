@@ -151,7 +151,7 @@ async fn exercise_rouge_flow_wire() {
         match cmd {
             CmdId::RougeMonsterFixAttrCmd => {
                 let reply = sonettobuf::RougeMonsterFixAttrReply::decode(&*body).unwrap();
-                assert_eq!(reply.fix_hp_rate.as_deref(), Some("0.25"));
+                assert_eq!(reply.fix_hp_rate.as_deref(), Some("0.732"));
                 let start = database::db::game::rouge::get_or_create_start(state.db, player_id, 1)
                     .await
                     .unwrap();
@@ -187,7 +187,7 @@ async fn exercise_rouge_flow_wire() {
                 );
                 assert_eq!(
                     fight.defender.unwrap().entitys[0].attr.unwrap().hp,
-                    Some(1250)
+                    Some(1732)
                 );
                 // The remaining independent command tests retain their original setup.
                 sqlx::query(

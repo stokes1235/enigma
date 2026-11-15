@@ -195,6 +195,22 @@ fn health_scaling_matches_opening_and_new_wave_without_reapplying() {
 }
 
 #[test]
+fn new_enemy_uses_the_same_low_difficulty_attack_rounding_as_opening() {
+    let (mut managers, _) = fixture(Some(Difficulty {
+        enemy_attributes: vec![(101, 516), (102, -150)],
+        initial_enemy_uids: vec![-1],
+        ..Default::default()
+    }));
+    let fresh = enemy(-2, 1435, 2);
+    managers.register_entity(&fresh);
+    register_enemy(&mut managers, -2);
+    assert_eq!(managers.attribute.base(-2, AttrId::Attack), 1220);
+    assert_eq!((managers.hp.max(-2), managers.hp.current(-2)), (1516, 1137));
+    register_enemy(&mut managers, -2);
+    assert_eq!(managers.attribute.base(-2, AttrId::Attack), 1220);
+}
+
+#[test]
 fn legacy_profile_and_frozen_progression_round_trip_without_recomputing() {
     let legacy: Difficulty = serde_json::from_str("{}").unwrap();
     assert!(legacy.enemy_attributes.is_empty());

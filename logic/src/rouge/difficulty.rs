@@ -2,12 +2,11 @@
 //!
 //! Sources: `rouge_difficulty.desc/initCollections`, the saved main Wiki's
 //! twenty-row difficulty table, and the client's cumulative difficulty view.
-//! Numeric percentages of the same attribute add on the existing local monster
+//! Numeric percentages of the same attribute add on the local monster
 //! template baseline; this rounding/stacking policy is explicit local behavior.
 //! The exported `rouge_layer_difficulty.stepAttr` lacks its server algorithm.
-//! Difficulty1 packet samples also disagree with a direct table multiplier, so
-//! Its server formula remains unknown. The deliberately bounded local HP and
-//! progression approximation below is not presented as an official formula.
+//! The HP and low-difficulty attack baselines below are local approximations
+//! calibrated against captured fights, not reconstructed official formulas.
 
 use anyhow::{Result, ensure};
 use database::models::game::rouge::{RougeRun, RougeStart};
@@ -138,31 +137,43 @@ pub fn hp_rate_for_run(tables: &config::GameDB, start: &RougeStart, run: &RougeR
 }
 
 fn apply_run_progression(profile: &mut Profile, run: &RougeRun) {
-    // Final-boss legacy saves can have an empty graph. Step count itself only
-    // needs the same resolved-node union as settlement, not graph metadata.
-    let current_steps = super::current_resolved_nodes(run)
-        .len()
-        .min(i32::MAX as usize) as i32;
-    apply_local_progression(profile, run.step_count.saturating_add(current_steps));
+    // Middle layers can also contain non-ending encounters. Only the chosen
+    // ending gets the separate local ending baseline; the same decision is
+    // shared by monster preview and the frozen fight.
+    let ending = run.map_type == 2 && super::flow::details(run).end_episode > 0;
+    apply_local_progression(profile, run.layer_index, run.stage, ending);
 }
 
-/// Temporary balancing policy, independent of the exported `stepAttr` rows:
-/// HP gains 2.5% per difficulty above 1 plus 1% per resolved node. Cap the
-/// counted nodes at 30 and HP growth at 100%. The formerly assumed ATK growth
-/// per node is omitted: captured difficulty-6 battles do not show it.
-/// The run's archived steps and current-layer resolved nodes share the same
-/// accounting as the result screen, and are frozen when the fight is built.
-fn apply_local_progression(profile: &mut Profile, completed_steps: i32) {
-    const MAX_STEPS: i32 = 30;
-    const HP_PER_DIFFICULTY: i32 = 25;
-    const HP_PER_STEP: i32 = 10;
-    const MAX_HP_BONUS: i32 = 1000;
-    let steps = completed_steps.clamp(0, MAX_STEPS);
-    let hp = (profile.difficulty.saturating_sub(1).clamp(0, 19) * HP_PER_DIFFICULTY
-        + steps * HP_PER_STEP)
-        .min(MAX_HP_BONUS);
-    if hp > 0 {
-        *profile.enemy_attributes.entry(101).or_default() += hp;
+/// Local per-mille HP approximation by original area and current map stage.
+/// Difficulty 1/5 and 6 captures support separate bands and several slopes;
+/// first-area difficulty-6 and fifth-area slopes are interpolated. For 11..20
+/// an extra 2.5% per level is a deliberately bounded extrapolation. The final
+/// ending has its own baseline rather than inheriting the last normal node.
+/// These values do not claim to explain the server's exported `stepAttr`.
+fn apply_local_progression(profile: &mut Profile, layer_index: i32, stage: i32, ending: bool) {
+    const LOW: [(i32, i32); 5] = [(232, 71), (567, 33), (784, 54), (1185, 43), (1589, 65)];
+    const HIGH: [(i32, i32); 5] = [(732, 83), (1115, 46), (1397, 68), (1882, 63), (2436, 85)];
+    const LAST_STAGE: [i32; 5] = [4, 5, 6, 7, 5];
+    let layer = layer_index.clamp(0, 4) as usize;
+    let stage = stage.clamp(0, LAST_STAGE[layer]);
+    let high = profile.difficulty >= 6;
+    let extra = profile.difficulty.saturating_sub(10).clamp(0, 10) * 25;
+    let hp = if ending {
+        if high { 3663 } else { 2524 }
+    } else {
+        let (base, per_stage) = if high { HIGH[layer] } else { LOW[layer] };
+        base + per_stage * stage
+    } + extra;
+    *profile.enemy_attributes.entry(101).or_default() += hp;
+
+    // Captures show 85% of template ATK at difficulties 1/4 for almost all
+    // observed monsters and 100% at 5/6. Apply the baseline before the known
+    // cumulative difficulty bonuses; at least one special enemy is an
+    // exception, so this remains an explicitly approximate general policy.
+    let attack = profile.enemy_attributes.entry(102).or_default();
+    *attack -= 150;
+    if *attack == 0 {
+        profile.enemy_attributes.remove(&102);
     }
 }
 
@@ -239,6 +250,17 @@ fn scale(value: &mut Option<i32>, rate: i32) {
     }
 }
 
+/// Observed low-difficulty template ATK uses ceiling at the 85% baseline.
+fn scale_attack(value: &mut Option<i32>, rate: i32) {
+    if rate >= 0 {
+        return scale(value, rate);
+    }
+    if let Some(base) = value {
+        let product = (*base as i64).max(0) * (1000_i64 + rate as i64).max(0);
+        *base = ((product + 999) / 1000).min(i32::MAX as i64) as i32;
+    }
+}
+
 fn scale_current_hp(entity: &mut FightEntityInfo, old_max: Option<i32>, rate: i32) {
     if rate == 0 {
         return;
@@ -290,7 +312,7 @@ pub fn apply_to_defenders(
             .flatten()
         {
             scale(&mut attr.hp, rate(101));
-            scale(&mut attr.attack, rate(102));
+            scale_attack(&mut attr.attack, rate(102));
             scale(&mut attr.defense, rate(103));
             scale(&mut attr.mdefense, rate(104));
         }

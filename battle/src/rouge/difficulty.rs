@@ -51,6 +51,18 @@ fn scale(value: &mut Option<i32>, rate: i32) {
     }
 }
 
+// Match the opening fight's observed low-difficulty ATK rounding for newly
+// registered enemies; their frozen profile already contains the same rate.
+fn scale_attack(value: &mut Option<i32>, rate: i32) {
+    if rate >= 0 {
+        return scale(value, rate);
+    }
+    if let Some(base) = value {
+        let product = (*base as i64).max(0) * (1000_i64 + rate as i64).max(0);
+        *base = ((product + 999) / 1000).min(i32::MAX as i64) as i32;
+    }
+}
+
 fn scale_current_hp(entity: &mut FightEntityInfo, old_max: Option<i32>, rate: i32) {
     if rate == 0 {
         return;
@@ -101,7 +113,7 @@ pub(crate) fn register_enemy(managers: &mut BattleManagers, uid: i64) {
         .flatten()
     {
         scale(&mut attr.hp, rates.get(&101).copied().unwrap_or(0));
-        scale(&mut attr.attack, rates.get(&102).copied().unwrap_or(0));
+        scale_attack(&mut attr.attack, rates.get(&102).copied().unwrap_or(0));
         scale(&mut attr.defense, rates.get(&103).copied().unwrap_or(0));
         scale(&mut attr.mdefense, rates.get(&104).copied().unwrap_or(0));
     }
