@@ -1,11 +1,9 @@
 use crate::engine::{
-    damage::handler::{
-        DamageRequest, DamageRuntime, crit_chance, resolve_configured_replacement_damage_command,
-    },
+    damage::handler::{self as damage, DamageRequest, DamageRuntime},
     entity::attr::AttrId,
     manager::{
         buff::{BuffCommand, BuffGrant, BuffRemove, BuffRemoveSelector},
-        hp::{DamageEffectKind, HpCommand, HpDamage, HpHeal, HpHealKind},
+        hp::{HpCommand, HpHeal, HpHealKind},
     },
     mechanic::nuo_di_ka::NuoDiKaHit,
     skill::{
@@ -83,7 +81,7 @@ fn emit_ops(
         target_buffs: &context.managers.buff,
         hp: &context.managers.hp,
         fields: Some((&context.managers.field, context.managers.catalog())),
-        emitter: None,
+        emitter: Some(&context.managers.emitter),
         team_inspiration: 0,
     };
     let random_targets = (0..points)
@@ -98,12 +96,34 @@ fn emit_ops(
         Some(effects) => effects,
         None => crate::engine::skill::effect::catalog::global(),
     };
+    let amount_for_display = |target_uid, amount: i32| {
+        crate::engine::skill::buff_act::damage_not_more_than::target_cap(
+            &context.managers.buff,
+            &context.managers.hp,
+            target_uid,
+        )
+        .map_or(amount, |cap| amount.min(cap))
+    };
     let mut damage = |target_uid, replacement_buff_id, rate| {
         let mut modifiers = context.modifiers.clone();
         let mut target_context = *context.target;
         target_context.hit_source_uid = context.source_uid;
         target_context.hit_target_uid = target_uid;
         target_context.runtime_target_uid = target_uid;
+        let rate_runtime = || RateRuntime {
+            effects,
+            managers: context.managers,
+            pool: context.pool,
+            context: target_context,
+        };
+        rate::emit_active_target_attack_attributes(
+            &mut modifiers,
+            context.source_uid,
+            context.active_skill_id,
+            context.active_skill_id,
+            rate_runtime(),
+            context.determinism,
+        );
         let passive_skills = context
             .pool
             .entity(context.source_uid)
@@ -114,27 +134,31 @@ fn emit_ops(
             context.source_uid,
             context.active_skill_id,
             passive_skills,
-            RateRuntime {
-                effects,
-                managers: context.managers,
-                pool: context.pool,
-                context: target_context,
-            },
+            rate_runtime(),
             context.determinism,
         );
         let incoming_modifiers = rate::incoming_target_attack_modifiers(
             context.source_uid,
             target_uid,
             context.active_skill_id,
-            RateRuntime {
-                effects,
-                managers: context.managers,
-                pool: context.pool,
-                context: target_context,
-            },
+            rate_runtime(),
             context.determinism,
         );
         modifiers.merge(incoming_modifiers);
+        let damage_type = crate::engine::skill::buff_act::emitter_damage_type::source_type(
+            context.source_uid,
+            context.pool,
+            context.managers,
+        );
+        let reduction = crate::engine::skill::buff_act::incoming_target_attack_attribute_delta(
+            context.managers,
+            target_uid,
+            damage_type,
+            AttrId::DmgTakenReduction,
+        );
+        if reduction != 0 {
+            modifiers.attack_attributes.push((AttrId::DmgTakenReduction, reduction));
+        }
         let extra_action = crate::engine::skill::action::performs_extra_action(
             target_context.active_card_index,
             target_context.active_skill_mode,
@@ -151,23 +175,46 @@ fn emit_ops(
                 modifiers.attack_attributes.push((attr_id, delta));
             }
         }
-        let critical_rate = modifiers
-            .attack_attributes
-            .iter()
-            .filter_map(|(attr, delta)| (*attr == AttrId::CriticalRate).then_some(*delta))
-            .sum::<i32>();
+        let crit_chance = damage::crit_chance_with_attack_attributes(
+            context.source_uid,
+            target_uid,
+            context.pool,
+            context.managers,
+            &modifiers.attack_attributes,
+        );
+        let force_critical = modifiers.force_critical
+            || crate::engine::skill::buff_act::must_crit_and_fix_temp_attr::active_forces_critical(
+                context.source_uid,
+                context.managers,
+                extra_action,
+            );
         let is_crit = context.determinism.roll_hidden_crit(
             context.active_skill_id,
             context.source_uid,
             target_uid,
-            crit_chance(
+            if force_critical { 1000 } else { crit_chance },
+        );
+        let conversion_rate = damage::excess_conversion_rate(
+            context.source_uid,
+            context.managers,
+            modifiers.excess_crit_conversion_rate,
+        );
+        let (converted, critical_multiplier_remainder) = if is_crit && conversion_rate != 0 {
+            let excess = damage::excess_crit_rate(
                 context.source_uid,
                 target_uid,
                 context.pool,
                 context.managers,
-            ) + critical_rate,
-        );
-        let command = resolve_configured_replacement_damage_command(
+                &modifiers.attack_attributes,
+            );
+            damage::split_excess_crit_conversion(excess, conversion_rate)
+        } else {
+            (0, 0)
+        };
+        if converted != 0 {
+            modifiers.attack_attributes.push((AttrId::CriticalDmg, converted));
+        }
+        let command = damage::resolve_configured_replacement_damage_command(
             DamageRequest {
                 source_uid: context.source_uid,
                 action_owner_uid: context.source_uid,
@@ -180,7 +227,7 @@ fn emit_ops(
                 attack_career: modifiers.attack_career,
                 additional_attack_career: modifiers.additional_attack_career,
                 force_career_restraint: modifiers.force_career_restraint,
-                critical_multiplier_remainder: 0,
+                critical_multiplier_remainder,
                 is_conduit: context
                     .managers
                     .conduit
@@ -206,7 +253,7 @@ fn emit_ops(
             hits.push((
                 NuoDiKaHit {
                     target_uid,
-                    amount: command.amount,
+                    amount: amount_for_display(target_uid, command.amount),
                     effect_kind: command.effect_kind,
                     mass: false,
                     hit_index: index as i32 + 1,
@@ -223,7 +270,7 @@ fn emit_ops(
             hits.push((
                 NuoDiKaHit {
                     target_uid,
-                    amount: command.amount,
+                    amount: amount_for_display(target_uid, command.amount),
                     effect_kind: command.effect_kind,
                     mass: true,
                     hit_index: 0,
@@ -272,24 +319,9 @@ fn emit_ops(
             .map(|(hit, _)| RuleOp::NuoDiKaHit(*hit)),
     );
     ops.push(remove_temporary_buff(mass_replacement));
-    let mut totals = Vec::<HpDamage>::new();
-    for (_, command) in hits {
-        if let Some(total) = totals
-            .iter_mut()
-            .find(|total| total.target_uid == command.target_uid)
-        {
-            total.amount = total.amount.saturating_add(command.amount);
-        } else {
-            let mut total = command;
-            total.effect_kind = DamageEffectKind::Normal;
-            total.hurt.is_crit = false;
-            total.hurt.buff_act_id = 0;
-            totals.push(total);
-        }
-    }
-    if !totals.is_empty() {
-        ops.push(RuleOp::Command(BattleCommand::HpBatch(
-            totals.into_iter().map(HpCommand::Damage).collect(),
+    if !hits.is_empty() {
+        ops.push(RuleOp::Command(BattleCommand::HpAttackSegments(
+            hits.into_iter().map(|(_, damage)| damage).collect(),
         )));
     }
     let base_heal = context
@@ -305,6 +337,7 @@ fn emit_ops(
         context.source_uid,
         context.source_uid,
         context.managers,
+        &context.modifiers.attack_attributes,
     );
     if heal > 0 {
         ops.push(RuleOp::Command(BattleCommand::Hp(HpCommand::Heal(
@@ -353,7 +386,7 @@ fn references(behavior: &ParsedBehavior) -> RuleReferences {
 
 #[cfg(test)]
 mod tests {
-    use sonettobuf::{Fight, FightEntityInfo, FightTeam, HeroAttribute};
+    use sonettobuf::{BuffInfo, Fight, FightEntityInfo, FightTeam, HeroAttribute, HeroExAttribute};
 
     use super::*;
     use crate::engine::{
@@ -460,18 +493,12 @@ mod tests {
                 ..
             })))
         ));
-        let RuleOp::Command(BattleCommand::HpBatch(commands)) = &ops[10] else {
-            panic!("expected one aggregated HP batch");
+        let RuleOp::Command(BattleCommand::HpAttackSegments(commands)) = &ops[10] else {
+            panic!("expected the channel's damage batch");
         };
-        assert_eq!(commands.len(), 2);
+        assert_eq!(commands.len(), 5);
         assert_eq!(
-            commands
-                .iter()
-                .map(|command| match command {
-                    HpCommand::Damage(damage) => damage.amount,
-                    _ => 0,
-                })
-                .sum::<i32>(),
+            commands.iter().map(|damage| damage.amount).sum::<i32>(),
             41_000
         );
         assert!(matches!(
@@ -480,6 +507,229 @@ mod tests {
                 HpHeal { amount: 6_000, .. }
             ))))
         ));
+    }
+
+    #[test]
+    fn channeled_hits_convert_dread_bullet_overflow_against_each_target() {
+        crate::test_support::init_config();
+        let hit_amounts = |bullet, mariana_halo, shells, extra_action| {
+            let entity = |uid, team_type| FightEntityInfo {
+                uid: Some(uid),
+                current_hp: Some(20_000),
+                team_type: Some(team_type),
+                attr: Some(HeroAttribute {
+                    hp: Some(20_000),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            };
+            let buff = |uid, buff_id, from_uid, layer, count| BuffInfo {
+                uid: Some(uid),
+                buff_id: Some(buff_id),
+                from_uid: Some(from_uid),
+                layer: Some(layer),
+                count: Some(count),
+                ..Default::default()
+            };
+            let mut source = entity(10, 1);
+            source.buffs.push(buff(1, mariana_halo, 11, 0, 0));
+            if bullet {
+                source.buffs.push(buff(2, 31260151, 11, 0, 1));
+            }
+            let mut marked_target = entity(-2, 2);
+            marked_target.buffs.push(buff(3, 7111, 10, 2, 0));
+            if shells {
+                marked_target.buffs.push(buff(4, 31090118, 11, 5, 0));
+            }
+            let fight = Fight {
+                attacker: Some(FightTeam {
+                    entitys: vec![source, entity(11, 1)],
+                    ..Default::default()
+                }),
+                defender: Some(FightTeam {
+                    entitys: vec![entity(-1, 2), marked_target],
+                    ..Default::default()
+                }),
+                ..Default::default()
+            };
+            let mut managers = BattleManagers::seeded(&fight);
+            managers.attribute.override_ex(
+                10,
+                &HeroExAttribute {
+                    cri: Some(1000),
+                    cri_dmg: Some(1500),
+                    ..Default::default()
+                },
+            );
+            managers
+                .nuo_di_ka
+                .execute(NuoDiKaCommand::Set {
+                    owner_uid: 10,
+                    points: 2,
+                    bloodtithe_consumed: 6,
+                    max_points: 30,
+                })
+                .unwrap();
+            let pool = TargetPool::from_fight(&fight);
+            let effects = SkillEffectCatalog::from_fight(config::configs::get(), &fight);
+            let mut target = TargetContext {
+                active_skill_id: 31200173,
+                active_skill_source_uid: 10,
+                active_skill_is_attack: true,
+                extra_skill_kind: i32::from(extra_action),
+                ..Default::default()
+            };
+            let behavior = ParsedBehavior::new(
+                60209,
+                "NuoDiKaDamage",
+                vec![31200135, 1000, 31200132, 1000, 100],
+            );
+            let ops = emit_ops(
+                BehaviorOpContext {
+                    source_uid: 10,
+                    source_team: 1,
+                    target_uid: 10,
+                    active_skill_id: 31200173,
+                    transfer_count: 1,
+                    event: None,
+                    managers: &managers,
+                    pool: &pool,
+                    determinism: &mut RoundDeterminism::default(),
+                    modifiers: &mut Default::default(),
+                    target: &mut target,
+                },
+                &behavior,
+                Some(&effects),
+            )
+            .unwrap();
+            ops.into_iter()
+                .filter_map(|op| match op {
+                    RuleOp::NuoDiKaHit(hit) => Some(hit),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        let mass = |hits: &[NuoDiKaHit], target| {
+            hits.iter()
+                .find(|hit| hit.mass && hit.target_uid == target)
+                .unwrap()
+                .amount
+        };
+
+        let no_bullet = hit_amounts(false, 31260202, false, false);
+        assert_eq!(mass(&no_bullet, -1), 15_000);
+        assert_eq!(mass(&no_bullet, -2), 15_000);
+        let max_portrait = hit_amounts(true, 31260202, false, false);
+        assert_eq!(mass(&max_portrait, -1), 21_000);
+        assert_eq!(mass(&max_portrait, -2), 26_000);
+        for hit in max_portrait.iter().filter(|hit| !hit.mass) {
+            assert_eq!(hit.amount, if hit.target_uid == -1 { 14_700 } else { 18_200 });
+        }
+        let base_portrait = hit_amounts(true, 31260201, false, false);
+        assert_eq!(mass(&base_portrait, -1), 17_400);
+        assert_eq!(mass(&base_portrait, -2), 21_400);
+
+        let ordinary = hit_amounts(true, 31260202, true, false);
+        let extra = hit_amounts(true, 31260202, true, true);
+        assert_eq!(mass(&ordinary, -2), 26_000);
+        assert_eq!(mass(&extra, -2), 37_700);
+    }
+
+    #[test]
+    fn channeled_attacks_are_limited_individually_before_hp_is_deducted() {
+        crate::test_support::init_config();
+        let settle = |max_hp| {
+            let entity = |uid, team_type, hp| FightEntityInfo {
+                uid: Some(uid),
+                current_hp: Some(hp),
+                team_type: Some(team_type),
+                attr: Some(HeroAttribute {
+                    hp: Some(hp),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            };
+            let fight = Fight {
+                attacker: Some(FightTeam {
+                    entitys: vec![entity(10, 1, max_hp)],
+                    ..Default::default()
+                }),
+                defender: Some(FightTeam {
+                    entitys: vec![FightEntityInfo {
+                        buffs: vec![BuffInfo {
+                            uid: Some(1),
+                            buff_id: Some(109320115),
+                            ..Default::default()
+                        }],
+                        ..entity(-1, 2, 200_000_000)
+                    }],
+                    ..Default::default()
+                }),
+                ..Default::default()
+            };
+            let mut managers = BattleManagers::seeded(&fight);
+            managers.nuo_di_ka.execute(NuoDiKaCommand::Set {
+                owner_uid: 10,
+                points: 30,
+                bloodtithe_consumed: 60,
+                max_points: 30,
+            }).unwrap();
+            let pool = TargetPool::from_fight(&fight);
+            // Use a large test rate to exercise the boss's six-million per-hit cap.
+            let behavior = ParsedBehavior::new(
+                60209,
+                "NuoDiKaDamage",
+                vec![31200135, 1_000_000, 31200132, 1_000_000, 100],
+            );
+            let ops = emit_ops(
+                BehaviorOpContext {
+                    source_uid: 10,
+                    source_team: 1,
+                    target_uid: 10,
+                    active_skill_id: 31200173,
+                    transfer_count: 1,
+                    event: None,
+                    managers: &managers,
+                    pool: &pool,
+                    determinism: &mut RoundDeterminism::default(),
+                    modifiers: &mut Default::default(),
+                    target: &mut TargetContext::default(),
+                },
+                &behavior,
+                Some(crate::engine::skill::effect::catalog::global()),
+            ).unwrap();
+            let display = ops.iter().filter_map(|op| match op {
+                RuleOp::NuoDiKaHit(hit) => Some(hit.amount),
+                _ => None,
+            }).collect::<Vec<_>>();
+            let settle = ops.into_iter().find(|op| {
+                matches!(op, RuleOp::Command(BattleCommand::HpAttackSegments(_)))
+            }).unwrap();
+            let mut events = crate::engine::event::bus::EventBus::default();
+            let outcome = crate::engine::runtime::executor::execute_rule_op_with(
+                &mut managers,
+                &mut events,
+                &mut RoundDeterminism::default(),
+                settle,
+            ).unwrap();
+            let crate::engine::runtime::executor::RuleOutcome::HpBatch(damage) = outcome else {
+                panic!("expected damage settlement");
+            };
+            let applied = damage.iter().map(|entry| entry.changes.applied_damage()).collect::<Vec<_>>();
+            assert_eq!(display, applied);
+            assert_eq!(applied.iter().sum::<i32>(), 200_000_000 - managers.hp.current(-1));
+            let hits = std::iter::from_fn(|| events.pop()).filter_map(|event| match event {
+                crate::engine::event::payload::BattleEvent::Hit(hit) => Some(hit.amount),
+                _ => None,
+            }).collect::<Vec<_>>();
+            assert_eq!(hits, [applied.iter().sum::<i32>()]);
+            applied
+        };
+
+        let hits = settle(9_525);
+        assert_eq!(hits[..30], [3_333_000; 30]);
+        assert_eq!(hits[30], 4_762_000);
+        assert_eq!(settle(20_000), [6_000_000; 31]);
     }
 
     #[test]

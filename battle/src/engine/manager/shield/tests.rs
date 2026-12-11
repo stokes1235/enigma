@@ -30,6 +30,47 @@ fn shield_terms_are_rounded_after_they_are_combined() {
 }
 
 #[test]
+fn ordinary_battle_shields_keep_large_valid_caps_and_saturate_without_overflow() {
+    crate::test_support::init_config();
+    let fight = Fight {
+        attacker: Some(FightTeam {
+            entitys: vec![FightEntityInfo {
+                uid: Some(1),
+                current_hp: Some(1_000_000_000),
+                attr: Some(HeroAttribute {
+                    hp: Some(1_000_000_000),
+                    attack: Some(1_000_000_000),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            }],
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let mut managers = BattleManagers::seeded(&fight);
+    let large = ShieldCommand {
+        buff_id: 30740121,
+        amount_rate: 1500,
+        multiplier_bonus: None,
+        max_attr: crate::engine::entity::attr::AttrId::Hp,
+        max_rate: 2000,
+        ..command()
+    };
+    execute(&mut managers, large).unwrap();
+    assert_eq!(managers.hp.shield(1), 1_500_000_000);
+    execute(&mut managers, large).unwrap();
+    assert_eq!(managers.hp.shield(1), 2_000_000_000);
+
+    let unbounded = ShieldCommand {
+        max_rate: i32::MAX,
+        ..large
+    };
+    execute(&mut managers, unbounded).unwrap();
+    assert_eq!(managers.hp.shield(1), i32::MAX);
+}
+
+#[test]
 fn origin_attribute_includes_snapshotted_stateful_buff_values() {
     crate::test_support::init_config();
     let fight = Fight {
@@ -111,10 +152,7 @@ fn shield_buff_is_attached_once_and_repeats_stack_to_the_cap() {
     assert_eq!(managers.hp.shield(1), 1_590);
 
     let second = execute(&mut managers, command()).unwrap();
-    let refreshed = &second.buff.as_ref().unwrap().change.refreshed;
-    assert_eq!(refreshed.len(), 1);
-    assert_eq!(refreshed[0].after.uid, Some(2));
-    assert_eq!(refreshed[0].after.duration, added.buff.duration);
+    assert!(second.buff.is_none());
     assert_eq!(second.hp.unwrap().shield_granted.unwrap().added, 1_590);
     assert_eq!(managers.hp.shield(1), 3_180);
 }
@@ -335,6 +373,59 @@ fn shield_variants_share_the_configured_type_carrier() {
             .collect::<Vec<_>>(),
         vec![31170002]
     );
+}
+
+#[test]
+fn kiperina_manual_and_automatic_shields_refresh_the_same_two_turn_carrier() {
+    crate::test_support::init_config();
+    for (existing, incoming, rate) in [
+        (31170027, 31170030, 2500),
+        (31170030, 31170027, 1800),
+        (31170027, 31170032, 6250),
+    ] {
+        let fight = Fight {
+            attacker: Some(FightTeam {
+                entitys: vec![FightEntityInfo {
+                    uid: Some(1),
+                    current_hp: Some(1000),
+                    shield_value: Some(2500),
+                    attr: Some(HeroAttribute {
+                        hp: Some(1000),
+                        attack: Some(1000),
+                        ..Default::default()
+                    }),
+                    buffs: vec![sonettobuf::BuffInfo {
+                        uid: Some(30),
+                        from_uid: Some(1),
+                        buff_id: Some(existing),
+                        duration: Some(1),
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let mut managers = BattleManagers::seeded(&fight);
+        let cast = ShieldCommand {
+            buff_id: incoming,
+            amount_rate: rate,
+            multiplier_bonus: None,
+            ..command()
+        };
+        for _ in 0..2 {
+            execute(&mut managers, cast).unwrap();
+            let remaining = managers.buff.snapshot(1, 30).unwrap();
+            assert_eq!(remaining.duration, Some(2));
+            assert_eq!(remaining.buff_id, Some(existing));
+        }
+        assert_eq!(managers.hp.shield(1), (2500 + rate * 2).min(6500));
+        managers.hp.set_shield(1, 7500);
+        let above_cap = execute(&mut managers, cast).unwrap();
+        assert!(above_cap.hp.unwrap().shield_granted.is_none());
+        assert_eq!(managers.hp.shield(1), 7500);
+    }
 }
 
 #[test]

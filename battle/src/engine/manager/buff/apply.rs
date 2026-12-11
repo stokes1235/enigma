@@ -177,6 +177,8 @@ impl BuffManager {
             .collect();
 
         self.buffs.push(ActiveBuff {
+            array_owner: None,
+            moxie_field: moxie_field::MoxieField::from_buff(&buff, Some(definition)),
             owner_uid: target_uid,
             team_type,
             type_id: definition.effective_type_id(),
@@ -400,6 +402,18 @@ impl BuffManager {
                 .unwrap_or_default()
                 .saturating_add(definition.duration),
         );
+        // Protection shares its displayed duration, but each reapplication can
+        // supply a separate follow-up during the current round's settlement.
+        if let Some(uid) = active.buff.uid
+            && active.buff.duration > before.duration
+            && definition.features().iter().any(|feature| {
+                feature.kind == Some(
+                    crate::engine::skill::buff_act::registry::BuffActKind::ProtectTargetUseSkill,
+                )
+            })
+        {
+            *self.protection_reapplications.entry(uid).or_default() += 1;
+        }
         Some(BuffUpdateResult {
             source_uid: route.source_uid,
             target_uid: route.target_uid,
@@ -455,10 +469,17 @@ impl BuffManager {
         self.buffs.iter().find_map(|active| {
             let resident_buff_id = active.buff.buff_id.unwrap_or_default();
             let resident = active.definition.as_ref()?;
+            // These two relationships are described by the 3.9 Moldir buff
+            // texts but have no exclusion entries in skill_bufftype.
+            let moldir_block = (resident.effective_type_id() == 31210131
+                    && definition.effective_type_id() == 6006)
+                || (matches!(resident.effective_type_id(), 31210132 | 31210134)
+                    && definition.effective_type_id() == 31210131);
             let incoming_blocks_resident = definition.blocks_type(resident.effective_type_id())
                 || definition.blocks_status_id(resident.status_id);
             let resident_blocks_incoming = resident.blocks_type(definition.effective_type_id())
-                || resident.blocks_status_id(definition.status_id);
+                || resident.blocks_status_id(definition.status_id)
+                || moldir_block;
             (active.owner_uid == target_uid
                 && !incoming_blocks_resident
                 && resident_blocks_incoming)
@@ -508,7 +529,14 @@ impl BuffManager {
                 let action = match feature.kind {
                     Some(BuffActKind::Immunity)
                         if active.owner_uid == target_uid
-                            && incoming_status == BuffStatus::Control =>
+                            && (incoming_status == BuffStatus::Control
+                                // Client type 7001 is the general Immunity
+                                // status: its description explicitly includes
+                                // Stats Down and Negative Status as well as
+                                // Control. Other 502 carriers retain the
+                                // existing control-only behavior.
+                                || (active.type_id == 7001
+                                    && matches!(incoming_status, BuffStatus::StatsDown | BuffStatus::NegativeStatus))) =>
                     {
                         command::ConsumeAction::Noop
                     }
@@ -709,9 +737,11 @@ impl BuffManager {
                 && active.buff.from_uid == Some(spec.route.source_uid)
         });
         let grant_values = self.plan_grant_values(&spec.definition, spec.route.source_uid);
-        let initial_act_info = spec
+        let mut initial_act_info = spec
             .definition
-            .initial_planned_act_info(spec.source_attack, &grant_values);
+            .initial_planned_act_info(spec.source_attack, &grant_values)
+            .unwrap_or_default();
+        initial_act_info.extend(spec.initial_act_info.iter().cloned());
         let mut child = self.add_one_with_uid(
             hp,
             spec.route,
@@ -728,7 +758,7 @@ impl BuffManager {
         }) {
             active.fanout_emitter_uid = Some(spec.emitter_uid);
         }
-        if let Some(initial_act_info) = initial_act_info {
+        if !initial_act_info.is_empty() {
             child.buff.act_info.extend(initial_act_info);
             if let Some(active) = self.buffs.iter_mut().find(|active| {
                 active.owner_uid == child.target_uid && active.buff.uid == child.buff.uid

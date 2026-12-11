@@ -222,3 +222,91 @@ fn attack_consumption_waits_for_hit_reactions() {
         Some(RuleOp::SubscriberGroupComplete)
     ));
 }
+
+#[test]
+fn aoe_bullets_apply_burn_to_hit_targets_and_weakness_to_the_primary() {
+    crate::test_support::init_config();
+    let source = FightEntityInfo {
+        uid: Some(10),
+        team_type: Some(1),
+        current_hp: Some(10_000),
+        attr: Some(HeroAttribute {
+            attack: Some(100),
+            hp: Some(10_000),
+            ..Default::default()
+        }),
+        skill_group1: vec![30920131],
+        buffs: [(30, 30920156, 2), (31, 31020117, 0), (32, 31020111, 2)]
+            .into_iter()
+            .map(|(uid, buff_id, count)| BuffInfo {
+                uid: Some(uid),
+                buff_id: Some(buff_id),
+                count: (count > 0).then_some(count),
+                from_uid: Some(10),
+                ..Default::default()
+            })
+            .collect(),
+        ..Default::default()
+    };
+    let fight = Fight {
+        version: Some(7),
+        attacker: Some(FightTeam {
+            entitys: vec![source],
+            ..Default::default()
+        }),
+        defender: Some(FightTeam {
+            entitys: [-1, -2]
+                .map(|uid| FightEntityInfo {
+                    uid: Some(uid),
+                    team_type: Some(2),
+                    current_hp: Some(10_000),
+                    attr: Some(HeroAttribute {
+                        hp: Some(10_000),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                })
+                .to_vec(),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let pool = TargetPool::from_fight(&fight);
+    let catalog = SkillEffectCatalog::from_fight(config::configs::get(), &fight);
+    let mut managers = BattleManagers::seeded(&fight);
+    let mut determinism = RoundDeterminism::default();
+    for burn in [3, 6] {
+        let result = run_action(
+            &mut managers,
+            &pool,
+            &catalog,
+            &mut determinism,
+            TargetContext::default(),
+            [],
+            SkillInvocation {
+                mode: SkillExecutionMode::Active,
+                target: SkillTarget::Explicit(-1),
+                ..SkillRequest {
+                    source_uid: 10,
+                    skill_id: 30920131,
+                }
+                .into()
+            },
+        )
+        .unwrap();
+
+        assert!(result.events.iter().any(|event| matches!(event,
+            BattleEvent::Hit(hit) if hit.skill_id == 30920131 && hit.target_uid == -2)));
+        for uid in [-1, -2] {
+            assert_eq!(managers.buff.buff_id_amount(uid, 4150001), burn);
+        }
+        assert!(managers.buff.has_buff_id(-1, 30920158));
+        assert!(!managers.buff.has_buff_id(-2, 30920158));
+        for uid in [30, 32] {
+            assert_eq!(
+                managers.buff.snapshot(10, uid).and_then(|buff| buff.count),
+                Some(1)
+            );
+        }
+    }
+}

@@ -19,6 +19,11 @@ struct FinishingAction {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(super) struct ObjectiveProgress {
+    track_regular_mane: bool,
+    survived_twenty: bool,
+    last_damage: i64,
+    round_damage: i64,
+    positive_buffs: i32,
     promoted_attacker_casualties: HashSet<i64>,
     moved_incantation: bool,
     used_tuning: bool,
@@ -30,6 +35,27 @@ pub(super) struct ObjectiveProgress {
 }
 
 impl ObjectiveProgress {
+    pub(super) fn new(track_regular_mane: bool) -> Self {
+        Self { track_regular_mane, ..Self::default() }
+    }
+
+    pub(super) fn record_regular_mane_round(&mut self, round: i32, team: Option<&sonettobuf::FightTeam>, managers: &crate::engine::manager::BattleManagers) {
+        if !self.track_regular_mane { return; }
+        let Some(team) = team else { return };
+        let mut alive = 0;
+        let mut damage = 0i64;
+        for uid in team.entitys.iter().chain(&team.sub_entitys).filter_map(|e| e.uid) {
+            damage = damage.saturating_add(managers.hp.total_damage_dealt(uid));
+            if managers.hp.current(uid) > 0 {
+                alive += 1;
+                self.positive_buffs = self.positive_buffs.max(managers.buff.buff_status_count(uid, &[1, 5]));
+            }
+        }
+        self.round_damage = self.round_damage.max(damage.saturating_sub(self.last_damage));
+        self.last_damage = damage;
+        self.survived_twenty |= round >= 20 && alive >= 4;
+    }
+
     pub(super) fn record_promotions(&mut self, promotions: &[Promotion]) {
         self.promoted_attacker_casualties.extend(
             promotions
@@ -161,6 +187,15 @@ fn condition_met(
 }
 
 impl BattleRuntime {
+    pub fn regular_mane_evaluations(&self, base_score: i32) -> Vec<i32> {
+        let o = &self.objectives;
+        if !o.track_regular_mane { return Vec::new(); }
+        [(10102, o.survived_twenty), (10201, base_score > 450000 && o.max_ultimates_in_round >= 4),
+         (10301, base_score > 450000 && o.round_damage > 100000),
+         (10401, base_score > 450000 && o.positive_buffs > 6)]
+            .into_iter().filter_map(|(id, met)| met.then_some(id)).collect()
+    }
+
     pub fn meets_advanced_condition(&self, type_id: i32, attr: i32) -> Option<bool> {
         let condition_type = AdvancedConditionType::from_id(type_id)?;
         Some(condition_met(

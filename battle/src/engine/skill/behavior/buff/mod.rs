@@ -34,6 +34,7 @@ mod application;
 mod copy;
 mod dispel;
 mod distribute;
+mod arsenal;
 mod grant;
 
 pub(super) fn supports_random_pool(behavior: &ParsedBehavior) -> bool {
@@ -56,9 +57,15 @@ pub(super) use dispel::{
     supports_excluded_dispel, supports_status_dispel, supports_type_family_dispel,
 };
 use distribute::*;
+pub use arsenal::bullet_pool_ids;
 pub use grant::random_buff_pool;
 use grant::{grant_command, random_pool_grant_commands};
-use layer::*;
+pub(super) use layer::supports_team_layer;
+use layer::{
+    add_buff_by_layer_ops, add_buff_by_layer_range_ops, add_buff_by_team_layer_ops,
+    add_buff_from_enemy_burn_ops, consume_buff_layer_and_team_grant_ops, multiply_buff_count_ops,
+};
+pub(super) use poison::supports_add_target_buff_by_poison;
 use poison::*;
 use replace::*;
 
@@ -166,9 +173,20 @@ impl BehaviorHandler for Handler {
             BehaviorKind::AddBuffByHeroId => hero_grant_command(&context, behavior)
                 .map(|command| vec![RuleOp::Command(BattleCommand::Buff(command))]),
             BehaviorKind::DisperseForce2 => damage_window_remove_ops(&context, behavior),
-            BehaviorKind::DisperseForce3 | BehaviorKind::DisperseTypeId | BehaviorKind::Purify2 => {
+            BehaviorKind::DisperseForce1 => {
+                let origin = command_origin(behavior)?;
+                Some(behavior.arg_list(0)?.into_iter().map(|status| {
+                    RuleOp::Command(BattleCommand::Buff(BuffCommand::Remove(BuffRemove {
+                        origin,
+                        target_uid: context.target_uid,
+                        selector: BuffRemoveSelector::Status(status),
+                    })))
+                }).collect())
+            }
+            BehaviorKind::DisperseForce3 | BehaviorKind::DisperseTypeId => {
                 remove_each_buff_family_ops(context.target_uid, behavior)
             }
+            BehaviorKind::Purify2 => remove_each_buff_family_ops(context.target_uid, behavior),
             BehaviorKind::DisperseExclude => excluded_dispel_command(context.target_uid, behavior)
                 .map(|command| vec![RuleOp::Command(BattleCommand::Buff(command))]),
             BehaviorKind::Disperse1
@@ -195,6 +213,9 @@ impl BehaviorHandler for Handler {
                 add_buff_from_skill_additions_ops(&context, behavior)
             }
             BehaviorKind::AddBuffByBuffLayer => add_buff_by_layer_ops(&mut context, behavior),
+            BehaviorKind::PerBuffTypeIdAddRateBuffId => {
+                add_buff_by_team_layer_ops(&context, behavior)
+            }
             BehaviorKind::BuffSpread => spread_buff_ops(&context, behavior),
             BehaviorKind::BuffCountMulti => multiply_buff_count_ops(&context, behavior),
             BehaviorKind::BuffSortByHp => sort_buff_by_hp_ops(&context, behavior),
@@ -227,7 +248,6 @@ impl BehaviorHandler for Handler {
                     .or_else(|| heat_scale_snapshot_grant_ops(&context, behavior))
                     .or_else(|| team_energy_snapshot_grant_ops(&context, behavior))
                     .or_else(|| source_relative_attribute_snapshot_grant_ops(&context, behavior))
-                    .or_else(|| grant::fifth_chapter_last_actor_mark_ops(&context, behavior))
                     .or_else(|| {
                         grant_command(
                             context.source_uid,
@@ -279,7 +299,7 @@ fn references(behavior: &ParsedBehavior) -> RuleReferences {
         BehaviorKind::AddBuffDuration | BehaviorKind::ReduceCastChannelCount => Vec::new(),
         // These own id-or-type selectors, so their operands are not necessarily
         // concrete buff dependencies (for example type 8112).
-        BehaviorKind::DisperseForce2 | BehaviorKind::DisperseForce3 => Vec::new(),
+        BehaviorKind::DisperseForce1 | BehaviorKind::DisperseForce2 | BehaviorKind::DisperseForce3 => Vec::new(),
         BehaviorKind::BuffSortByHp | BehaviorKind::BuffSpread => {
             behavior.arg(0).into_iter().collect()
         }
@@ -333,11 +353,21 @@ fn add_buff_from_skill_additions_ops(
 ) -> Option<Vec<RuleOp>> {
     let buff_id = behavior.arg(0)?;
     let count = match context.event? {
-        crate::engine::event::payload::BattleEvent::SkillAction(action) => action
-            .buff_additions
-            .iter()
-            .find_map(|(added_id, amount)| (*added_id == buff_id).then_some(*amount))
-            .unwrap_or_default(),
+        crate::engine::event::payload::BattleEvent::SkillAction(action) => {
+            // J's ultimate explicitly excludes its own copied Burn from this
+            // passive. Its temporary exclusion marker can already have been
+            // removed when after-hit passive reactions are dispatched.
+            if buff_id == 4150001
+                && matches!(action.skill_id, 30940131 | 30940132 | 30941131 | 30941132)
+            {
+                return Some(Vec::new());
+            }
+            action
+                .buff_additions
+                .iter()
+                .find_map(|(added_id, amount)| (*added_id == buff_id).then_some(*amount))
+                .unwrap_or_default()
+        }
         _ => 0,
     };
     if count <= 0 {

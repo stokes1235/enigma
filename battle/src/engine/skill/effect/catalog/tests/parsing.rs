@@ -1,18 +1,16 @@
 use super::*;
 
 #[test]
-fn cached_event_lanes_follow_aliases_and_replaced_effects() {
+fn bedrock_skills_have_valid_1019_targets() {
     init_config();
-    let data = SkillEffectCatalog::from_roots(config::configs::get(), [30864156], []);
-    let effect = data.get(30864156).unwrap().clone();
-    let mut catalog = SkillEffectCatalog::default();
-    catalog.insert(effect.clone());
-    catalog.insert_alias(999_999_999, effect.skill_id);
-    assert!(!catalog.compiled_subscription_lanes(effect.skill_id).unwrap().is_empty());
-    assert_eq!(catalog.compiled_subscription_lanes(999_999_999).unwrap(),
-        catalog.compiled_subscription_lanes(effect.skill_id).unwrap());
-    catalog.insert(ParsedSkillEffect { skill_id: effect.skill_id, slots: Vec::new() });
-    assert!(catalog.compiled_subscription_lanes(999_999_999).unwrap().is_empty());
+    let catalog = SkillEffectCatalog::from_game_db(config::configs::get());
+    for skill_id in [6190030, 6190031, 6190032] {
+        assert!(catalog.get(skill_id).is_some());
+        assert!(
+            catalog.issues(skill_id).iter().all(|issue| issue.reason != RuleIssueReason::MalformedTarget),
+            "skill {skill_id}: {:?}", catalog.issues(skill_id)
+        );
+    }
 }
 
 #[test]
@@ -112,6 +110,14 @@ fn consume_buff_reset_device_requires_an_ally_action_route() {
     assert!(!crate::engine::skill::behavior::is_slot_supported(
         event_free
     ));
+    assert!(
+        !catalog
+            .compiled_subscription_lanes(115380001)
+            .unwrap()
+            .iter()
+            .any(|(slot, _)| *slot == 0),
+        "cached routes must retain v66's unsupported-slot filtering"
+    );
 }
 
 #[test]
@@ -328,6 +334,89 @@ fn slot_parser_applies_registry_contract_to_numeric_behaviors() {
 
     assert_eq!(parse("10001"), Err(SlotParseError::Behavior));
     assert!(parse("10001#100").is_ok());
+    assert!(parse("60175").is_ok());
+    assert_eq!(parse("60175#bad"), Err(SlotParseError::Behavior));
+    assert_eq!(parse("60175#1,2"), Err(SlotParseError::Behavior));
+    assert!(parse("60037#308606").is_ok());
+    assert_eq!(parse("60037#0"), Err(SlotParseError::Behavior));
+    assert_eq!(parse("60037#308606#bad"), Err(SlotParseError::Behavior));
+    assert!(parse("50038#11450021").is_ok());
+    assert!(parse("60019#0#102").is_ok());
+    assert!(parse("60019#0#103").is_ok());
+    assert!(parse("60019#1#801630304").is_ok());
+    assert!(parse("60019#1#10161112,10161113").is_ok());
+    assert!(parse("60056#151415").is_ok());
+    assert!(parse("60056#151416").is_ok());
+    for raw in [
+        "60056",
+        "60056#0",
+        "60056#-1",
+        "60056#151416#1",
+        "60056#151416#bad",
+    ] {
+        assert_eq!(parse(raw), Err(SlotParseError::Behavior));
+    }
+    for raw in [
+        "60019#0",
+        "60019#0#999",
+        "60019#1#0",
+        "60019#1#151415,bad",
+        "60019#0#102#bad",
+    ] {
+        assert_eq!(parse(raw), Err(SlotParseError::Behavior));
+    }
+    for raw in ["50038", "50038#0", "50038#11450021#1", "50038#11450021#bad"] {
+        assert_eq!(parse(raw), Err(SlotParseError::Behavior));
+    }
+    assert!(parse("60053#30860143#0#0#5").is_ok());
+    assert_eq!(
+        parse("60053#102011481#0#1#5"),
+        Err(SlotParseError::Behavior)
+    );
+    assert_eq!(
+        parse("60053#30860143#0#0#5#bad"),
+        Err(SlotParseError::Behavior)
+    );
+    assert!(parse("60285#31420001#10011#1").is_ok());
+    assert!(parse("60285#301#10011#2").is_ok());
+    assert_eq!(
+        parse("60285#31420001#10011#1#bad"),
+        Err(SlotParseError::Behavior)
+    );
+    assert_eq!(
+        parse("60285#31420001#10002#1"),
+        Err(SlotParseError::Behavior)
+    );
+    assert_eq!(
+        parse("60285#31420001#10011#3"),
+        Err(SlotParseError::Behavior)
+    );
+    assert!(parse("60112#2#2#31040005#2").is_ok());
+    assert_eq!(parse("60112#2#0#31040005#2"), Err(SlotParseError::Behavior));
+    assert_eq!(parse("60112#3#2#31040005#2"), Err(SlotParseError::Behavior));
+    assert_eq!(
+        parse("60112#2#2#31040005#2#bad"),
+        Err(SlotParseError::Behavior)
+    );
+    assert!(parse("60083#1#1#1000").is_ok());
+    assert!(parse("60083#2#1#4000").is_ok());
+    assert_eq!(parse("60083#3#1#1000"), Err(SlotParseError::Behavior));
+    assert_eq!(parse("60083#1#0#1000"), Err(SlotParseError::Behavior));
+    assert_eq!(parse("60083#1#1#1000#bad"), Err(SlotParseError::Behavior));
+    assert!(parse("60034#90071#0#600").is_ok());
+    assert_eq!(
+        parse("60034#90071#0#600#bad"),
+        Err(SlotParseError::Behavior)
+    );
+    assert!(parse("60261#30920101#80#30920102").is_ok());
+    assert_eq!(
+        parse("60261#30920101#0#30920102"),
+        Err(SlotParseError::Behavior)
+    );
+    assert_eq!(
+        parse("60261#30920101#80#30920102#bad"),
+        Err(SlotParseError::Behavior)
+    );
 }
 
 #[test]
@@ -381,4 +470,36 @@ fn active_skill_filters_share_the_exact_skill_action_driver() {
         subscription.event == crate::engine::event::kind::EventKind::SkillAction
             && subscription.definition.opcode == 16210
     }));
+}
+
+#[test]
+fn cached_event_lanes_follow_aliases_and_replaced_effects() {
+    init_config();
+    let data = SkillEffectCatalog::from_roots(config::configs::get(), [30864156], []);
+    let effect = data.get(30864156).unwrap().clone();
+    let mut catalog = SkillEffectCatalog::default();
+    catalog.insert(effect.clone());
+    catalog.insert_alias(999_999_999, effect.skill_id);
+    assert!(
+        !catalog
+            .compiled_subscription_lanes(effect.skill_id)
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        catalog.compiled_subscription_lanes(999_999_999).unwrap(),
+        catalog
+            .compiled_subscription_lanes(effect.skill_id)
+            .unwrap()
+    );
+    catalog.insert(ParsedSkillEffect {
+        skill_id: effect.skill_id,
+        slots: Vec::new(),
+    });
+    assert!(
+        catalog
+            .compiled_subscription_lanes(999_999_999)
+            .unwrap()
+            .is_empty()
+    );
 }

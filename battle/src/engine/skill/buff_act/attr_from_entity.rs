@@ -27,6 +27,8 @@ fn delta_from_values(
     let source_attr = AttrId::from_raw(*source_attr)?;
     let target_attr = AttrId::from_raw(*target_attr)?;
     let source = match source_attr {
+        // Dread Bullet scales with the holder's max HP at the time of the attack.
+        AttrId::Hp if target_attr == AttrId::DmgBonus => hp.max(owner_uid),
         AttrId::Hp => hp.base_max(owner_uid),
         AttrId::CurrentHp => hp.current(owner_uid),
         AttrId::Attack | AttrId::RealityDef | AttrId::MentalDef | AttrId::CriticalTechnique => {
@@ -66,7 +68,11 @@ pub fn configured_delta(
 
 pub fn active_delta(managers: &BattleManagers, owner_uid: i64, attr_id: AttrId) -> i32 {
     active_feature_delta(
-        &managers.buff.active_features(&managers.hp),
+        &managers.buff.active_features_of_kind_matching(
+            &managers.hp,
+            super::registry::BuffActKind::AttrFromEntity,
+            |owner| owner == owner_uid,
+        ),
         owner_uid,
         attr_id,
         &managers.attribute,
@@ -134,7 +140,7 @@ mod tests {
 
         assert_eq!(
             configured_delta(31260211, 1, &managers),
-            Some((AttrId::DmgBonus, 334))
+            Some((AttrId::DmgBonus, 423))
         );
         assert_eq!(active_delta(&managers, 1, AttrId::PoisonDmgBonus), 369);
     }

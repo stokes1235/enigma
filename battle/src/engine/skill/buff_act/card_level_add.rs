@@ -168,6 +168,7 @@ mod tests {
             determinism,
             subscriber,
             event: Some(event),
+            poison_cache: None,
         }
     }
 

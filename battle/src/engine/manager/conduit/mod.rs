@@ -3,6 +3,7 @@ use std::collections::{BTreeMap, HashSet};
 use crate::engine::skill::rule::CommandOrigin;
 
 mod execute;
+mod projection;
 mod seed;
 #[cfg(test)]
 mod tests;
@@ -39,26 +40,6 @@ pub struct ConduitArea {
     pub team: i32,
     pub devices: Vec<ConduitDevice>,
     pub powers: Vec<ConduitPower>,
-}
-
-impl ConduitArea {
-    pub(crate) fn to_protocol(&self) -> sonettobuf::FightDeviceAreaInfo {
-        sonettobuf::FightDeviceAreaInfo {
-            devices: self.devices.iter().map(|device| sonettobuf::FightDeviceInfo {
-                uid: Some(device.uid),
-                index: Some(device.selected_group),
-                skills: device.skill_groups.iter().map(|group| sonettobuf::FightDeviceSkillGroupInfo {
-                    skills: group.iter().map(|skill| sonettobuf::FightDeviceSkillInfo {
-                        skill_id: Some(skill.skill_id), cost_type: Some(skill.cost_type),
-                        cost_value: Some(skill.cost_value), is_stop: Some(skill.is_stopped),
-                    }).collect(),
-                }).collect(),
-            }).collect(),
-            powers: self.powers.iter().map(|power| sonettobuf::FightDevicePower {
-                id: Some(power.id), power: Some(power.value),
-            }).collect(),
-        }
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -308,16 +289,11 @@ pub struct ConduitManager {
     consumed_this_round: BTreeMap<(i32, i32), i32>,
     uses_this_round: BTreeMap<i64, i32>,
     counters_this_round: BTreeMap<(i32, ConduitCounterKind), i32>,
-    current_costs: BTreeMap<i32, i32>,
     pending_activations: BTreeMap<(i64, i32), PendingActivation>,
     running: HashSet<i64>,
 }
 
 impl ConduitManager {
-    pub(crate) fn area_snapshot(&self, team: i32) -> Option<sonettobuf::FightDeviceAreaInfo> {
-        self.areas.get(&team).map(ConduitArea::to_protocol)
-    }
-
     pub fn initialization_commands(&self) -> Vec<ConduitCommand> {
         self.areas
             .iter()
@@ -388,7 +364,6 @@ impl ConduitManager {
         self.consumed_this_round.clear();
         self.uses_this_round.clear();
         self.counters_this_round.clear();
-        self.current_costs.clear();
         self.pending_activations.clear();
         for skill in self
             .areas
@@ -432,6 +407,10 @@ impl ConduitManager {
             .flat_map(|area| &area.devices)
             .map(|device| (device.uid, device.selected_group))
             .collect()
+    }
+
+    pub(crate) fn devices(&self) -> impl Iterator<Item = &ConduitDevice> {
+        self.areas.values().flat_map(|area| &area.devices)
     }
 
     pub fn skill_ids(&self) -> impl Iterator<Item = i32> + '_ {

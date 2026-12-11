@@ -8,8 +8,20 @@ pub fn run_command_group(
     context: TargetContext,
     operations: impl IntoIterator<Item = RuleOp>,
 ) -> Result<DrainResult, DrainError> {
+    run_command_group_as(managers, pool, catalog, determinism, context, FrameOwner::Command, operations)
+}
+
+pub(crate) fn run_command_group_as(
+    managers: &mut BattleManagers,
+    pool: &TargetPool,
+    catalog: &SkillEffectCatalog,
+    determinism: &mut RoundDeterminism,
+    context: TargetContext,
+    owner: FrameOwner,
+    operations: impl IntoIterator<Item = RuleOp>,
+) -> Result<DrainResult, DrainError> {
     let mut frames = Vec::new();
-    let root = push_root(&mut frames, FrameOwner::Command, FrameTrigger::Active);
+    let root = push_root(&mut frames, owner, FrameTrigger::Active);
     let mut queue = operations
         .into_iter()
         .map(|op| {
@@ -19,12 +31,17 @@ pub fn run_command_group(
                 | RuleOp::Publish(_)
                 | RuleOp::SkillLifecycle(_)
                 | RuleOp::ActionHandSettlement { .. }
+                | RuleOp::ProtectionRoundEnd(_)
                 | RuleOp::ImmediateReservePromotion
                 | RuleOp::DeathSettlement(_)
                 | RuleOp::DeathEventGroupComplete(_)
                 | RuleOp::SubscriberGroupComplete
                 | RuleOp::TerminalSettlement
                 | RuleOp::BeginSkillAction { .. }
+                | RuleOp::PaySkillAction { .. }
+                | RuleOp::DebitUltimate { .. }
+                | RuleOp::PayDelegatedUltimate { .. }
+                | RuleOp::PaidSkillStarted(_)
                 | RuleOp::BuffFeatureMarker { .. }
                 | RuleOp::EffectMarker { .. }
                 | RuleOp::SceneChange { .. }
@@ -32,6 +49,7 @@ pub fn run_command_group(
                 | RuleOp::BuffActInfoMarker(_)
                 | RuleOp::MarkBuffActFired { .. }
                 | RuleOp::ModifyActiveSkillTargets { .. }
+                | RuleOp::ExpandActiveSkillTargets { .. }
                 | RuleOp::FreezeActiveSkillRates
                 | RuleOp::NuoDiKaHit(_) => (Some(root.clone()), None),
             };
@@ -328,6 +346,7 @@ pub fn run_opening_sync_setup_in_owner_order(
     determinism: &mut RoundDeterminism,
     context: TargetContext,
     owner_uids: &[i64],
+    exclude_parent_late: bool,
 ) -> Result<DrainResult, DrainError> {
     run_sync_setup_in_owner_order(
         managers,
@@ -336,6 +355,37 @@ pub fn run_opening_sync_setup_in_owner_order(
         determinism,
         context,
         owner_uids,
+        &[(SetupStage::BuffSync, 0), (SetupStage::RoundStartLate, 0)],
+        if exclude_parent_late {
+            SetupSkillFilter::ExcludeParent
+        } else {
+            SetupSkillFilter::All
+        },
+        true,
+        SetupFrameContainer::Standalone,
+        DefenderCardCleanupOwner::DeathAction,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn run_opening_parent_late_setup(
+    managers: &mut BattleManagers,
+    pool: &TargetPool,
+    catalog: &SkillEffectCatalog,
+    determinism: &mut RoundDeterminism,
+    context: TargetContext,
+    owner_uids: &[i64],
+) -> Result<DrainResult, DrainError> {
+    run_sync_setup_in_owner_order(
+        managers,
+        pool,
+        catalog,
+        determinism,
+        context,
+        owner_uids,
+        &[(SetupStage::RoundStartLate, 0)],
+        SetupSkillFilter::ParentOnly,
+        false,
         SetupFrameContainer::Standalone,
         DefenderCardCleanupOwner::DeathAction,
     )
@@ -357,6 +407,9 @@ pub fn run_round_sync_setup_in_owner_order(
         determinism,
         context,
         owner_uids,
+        &[(SetupStage::BuffSync, 0), (SetupStage::RoundStartLate, 0)],
+        SetupSkillFilter::All,
+        true,
         SetupFrameContainer::RoundPhase,
         DefenderCardCleanupOwner::ScheduledRoundPhase,
     )
@@ -370,16 +423,21 @@ fn run_sync_setup_in_owner_order(
     determinism: &mut RoundDeterminism,
     context: TargetContext,
     owner_uids: &[i64],
+    schedule: &[(SetupStage, i32)],
+    late_skill_filter: SetupSkillFilter,
+    include_late_buff_acts: bool,
     frame_container: SetupFrameContainer,
     cleanup_owner: DefenderCardCleanupOwner,
 ) -> Result<DrainResult, DrainError> {
-    const SCHEDULE: &[(SetupStage, i32)] =
-        &[(SetupStage::BuffSync, 0), (SetupStage::RoundStartLate, 0)];
-
     let mut result = DrainResult::default();
     for owner_uid in owner_uids {
-        for &(stage, priority) in SCHEDULE {
-            let owner_result = run_skill_then_buff_act_setup_stage_filtered(
+        for &(stage, priority) in schedule {
+            let skill_filter = if stage == SetupStage::RoundStartLate {
+                late_skill_filter
+            } else {
+                SetupSkillFilter::All
+            };
+            let owner_result = run_setup_stage_filtered(
                 managers,
                 pool,
                 catalog,
@@ -390,6 +448,8 @@ fn run_sync_setup_in_owner_order(
                 Some(std::slice::from_ref(owner_uid)),
                 &[],
                 false,
+                skill_filter,
+                stage != SetupStage::RoundStartLate || include_late_buff_acts,
                 frame_container,
                 cleanup_owner,
             )?;
@@ -399,8 +459,13 @@ fn run_sync_setup_in_owner_order(
         }
     }
 
-    for &(stage, priority) in SCHEDULE {
-        let remaining = run_skill_then_buff_act_setup_stage_filtered(
+    for &(stage, priority) in schedule {
+        let skill_filter = if stage == SetupStage::RoundStartLate {
+            late_skill_filter
+        } else {
+            SetupSkillFilter::All
+        };
+        let remaining = run_setup_stage_filtered(
             managers,
             pool,
             catalog,
@@ -411,6 +476,8 @@ fn run_sync_setup_in_owner_order(
             (stage == SetupStage::RoundStartLate).then_some([].as_slice()),
             owner_uids,
             stage == SetupStage::RoundStartLate,
+            skill_filter,
+            stage != SetupStage::RoundStartLate || include_late_buff_acts,
             frame_container,
             cleanup_owner,
         )?;
@@ -526,7 +593,7 @@ fn run_setup_schedule_with_container(
 ) -> Result<DrainResult, DrainError> {
     let mut result = DrainResult::default();
     for &(stage, priority) in schedule {
-        let stage_result = run_skill_then_buff_act_setup_stage_filtered(
+        let stage_result = run_setup_stage_filtered(
             managers,
             pool,
             catalog,
@@ -537,6 +604,8 @@ fn run_setup_schedule_with_container(
             owner_uids,
             &[],
             false,
+            SetupSkillFilter::All,
+            true,
             frame_container,
             cleanup_owner,
         )?;

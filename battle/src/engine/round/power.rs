@@ -72,12 +72,15 @@ impl ClothPower {
         rule.add(current, rule.recovery_for(1))
     }
 
-    pub fn card_used(&self, current: i32) -> i32 {
-        self.add(current, self.use_card)
-    }
-
-    pub fn device_card_used(&self, current: i32) -> i32 {
-        self.add(current, self.use_device_card)
+    pub fn card_used(&self, current: i32, device: bool) -> i32 {
+        self.add(
+            current,
+            if device {
+                self.use_device_card
+            } else {
+                self.use_card
+            },
+        )
     }
 
     pub fn card_moved(&self, current: i32) -> i32 {
@@ -136,11 +139,13 @@ mod tests {
         let power = ClothPower {
             max: 99,
             use_card: 4,
+            use_device_card: 5,
             compose: 2,
             ..Default::default()
         };
 
-        assert_eq!(power.card_used(97), 99);
+        assert_eq!(power.card_used(97, false), 99);
+        assert_eq!(power.card_used(90, true), 95);
         assert_eq!(power.cards_composed(98, 2), 99);
     }
 }

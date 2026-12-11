@@ -20,6 +20,10 @@ impl BuffManager {
         command: BuffCommand,
         inputs: GrantInputs,
     ) -> Result<BuffPlan, BuffCommandError> {
+        let array_owner = match &command {
+            BuffCommand::GrantArray { owner, .. } => Some(*owner),
+            _ => None,
+        };
         let (origin, action) = match command {
             BuffCommand::Grant(grant) => (
                 grant.origin,
@@ -29,6 +33,20 @@ impl BuffManager {
                     inputs,
                 )?)),
             ),
+            BuffCommand::GrantWithDuration(extended) => {
+                let grant = extended.grant;
+                let mut request = GrantRequest::from(&grant);
+                match extended.relation {
+                    Some(BuffGrantRelation::Child) => request.input = GrantInput::ChildInstance {
+                        layer: grant.amount.unwrap_or_default(), layer_specified: grant.amount.is_some(),
+                    },
+                    Some(BuffGrantRelation::Normal) => request.force_normal_uid = true,
+                    None => {}
+                }
+                let inputs = GrantInputs { duration_status_mask: extended.status_mask,
+                    duration_delta: extended.duration_delta, ..inputs };
+                (grant.origin, BuffPlanAction::Grant(Box::new(self.plan_grant_with_source_attack(hp, request, inputs)?)))
+            }
             BuffCommand::GrantOnDeath(grant) => {
                 let mut request = GrantRequest::from(&grant);
                 let mut plan = self.plan_grant_with_source_attack(hp, request, inputs)?;
@@ -100,6 +118,7 @@ impl BuffManager {
                 (grant.origin, BuffPlanAction::Accumulate(Box::new(plan)))
             }
             BuffCommand::GrantStateful(grant) => {
+                let inputs=GrantInputs{snapshot_strength:grant.act_info.as_ref().and_then(|infos|infos.iter().find(|i|i.act_id==Some(1053))).and_then(|i|i.param.first()).copied(),..inputs};
                 let mut plan = self.plan_grant_with_source_attack(
                     hp,
                     GrantRequest {
@@ -194,12 +213,14 @@ impl BuffManager {
                 )?)),
             ),
             command @ (BuffCommand::GrantChild(_)
+            | BuffCommand::GrantArray { .. }
             | BuffCommand::GrantInternalChild(_)
             | BuffCommand::RenewTimedChild(_)) => {
                 let internal = matches!(&command, BuffCommand::GrantInternalChild(_));
                 let renew = matches!(&command, BuffCommand::RenewTimedChild(_));
                 let grant = match command {
                     BuffCommand::GrantChild(grant)
+                    | BuffCommand::GrantArray { grant, .. }
                     | BuffCommand::GrantInternalChild(grant)
                     | BuffCommand::RenewTimedChild(grant) => grant,
                     _ => unreachable!(),
@@ -356,6 +377,10 @@ impl BuffManager {
                     RemoveSnapshot::Preserve,
                 )?),
             ),
+            BuffCommand::ExpireArrayBuff(remove) => (
+                remove.origin,
+                BuffPlanAction::Remove(self.plan_remove(remove, 0, true, RemoveSnapshot::ClearDuration)?),
+            ),
             BuffCommand::RemoveAfterTrigger(remove) => (
                 remove.origin,
                 BuffPlanAction::Remove(self.plan_remove(
@@ -482,19 +507,16 @@ impl BuffManager {
                             && active.buff.uid == Some(update.buff_uid)
                     })
                     .ok_or(BuffCommandError::InvalidDurationChange)?;
-                let duration = active
-                    .buff
-                    .duration
-                    .unwrap_or_default()
-                    .max(update.minimum_duration);
-                (
-                    update.origin,
-                    BuffPlanAction::ChangeDuration(vec![DurationChangePlan {
+                let current_duration = active.buff.duration.unwrap_or_default();
+                let plans = (current_duration < update.minimum_duration)
+                    .then_some(DurationChangePlan {
                         target_uid: update.target_uid,
                         buff_uid: update.buff_uid,
-                        duration,
-                    }]),
-                )
+                        duration: update.minimum_duration,
+                    })
+                    .into_iter()
+                    .collect();
+                (update.origin, BuffPlanAction::ChangeDuration(plans))
             }
             BuffCommand::RefreshDurationBySelector(update) => {
                 let selector_valid = match update.selector {
@@ -621,7 +643,11 @@ impl BuffManager {
                 )
             }
         };
-        Ok(BuffPlan { origin, action })
+        Ok(BuffPlan {
+            origin,
+            action,
+            array_owner,
+        })
     }
 
     #[cfg(test)]
@@ -631,6 +657,29 @@ impl BuffManager {
         request: GrantRequest,
     ) -> Result<GrantPlan, BuffCommandError> {
         self.plan_grant_with_source_attack(hp, request, GrantInputs::default())
+    }
+
+    fn weaker_than_glow_or_standard(&self, target:i64, buff_id:i32, snapshot:Option<i32>)->bool {
+        let tables=self.catalog().game_data();
+        let Some(incoming)=tables.skill_buff.get(buff_id) else {return false};
+        let strength=|row:&config::skill_buff::SkillBuff, value:Option<i32>| {
+            let mut fields=row.features.split('#');
+            let kind=fields.next()?;
+            let attr=fields.next()?.parse::<i32>().ok()?;
+            let amount=match kind {
+                "1053"=>value.unwrap_or(0),
+                "100"=>fields.next()?.parse::<i32>().ok()?,
+                _=>return None,
+            };
+            Some((attr,amount,kind=="1053"))
+        };
+        let Some((attr,amount,glow))=strength(incoming,snapshot) else{return false};
+        self.active_for(target).any(|buff|{
+            let Some(row)=buff.buff_id.and_then(|id|tables.skill_buff.get(id)) else{return false};
+            if row.id==buff_id || row.type_id!=incoming.type_id{return false}
+            let stored=buff.act_info.iter().find(|i|i.act_id==Some(1053)).and_then(|i|i.param.first()).copied();
+            strength(row,stored).is_some_and(|(other,value,is_glow)| other==attr && (glow||is_glow) && value>=amount)
+        })
     }
 
     fn plan_grant_with_source_attack(
@@ -657,7 +706,8 @@ impl BuffManager {
         let mut definition =
             BuffDefinition::configured(self.catalog().game_data(), request.buff_id)
                 .ok_or(BuffCommandError::MissingDefinition(request.buff_id))?;
-        let semantic_grant_allowed = definition.features().iter().all(|feature| {
+        let weaker_snapshot = self.weaker_than_glow_or_standard(request.target_uid,request.buff_id,inputs.snapshot_strength);
+        let semantic_grant_allowed = !weaker_snapshot && definition.features().iter().all(|feature| {
             feature.kind
                 != Some(crate::engine::skill::buff_act::registry::BuffActKind::Rouge2AttrToRole)
                 || (feature.arguments_supported
@@ -668,7 +718,11 @@ impl BuffManager {
                         request.target_uid,
                     ))
         });
-        let duration_delta = self.grant_duration_delta(hp, request.target_uid, definition.status)
+        let area_duration = u32::try_from(definition.status_id).ok()
+            .and_then(|id| 1_u32.checked_shl(id))
+            .filter(|mask| inputs.duration_status_mask & mask != 0)
+            .map_or(0, |_| inputs.duration_delta);
+        let duration_delta = area_duration + self.grant_duration_delta(hp, request.target_uid, definition.status)
             + self.grant_type_duration_delta(
                 hp,
                 request.source_uid,
@@ -977,6 +1031,7 @@ impl BuffManager {
                     layer_specified: true,
                 },
                 policy.lifetime.duration,
+                action == GrantAction::ReplaceExisting,
             )
         } else {
             Vec::new()
@@ -995,7 +1050,11 @@ impl BuffManager {
         let fanout = fanout_specs
             .into_iter()
             .zip(fanout_uids)
-            .map(|(spec, uid)| PlannedFanout { spec, uid })
+            .map(|((spec, replacement_uid), uid)| PlannedFanout {
+                spec,
+                uid,
+                replacement_uid,
+            })
             .collect::<Vec<_>>();
         let refresh_uids = match action {
             GrantAction::RefreshCount if definition.reserves_normal_uid_on_count_refresh() => {
@@ -1026,6 +1085,40 @@ impl BuffManager {
         let layer_refresh = (action == GrantAction::RefreshLayer)
             .then(|| self.plan_layer_refresh(route, &definition, &policy, args))
             .flatten();
+        let stack_trim = if definition.trims_timed_stack_cap()
+            && matches!(action, GrantAction::Add | GrantAction::RefreshLayer)
+        {
+            let incoming = definition.raw_layer(args.layer, args.layer_specified, args.count);
+            let mut overflow =
+                self.grant_overflow(route.source_uid, route.target_uid, route.buff_id, incoming);
+            self.buffs
+                .iter()
+                .filter(|active| {
+                    active.effective
+                        && active.owner_uid == route.target_uid
+                        && active.buff.buff_id == Some(route.buff_id)
+                        && !(action == GrantAction::RefreshLayer && policy.matches(active, route))
+                })
+                .filter_map(|active| {
+                    if overflow <= 0 {
+                        return None;
+                    }
+                    let amount = overflow.min(super::count_or_layer_from(
+                        &active.buff,
+                        active.definition.as_ref(),
+                    ));
+                    overflow -= amount;
+                    Some(Self::resolve_active_consume_action(
+                        active,
+                        amount,
+                        DepletedBuff::Remove,
+                        ConsumeField::Configured,
+                    ))
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
         let partially_capped_layer_refresh = layer_refresh.is_some_and(|refresh| {
             self.partially_caps_layer_refresh(route, &definition, &policy, args, refresh)
         });
@@ -1177,8 +1270,14 @@ impl BuffManager {
             );
             post_add_uids.extend(child_uids);
         }
-        let dot_snapshots =
-            Self::plan_grant_snapshots(&definition, route.source_uid, inputs.source_attack, args);
+        let dot_snapshots = Self::plan_grant_snapshots(
+            &definition,
+            route.source_uid,
+            inputs.source_attack,
+            inputs.source_max_hp,
+            args,
+            matches!(action, GrantAction::Add | GrantAction::ReplaceExisting),
+        );
         let grant_values = self.plan_grant_values(&definition, route.source_uid);
         let initial_act_info =
             definition.initial_planned_act_info(inputs.source_attack, &grant_values);
@@ -1236,6 +1335,7 @@ impl BuffManager {
             excluded_uids,
             replacement_uids,
             capacity_eviction_uids,
+            stack_trim,
             pre_add_uids,
             uid,
             refresh_uids,
@@ -1250,6 +1350,7 @@ impl BuffManager {
             initial_act_info_markers: None,
             dot_snapshots,
             grant_values,
+            attr_snapshots: Vec::new(),
             immunity_action: immunity.map(|(_, owner_uid, action)| (owner_uid, action)),
             transition_progress,
             transition: None,
@@ -1530,6 +1631,7 @@ impl BuffManager {
             BuffRemoveSelector::Uid(buff_uid) => buff_uid > 0,
             BuffRemoveSelector::ExactId(buff_id) => buff_id > 0,
             BuffRemoveSelector::IdOrType(id) => id > 0,
+            BuffRemoveSelector::Status(id) => id > 0,
         };
         if !valid {
             return Err(BuffCommandError::InvalidRemove);
@@ -1546,6 +1648,9 @@ impl BuffManager {
                         }
                         BuffRemoveSelector::IdOrType(id) => {
                             active.buff.buff_id == Some(id) || active.type_id == id
+                        }
+                        BuffRemoveSelector::Status(id) => {
+                            active.definition.as_ref().is_some_and(|definition| definition.status_id == id)
                         }
                     }
             })

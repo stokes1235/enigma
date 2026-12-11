@@ -28,20 +28,19 @@ pub(crate) fn init_test_config() {
 
 // Handwritten semantic queries belong here, not in generated table files or callers.
 mod activity_query;
+pub use activity_query::{ACT128_CURRENT_REGULAR_ID, Activity128BondGroup, Activity128BondHero};
 mod battle_pass;
 mod dungeon;
 mod equipment;
-pub mod explore_layout;
-pub mod explore_rewards;
-pub mod activity107;
-pub mod activity128_gallery;
-pub mod explore_tasks;
-pub mod explore_bonus;
+pub mod exploration;
 mod hero;
+pub use hero::CharacterVoiceType;
 mod player;
 mod reward_query;
 mod room;
+mod rouge;
 mod scene;
+mod skill_query;
 mod summon_query;
 mod task;
 mod toughness;
@@ -50,3 +49,6 @@ mod tower;
 pub mod configs {
     pub use crate::{GameDB, get, init, try_get};
 }
+
+#[cfg(test)]
+mod tests;

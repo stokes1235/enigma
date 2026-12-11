@@ -1,6 +1,62 @@
 use super::*;
 
 #[test]
+fn invalid_move_reports_rejected_command_and_preserves_hand() {
+    use std::io::{self, Write};
+    use std::sync::{Arc, Mutex};
+
+    #[derive(Clone, Default)]
+    struct Capture(Arc<Mutex<Vec<u8>>>);
+    impl Write for Capture {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+    impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for Capture {
+        type Writer = Self;
+        fn make_writer(&'a self) -> Self::Writer {
+            self.clone()
+        }
+    }
+
+    let capture = Capture::default();
+    let subscriber = tracing_subscriber::fmt()
+        .without_time()
+        .with_ansi(false)
+        .with_writer(capture.clone())
+        .finish();
+    tracing::subscriber::with_default(subscriber, || {
+        let original = CardInfo {
+            uid: Some(10),
+            skill_id: Some(123),
+            ..Default::default()
+        };
+        let mut manager = CardManager::new(vec![original.clone()]);
+        assert_eq!(
+            manager.execute_command(CardCommand::Move {
+                origin: ORIGIN,
+                from_index: 0,
+                to_index: 4,
+            }),
+            Err(CardCommandError::InvalidCommand)
+        );
+        assert_eq!(manager.hand(), &[original]);
+    });
+    let output = String::from_utf8(capture.0.lock().unwrap().clone()).unwrap();
+    assert!(
+        output.contains("card command validation failed"),
+        "{output}"
+    );
+    assert!(output.contains("source_line="), "{output}");
+    assert!(output.contains("Some(123)"), "{output}");
+    assert!(output.contains("operation=\"Move\""), "{output}");
+}
+
+#[test]
 fn setup_initializes_owned_card_state_without_publishing_a_change() {
     let card = |skill_id| CardInfo {
         uid: Some(10),
@@ -25,33 +81,25 @@ fn setup_initializes_owned_card_state_without_publishing_a_change() {
 }
 
 #[test]
-fn state_publication_reports_the_committed_hand_and_deck_without_mutating_them() {
-    let hand = vec![CardInfo {
-        uid: Some(10),
-        skill_id: Some(100),
-        ..Default::default()
-    }];
-    let mut manager = CardManager::new(hand.clone());
-    manager.set_deck_num(30);
+fn energy_allocation_obeys_its_configured_limit() {
+    let mut manager = CardManager::new(vec![CardInfo::default()]);
 
-    let changes = manager
-        .execute_command(CardCommand::PublishState(CardPublishState {
+    manager
+        .execute_command(CardCommand::AllocateEnergy(CardEnergyAllocation {
             origin: ORIGIN,
-            team_type: 1,
+            energies: vec![8],
+            limit: 8,
         }))
         .unwrap();
-
-    assert_eq!(changes.kind, CardChangeKind::StatePublished);
-    assert_eq!(changes.before, hand);
-    assert_eq!(changes.after, hand);
-    assert!(changes.events().is_empty());
-    assert!(matches!(
-        changes.operation,
-        Some(CardChange::DeckCount {
-            deck_num: 30,
-            team_type: 1
-        })
-    ));
+    assert_eq!(manager.hand()[0].energy, Some(8));
+    assert_eq!(
+        manager.execute_command(CardCommand::AllocateEnergy(CardEnergyAllocation {
+            origin: ORIGIN,
+            energies: vec![9],
+            limit: 8,
+        })),
+        Err(CardCommandError::InvalidCommand)
+    );
 }
 
 #[test]
@@ -250,12 +298,10 @@ fn temporary_card_and_energy_changes_share_one_command_path() {
         .unwrap();
     assert_eq!(added.kind, CardChangeKind::TemporaryAdded);
     assert_eq!(added.added.as_ref().unwrap().skill_id, Some(999));
-    assert_eq!(added.added.as_ref().unwrap().uid, Some(10));
+    assert_eq!(added.added.as_ref().unwrap().uid, Some(0));
+    assert_eq!(added.added.as_ref().unwrap().hero_id, Some(0));
     assert_eq!(added.added.as_ref().unwrap().temp_card, Some(true));
-    assert_eq!(
-        added.added.as_ref().unwrap().card_type,
-        Some(sonettobuf::card_info::CardType::Skill3 as i32)
-    );
+    assert_eq!(added.added.as_ref().unwrap().card_type, Some(0));
     assert!(matches!(
         added.operation,
         Some(CardChange::SpCardAdd {
@@ -335,6 +381,38 @@ fn generic_temporary_card_is_unowned_but_retains_operation_metadata() {
     assert_eq!(card.hero_id, Some(0));
     assert_eq!(card.card_type, Some(0));
     assert_eq!(card.temp_card, Some(true));
+    assert!(matches!(
+        changes.operation,
+        Some(CardChange::SpCardAdd {
+            target_uid: 10,
+            skill_id: 999,
+            reserve_id: 3149,
+            team_type: 1,
+        })
+    ));
+}
+
+#[test]
+fn precast_card_is_unowned_but_retains_operation_metadata() {
+    let mut manager = CardManager::default();
+    let changes = manager
+        .execute_command(CardCommand::AddTemporary(CardAddTemporary {
+            origin: ORIGIN,
+            target_uid: 10,
+            skill_id: 999,
+            hero_id: None,
+            reserve_id: 3149,
+            team_type: 1,
+            kind: TemporaryCardKind::PrecastSkill,
+        }))
+        .unwrap();
+    let card = changes.added.as_ref().unwrap();
+
+    assert_eq!(changes.kind, CardChangeKind::TemporaryAdded);
+    assert_eq!(card.uid, Some(0));
+    assert_eq!(card.skill_id, Some(999));
+    assert_eq!(card.hero_id, Some(0));
+    assert_eq!(card.card_type, Some(0));
     assert!(matches!(
         changes.operation,
         Some(CardChange::SpCardAdd {
@@ -508,7 +586,7 @@ fn card_setup_rules_commit_enchants_and_temporary_lifecycle_through_the_manager(
         .execute_command(CardCommand::AllocateEnergy(CardEnergyAllocation {
             origin: ORIGIN,
             energies: vec![1, 2, 3],
-            max_energy: 5,
+            limit: 5,
         }))
         .unwrap();
     manager

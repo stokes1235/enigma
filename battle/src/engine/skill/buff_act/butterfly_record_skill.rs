@@ -12,6 +12,15 @@ use crate::engine::{
     },
 };
 
+pub fn ready_info(act_id: i32, args: &[i32]) -> Option<sonettobuf::BuffActInfo> {
+    let [count, _enchant, kinds @ ..] = args else { return None };
+    Some(sonettobuf::BuffActInfo {
+        act_id: Some(act_id),
+        param: kinds.to_vec(),
+        str_param: Some(format!("{count},0,0")),
+    })
+}
+
 pub fn rule_ops(
     managers: &BattleManagers,
     pool: &TargetPool,

@@ -40,12 +40,26 @@ pub fn chance(
     raw_chance(source_uid, target_uid, pool, managers, &managers.buff).clamp(0, 1000)
 }
 
+pub(crate) fn chance_with_attack_attributes(
+    source_uid: i64,
+    target_uid: i64,
+    pool: &TargetPool,
+    managers: &BattleManagers,
+    attack_attributes: &[(AttrId, i32)],
+) -> i32 {
+    raw_chance_with_attack_attributes(source_uid, target_uid, pool, managers, attack_attributes)
+        .clamp(0, 1000)
+}
+
 pub fn damage_multiplier(
     source_uid: i64,
     target_uid: i64,
     pool: &TargetPool,
     managers: &BattleManagers,
 ) -> i32 {
+    let source_damage_type = crate::engine::skill::buff_act::emitter_damage_type::source_type(
+        source_uid, pool, managers,
+    );
     let technique = pool
         .entity(source_uid)
         .zip(pool.entity(target_uid))
@@ -68,9 +82,7 @@ pub fn damage_multiplier(
             &managers.buff,
             &managers.hp,
             source_uid,
-            pool.entity(source_uid)
-                .map(|entity| entity.damage_type)
-                .unwrap_or_default(),
+            source_damage_type,
             AttrId::CriticalDmg,
         )
         - managers.attribute.get(target_uid, AttrId::CriticalDef)
@@ -160,18 +172,25 @@ fn raw_chance(
     let Some(target) = pool.entity(target_uid) else {
         return 0;
     };
+    let source_damage_type = crate::engine::skill::buff_act::emitter_damage_type::source_type(
+        source_uid, pool, managers,
+    );
     let emitter_attribute = if source_uid == crate::engine::manager::emitter::UID {
-        crate::engine::manager::emitter::average_ally_buff_attribute(
-            pool,
+        crate::engine::manager::emitter::average_ally_attribute_delta(
+            &managers.emitter,
+            &managers.attribute,
             &managers.buff,
             &managers.hp,
             AttrId::CriticalRate,
-        ) + managers.emitter.ally_attribute(AttrId::CriticalRate)
+        )
     } else {
         0
     };
     managers.attribute.get(source_uid, AttrId::CriticalRate)
         + critical_technique_bonus(managers.catalog(), source, target.level, 11)
+        + managers
+            .field
+            .attribute_delta(managers.catalog(), source_uid, AttrId::CriticalRate, pool)
         + modifiers::dynamic_attribute_delta(
             &managers.buff,
             &managers.hp,
@@ -182,7 +201,7 @@ fn raw_chance(
             &managers.buff,
             &managers.hp,
             source_uid,
-            source.damage_type,
+            source_damage_type,
             AttrId::CriticalRate,
         )
         + emitter_attribute
@@ -212,14 +231,45 @@ pub fn excess_rate(
     managers: &BattleManagers,
     attack_attributes: &[(AttrId, i32)],
 ) -> i32 {
+    raw_chance_with_attack_attributes(source_uid, target_uid, pool, managers, attack_attributes)
+        .saturating_sub(1000)
+        .max(0)
+}
+
+fn raw_chance_with_attack_attributes(
+    source_uid: i64,
+    target_uid: i64,
+    pool: &TargetPool,
+    managers: &BattleManagers,
+    attack_attributes: &[(AttrId, i32)],
+) -> i32 {
     let attack_local = attack_attributes
         .iter()
         .filter(|(attr_id, _)| *attr_id == AttrId::CriticalRate)
         .map(|(_, delta)| *delta)
         .fold(0, i32::saturating_add);
-    let raw = raw_chance(source_uid, target_uid, pool, managers, &managers.buff)
-        .saturating_add(attack_local);
-    (raw - 1000).max(0)
+    raw_chance(source_uid, target_uid, pool, managers, &managers.buff).saturating_add(attack_local)
+}
+
+pub(crate) fn excess_conversion_rate(
+    source_uid: i64,
+    managers: &BattleManagers,
+    attack_conversion_rate: i32,
+) -> i32 {
+    use crate::engine::skill::buff_act::{crit_rate_alter2, crit_rate_alter_by_other_buff};
+
+    attack_conversion_rate
+        + crit_rate_alter2::owner_conversion_rate(source_uid, &managers.buff, &managers.hp)
+        + crit_rate_alter_by_other_buff::owner_conversion_rate(
+            source_uid,
+            &managers.buff,
+            &managers.hp,
+        )
+}
+
+pub(crate) fn split_excess_crit_conversion(excess_crit: i32, conversion_rate: i32) -> (i32, i32) {
+    let numerator = i64::from(excess_crit) * i64::from(conversion_rate);
+    ((numerator / 1000) as i32, (numerator % 1000) as i32)
 }
 
 #[cfg(test)]

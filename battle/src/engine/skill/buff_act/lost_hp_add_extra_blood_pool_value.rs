@@ -82,11 +82,13 @@ pub fn observed_loss(
 }
 
 fn loss_amount(max_hp: i32, rate: i32, stacks: i32) -> i32 {
-    max_hp.max(0) * rate.max(0) * stacks.max(1) / 1000
+    (i64::from(max_hp.max(0)) * i64::from(rate.max(0)) * i64::from(stacks.max(1)) / 1000)
+        .min(i64::from(i32::MAX)) as i32
 }
 
 fn boosted_loss(loss: i32, extra_rate: i32) -> i32 {
-    loss.max(0) * (1000 + extra_rate.max(0)) / 1000
+    (i64::from(loss.max(0)) * (1000 + i64::from(extra_rate.max(0))) / 1000)
+        .min(i64::from(i32::MAX)) as i32
 }
 
 #[cfg(test)]

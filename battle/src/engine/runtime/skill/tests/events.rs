@@ -1,6 +1,88 @@
 use super::*;
 
 mod mane;
+mod resource;
+
+#[test]
+fn willow_channel_recovers_moxie_from_highest_hags_bane_stack() {
+    use crate::engine::manager::ex_point::ExPointCommand;
+
+    crate::test_support::init_config();
+    let fight = Fight {
+        attacker: Some(FightTeam {
+            entitys: vec![FightEntityInfo {
+                uid: Some(10),
+                team_type: Some(1),
+                current_hp: Some(100),
+                passive_skill: vec![31042001],
+                ..Default::default()
+            }],
+            ..Default::default()
+        }),
+        defender: Some(FightTeam {
+            entitys: [-1, -2]
+                .into_iter()
+                .map(|uid| FightEntityInfo {
+                    uid: Some(uid),
+                    team_type: Some(2),
+                    current_hp: Some(100),
+                    ..Default::default()
+                })
+                .collect(),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let pool = TargetPool::from_fight(&fight);
+    let mut managers = BattleManagers::seeded(&fight);
+    for _ in 0..5 {
+        managers.buff.add(&managers.hp, 10, -1, 31041001, 1);
+    }
+    for _ in 0..4 {
+        managers.buff.add(&managers.hp, 10, -2, 31041006, 1);
+    }
+    let catalog = SkillEffectCatalog::from_fight(config::configs::get(), &fight);
+    let event = BattleEvent::Kind(EventKind::RoundEnd);
+    let dispatched = crate::engine::event::dispatcher::dispatch_event(
+        &pool,
+        &managers,
+        &catalog,
+        &mut RoundDeterminism::default(),
+        &event,
+    )
+    .unwrap();
+    let [(_, RuleOp::Skill(invocation))] = dispatched.skills.as_slice() else {
+        panic!(
+            "Willow's round-end skill must be registered: {:?}",
+            dispatched.skills
+        );
+    };
+    let ops = emit_all_ops(
+        invocation.clone(),
+        &managers,
+        &pool,
+        &catalog,
+        &mut RoundDeterminism::default(),
+        TargetContext::default(),
+        &SkillOpTrigger::Event(event),
+    )
+    .unwrap();
+    let granted: i32 = ops
+        .iter()
+        .filter_map(|op| match op {
+            RuleOp::Command(BattleCommand::ExPoint(ExPointCommand::Change(change)))
+                if change.target_uid == 10 =>
+            {
+                Some(change.delta)
+            }
+            _ => None,
+        })
+        .sum();
+    assert_eq!(
+        granted, 2,
+        "five stacks on the highest enemy should grant two Moxie"
+    );
+}
 
 fn attack_crit_route_catalog(condition_opcode: i32) -> SkillEffectCatalog {
     let mut slot = SkillEffectSlot::new(
@@ -38,8 +120,8 @@ fn attack_crit_reaction(condition_opcode: i32) -> SkillInvocation {
 
 fn skill_action_event(extra_skill_kind: i32, crit_count: i32) -> BattleEvent {
     BattleEvent::SkillAction(crate::engine::skill::action::SkillActionEvent {
-        card_index: 0,
         source_uid: 10,
+        card_index: 0,
         skill_id: 100,
         target_uid: 10,
         target_uids: vec![10],
@@ -311,7 +393,7 @@ fn hit_context_uses_the_explicit_skill_catalog_rank() {
         target_uid: -1,
         skill_id,
         amount: 1,
-        resolved_damage: 1,
+        resolved_damage: 321,
         shield_absorbed: 0,
         career_restraint: true,
         damage_from: crate::engine::manager::hp::HurtDamageFromType::Skill,
@@ -332,6 +414,7 @@ fn hit_context_uses_the_explicit_skill_catalog_rank() {
         db.skill.get(skill_id).unwrap().skill_rank
     );
     assert_eq!(context.hit_career_restraint, Some(true));
+    assert_eq!(context.hit_resolved_damage, 321);
     assert!(context.active_skill_is_attack);
     assert_eq!(context.active_skill_mode, SkillExecutionMode::Active);
     assert_eq!(context.damage_target_count_kind, 1);
@@ -371,7 +454,7 @@ fn event_trigger_satisfies_only_its_driver_and_keeps_other_conditions() {
         let mut slot = SkillEffectSlot::new(
             ParsedBehavior::from_spec(
                 BehaviorSpec::new(60189, "AddEnergyToCard"),
-                vec![1, delta, 1],
+                vec![1, -1, delta],
                 Vec::new(),
             ),
             TargetRequest::self_only(),
@@ -466,7 +549,7 @@ fn event_conditions_use_the_deterministic_random_stream() {
     let mut slot = SkillEffectSlot::new(
         ParsedBehavior::from_spec(
             BehaviorSpec::new(60189, "AddEnergyToCard"),
-            vec![1, 2, 1],
+            vec![1, -1, 2],
             Vec::new(),
         ),
         TargetRequest::self_only(),
@@ -547,7 +630,7 @@ fn event_subscriber_does_not_publish_a_second_skill_action() {
     let mut slot = SkillEffectSlot::new(
         ParsedBehavior::from_spec(
             BehaviorSpec::new(60189, "AddEnergyToCard"),
-            vec![1, 2, 1],
+            vec![1, -1, 2],
             Vec::new(),
         ),
         TargetRequest::self_only(),
@@ -649,7 +732,7 @@ fn event_context_does_not_override_a_reactive_skills_own_target_rule() {
         slots: vec![SkillEffectSlot::new(
             ParsedBehavior::from_spec(
                 BehaviorSpec::new(60189, "AddEnergyToCard"),
-                vec![1, 2, 1],
+                vec![1, -1, 2],
                 Vec::new(),
             ),
             TargetRequest {

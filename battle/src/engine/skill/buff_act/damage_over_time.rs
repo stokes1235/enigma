@@ -1,4 +1,5 @@
 use sonettobuf::effect_type_enum::EffectType;
+use std::collections::HashMap;
 
 use crate::engine::{
     damage::{
@@ -29,6 +30,86 @@ enum DamageOverTimeKind {
     Dot,
     Poison,
     Radiance,
+}
+
+/// Reused only while building one batch from an immutable battle snapshot.
+/// Never retain this across applied damage, status changes, or player actions.
+#[derive(Default)]
+pub(crate) struct PoisonCalculationCache {
+    pairs: HashMap<(i64, i64), PoisonCalculation>,
+}
+
+#[derive(Default)]
+pub(crate) struct PoisonCalculation {
+    can_crit: Option<bool>,
+    crit_chance: Option<i32>,
+    crit_multiplier: Option<i32>,
+    genesis_multiplier: Option<i32>,
+    poison_multiplier: Option<i32>,
+}
+
+impl PoisonCalculationCache {
+    pub(crate) fn pair(&mut self, source: i64, target: i64) -> &mut PoisonCalculation {
+        self.pairs.entry((source, target)).or_default()
+    }
+}
+
+impl PoisonCalculation {
+    pub(crate) fn roll_crit(
+        &mut self,
+        managers: &BattleManagers,
+        pool: &TargetPool,
+        random: &mut RoundDeterminism,
+        buff_id: i32,
+        source: i64,
+        target: i64,
+    ) -> bool {
+        *self
+            .can_crit
+            .get_or_insert_with(|| poison_can_crit(managers, pool, source))
+            && random.roll_hidden_crit(
+                buff_id,
+                source,
+                target,
+                *self
+                    .crit_chance
+                    .get_or_insert_with(|| damage::crit_chance(source, target, pool, managers)),
+            )
+    }
+
+    pub(crate) fn crit_multiplier(
+        &mut self,
+        managers: &BattleManagers,
+        pool: &TargetPool,
+        source: i64,
+        target: i64,
+    ) -> i32 {
+        *self
+            .crit_multiplier
+            .get_or_insert_with(|| damage::crit_damage_multiplier(source, target, pool, managers))
+    }
+
+    pub(crate) fn genesis_multiplier(
+        &mut self,
+        managers: &BattleManagers,
+        source: i64,
+        target: i64,
+    ) -> i32 {
+        *self.genesis_multiplier.get_or_insert_with(|| {
+            crate::engine::damage::modifiers::periodic_genesis_multiplier(managers, source, target)
+        })
+    }
+
+    pub(crate) fn poison_multiplier(
+        &mut self,
+        managers: &BattleManagers,
+        source: i64,
+        target: i64,
+    ) -> i32 {
+        *self
+            .poison_multiplier
+            .get_or_insert_with(|| poison_damage_multiplier(managers, source, target))
+    }
 }
 
 impl DamageOverTimeKind {
@@ -64,6 +145,14 @@ pub fn supports_dot(args: &[i32]) -> bool {
     )
 }
 
+pub fn supports_round_end_dot(args: &[i32]) -> bool {
+    supports_dot(args)
+        || matches!(
+            args,
+            [0, attr_id, permille] if *attr_id == AttrId::Hp.id() && *permille > 0
+        )
+}
+
 pub fn matches(subscriber: &BuffActSubscriber) -> bool {
     DamageOverTimeKind::from_subscriber(subscriber).is_some()
 }
@@ -74,7 +163,7 @@ pub fn damage_rule_op(
     determinism: &mut RoundDeterminism,
     subscriber: &BuffActSubscriber,
 ) -> Option<RuleOp> {
-    damage_rule_op_with_duration(managers, pool, determinism, subscriber, false)
+    damage_rule_op_with_duration(managers, pool, determinism, subscriber, false, None)
 }
 
 pub fn damage_rule_ops(
@@ -83,7 +172,19 @@ pub fn damage_rule_ops(
     determinism: &mut RoundDeterminism,
     subscriber: &BuffActSubscriber,
 ) -> Vec<RuleOp> {
-    let Some(damage) = damage_rule_op(managers, pool, determinism, subscriber) else {
+    damage_rule_ops_cached(managers, pool, determinism, subscriber, None)
+}
+
+pub(crate) fn damage_rule_ops_cached(
+    managers: &BattleManagers,
+    pool: &TargetPool,
+    determinism: &mut RoundDeterminism,
+    subscriber: &BuffActSubscriber,
+    cache: Option<&mut PoisonCalculationCache>,
+) -> Vec<RuleOp> {
+    let Some(damage) =
+        damage_rule_op_with_duration(managers, pool, determinism, subscriber, false, cache)
+    else {
         return Vec::new();
     };
     let mut ops = Vec::new();
@@ -128,7 +229,25 @@ pub(crate) fn detonation_rule_op(
     subscriber: &BuffActSubscriber,
     consume: bool,
 ) -> Option<RuleOp> {
-    damage_rule_op_with_duration(managers, pool, determinism, subscriber, consume)
+    damage_rule_op_with_duration(managers, pool, determinism, subscriber, consume, None)
+}
+
+pub(crate) fn detonation_rule_op_cached(
+    managers: &BattleManagers,
+    pool: &TargetPool,
+    determinism: &mut RoundDeterminism,
+    subscriber: &BuffActSubscriber,
+    consume: bool,
+    cache: &mut PoisonCalculationCache,
+) -> Option<RuleOp> {
+    damage_rule_op_with_duration(
+        managers,
+        pool,
+        determinism,
+        subscriber,
+        consume,
+        Some(cache),
+    )
 }
 
 fn damage_rule_op_with_duration(
@@ -137,11 +256,17 @@ fn damage_rule_op_with_duration(
     determinism: &mut RoundDeterminism,
     subscriber: &BuffActSubscriber,
     remaining_duration: bool,
+    cache: Option<&mut PoisonCalculationCache>,
 ) -> Option<RuleOp> {
     let kind = DamageOverTimeKind::from_subscriber(subscriber)?;
     if matches!(kind, DamageOverTimeKind::Burn)
-        && managers.buff.active_features_for_owner(&managers.hp, subscriber.owner_uid)
-            .iter().any(|feature| feature.owner_alive && buff_act::is_kind(feature, BuffActKind::ImmunityBurn))
+        && managers
+            .buff
+            .active_features_of_kind_matching(&managers.hp, BuffActKind::ImmunityBurn, |owner| {
+                owner == subscriber.owner_uid
+            })
+            .iter()
+            .any(|feature| feature.owner_alive)
     {
         return None;
     }
@@ -204,34 +329,42 @@ fn damage_rule_op_with_duration(
         }
         _ => return None,
     };
-    let is_crit = matches!(kind, DamageOverTimeKind::Poison)
-        && poison_can_crit(managers, pool, source_uid)
-        && determinism.roll_hidden_crit(
+    let mut local = PoisonCalculation::default();
+    let stats = match cache {
+        Some(cache) => cache.pair(source_uid, subscriber.owner_uid),
+        None => &mut local,
+    };
+    let is_poison = matches!(kind, DamageOverTimeKind::Poison);
+    let is_crit = is_poison
+        && stats.roll_crit(
+            managers,
+            pool,
+            determinism,
             subscriber.buff_id,
             source_uid,
             subscriber.owner_uid,
-            damage::crit_chance(source_uid, subscriber.owner_uid, pool, managers),
         );
     let crit_multiplier = if is_crit {
-        damage::crit_damage_multiplier(source_uid, subscriber.owner_uid, pool, managers)
+        stats.crit_multiplier(managers, pool, source_uid, subscriber.owner_uid)
     } else {
         1000
     };
     let mut formula = DamageFormulaInput::genesis(
         amount,
         1_000,
-        crate::engine::damage::modifiers::periodic_genesis_multiplier(
-            managers,
-            source_uid,
-            subscriber.owner_uid,
-        ),
+        if is_poison {
+            stats.genesis_multiplier(managers, source_uid, subscriber.owner_uid)
+        } else {
+            crate::engine::damage::modifiers::periodic_genesis_multiplier(
+                managers,
+                source_uid,
+                subscriber.owner_uid,
+            )
+        },
     );
-    if matches!(kind, DamageOverTimeKind::Poison) {
-        formula.poison_multiplier = Some(poison_damage_multiplier(
-            managers,
-            source_uid,
-            subscriber.owner_uid,
-        ));
+    if is_poison {
+        formula.poison_multiplier =
+            Some(stats.poison_multiplier(managers, source_uid, subscriber.owner_uid));
     }
     formula.crit_multiplier = crit_multiplier;
     formula.is_crit = is_crit;
@@ -277,7 +410,11 @@ fn damage_rule_op_with_duration(
     ))))
 }
 
-pub(crate) fn poison_damage_multiplier(managers: &BattleManagers, source_uid: i64, target_uid: i64) -> i32 {
+pub(super) fn poison_damage_multiplier(
+    managers: &BattleManagers,
+    source_uid: i64,
+    target_uid: i64,
+) -> i32 {
     let value = |uid, attr_id| {
         managers.attribute.get(uid, attr_id)
             + managers.buff.attribute_delta(uid, attr_id)
@@ -288,11 +425,17 @@ pub(crate) fn poison_damage_multiplier(managers: &BattleManagers, source_uid: i6
     .max(0)
 }
 
-pub(crate) fn poison_can_crit(managers: &BattleManagers, pool: &TargetPool, source_uid: i64) -> bool {
+pub(super) fn poison_can_crit(
+    managers: &BattleManagers,
+    pool: &TargetPool,
+    source_uid: i64,
+) -> bool {
     let source_is_attacker = pool.source_is_attacker(source_uid);
     managers
         .buff
-        .active_features(&managers.hp)
+        .active_features_of_kind_matching(&managers.hp, BuffActKind::PoisonSettleCanCrit, |owner| {
+            pool.source_is_attacker(owner) == source_is_attacker
+        })
         .iter()
         .any(|feature| {
             pool.source_is_attacker(feature.owner_uid) == source_is_attacker
@@ -322,11 +465,17 @@ pub fn settlement_rule_op(
 ) -> Option<RuleOp> {
     let kind = DamageOverTimeKind::from_subscriber(subscriber)?;
     if matches!(kind, DamageOverTimeKind::Burn)
-        && managers.buff.active_features_for_owner(&managers.hp, subscriber.owner_uid)
-            .iter().any(|feature| {
-                feature.owner_alive && buff_act::is_kind(feature, BuffActKind::LockBurn)
+        && managers
+            .buff
+            .active_features_of_kind_matching(&managers.hp, BuffActKind::LockBurn, |owner| {
+                owner == subscriber.owner_uid
+            })
+            .iter()
+            .any(|feature| {
+                feature.owner_alive
                     && feature.values.get(1).is_some_and(|id| {
-                        *id == subscriber.buff_id || *id == managers.catalog().buff_type_id(subscriber.buff_id)
+                        *id == subscriber.buff_id
+                            || *id == managers.catalog().buff_type_id(subscriber.buff_id)
                     })
             })
     {
@@ -336,7 +485,7 @@ pub fn settlement_rule_op(
         .buff
         .snapshot(subscriber.owner_uid, subscriber.buff_uid)?;
     let current = buff.layer.unwrap_or_default();
-    let next = settled_layer(kind, current)?;
+    let next = settled_layer(kind, &subscriber.args, current)?;
     if next == 0 {
         Some(RuleOp::Command(BattleCommand::Buff(
             BuffCommand::Deactivate(BuffRemove {
@@ -372,9 +521,12 @@ pub fn settlement_rule_ops(
     .collect()
 }
 
-fn settled_layer(kind: DamageOverTimeKind, current: i32) -> Option<i32> {
+fn settled_layer(kind: DamageOverTimeKind, args: &[i32], current: i32) -> Option<i32> {
     match kind {
         DamageOverTimeKind::Burn | DamageOverTimeKind::Radiance => Some(current / 2),
+        DamageOverTimeKind::Dot if matches!(args, [0, attr_id, _] if AttrId::from_raw(*attr_id) == Some(AttrId::Hp)) => {
+            Some(current / 2)
+        }
         DamageOverTimeKind::Dot => None,
         DamageOverTimeKind::Poison => None,
     }
@@ -398,10 +550,18 @@ mod tests {
 
     #[test]
     fn radiance_halves_its_stacks() {
-        assert_eq!(settled_layer(DamageOverTimeKind::Radiance, 4), Some(2));
-        assert_eq!(settled_layer(DamageOverTimeKind::Radiance, 1), Some(0));
-        assert_eq!(settled_layer(DamageOverTimeKind::Burn, 4), Some(2));
-        assert_eq!(settled_layer(DamageOverTimeKind::Burn, 1), Some(0));
+        assert_eq!(settled_layer(DamageOverTimeKind::Radiance, &[], 4), Some(2));
+        assert_eq!(settled_layer(DamageOverTimeKind::Radiance, &[], 1), Some(0));
+        assert_eq!(settled_layer(DamageOverTimeKind::Burn, &[], 4), Some(2));
+        assert_eq!(settled_layer(DamageOverTimeKind::Burn, &[], 1), Some(0));
+        assert_eq!(
+            settled_layer(DamageOverTimeKind::Dot, &[0, AttrId::Hp.id(), 50], 18),
+            Some(9)
+        );
+        assert_eq!(
+            settled_layer(DamageOverTimeKind::Dot, &[0, AttrId::Attack.id(), 50], 18),
+            None
+        );
     }
 
     #[test]

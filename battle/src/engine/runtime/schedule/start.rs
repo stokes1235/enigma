@@ -51,7 +51,7 @@ pub fn run_round_start_split(
     catalog: &SkillEffectCatalog,
     determinism: &mut RoundDeterminism,
     context: TargetContext,
-    team_type: i32,
+    _team_type: i32,
 ) -> Result<(DrainResult, DrainResult), DrainError> {
     let mut before = run_before_ai_round_start(
         managers,
@@ -59,7 +59,7 @@ pub fn run_round_start_split(
         catalog,
         determinism,
         context,
-        team_type,
+        context.current_round.saturating_sub(1).max(0),
         &[],
         None,
     )?;
@@ -95,10 +95,17 @@ pub fn run_before_ai_round_start(
     catalog: &SkillEffectCatalog,
     determinism: &mut RoundDeterminism,
     context: TargetContext,
-    _team_type: i32,
+    active_round: i32,
     wave_entry_condition_uids: &[i64],
     action_phase_team: Option<i32>,
 ) -> Result<DrainResult, DrainError> {
+    let mut result = super::sovereign::run_unlock(managers, pool, catalog, determinism, context)?;
+    // Defender turn start follows the player's round-end settlement. Resolve
+    // the three armour states as one snapshot before any of them is removed.
+    append(
+        &mut result,
+        super::nightmare::resolve(managers, pool, catalog, determinism, context)?,
+    );
     let mut owner_uids = pool
         .defender_main
         .iter()
@@ -108,28 +115,30 @@ pub fn run_before_ai_round_start(
     owner_uids.extend(pool.assist_boss(crate::engine::fight::rules::DEFENDER_SIDE_UID));
     let round_start_duration_snapshot = duration_snapshot(managers, &owner_uids);
     let setup_owner_uids = round_start_setup_owner_uids(&owner_uids, 2);
-    let (mut result, pending_settlement, split_losses) = run_round_start_before_duration(
+    let (before, pending_settlement, split_losses) = run_round_start_before_duration(
         managers,
         pool,
         catalog,
         determinism,
         context,
+        active_round,
         2,
         &owner_uids,
         false,
         wave_entry_condition_uids,
         action_phase_team.is_some(),
     )?;
+    append(&mut result, before);
     debug_assert!(pending_settlement.capacity_groups.is_empty());
     debug_assert!(split_losses.frames.is_empty());
     if let Some(team) = action_phase_team {
-        let duration = drain::run(
+        let duration = run_round_start_durations(
             managers,
             pool,
             catalog,
             determinism,
             context,
-            round_start_duration_rules(&round_start_duration_snapshot),
+            &round_start_duration_snapshot,
         )?;
         let late_setup = drain::run_setup_stage_for_owners(
             managers,
@@ -144,6 +153,12 @@ pub fn run_before_ai_round_start(
         let mut action_phase = begin_round_phase(RoundPhase::ActionPhaseStart { team });
         append_round_phase(&mut action_phase, duration);
         append_round_phase(&mut action_phase, late_setup);
+        append_round_phase(
+            &mut action_phase,
+            run_round_start_side_skill_mechanics(
+                managers, pool, catalog, determinism, context, 2, &owner_uids,
+            )?,
+        );
         append_round_phase(
             &mut action_phase,
             run_action_phase_start(managers, pool, catalog, determinism, context, team)?,
@@ -161,6 +176,12 @@ pub fn run_before_ai_round_start(
                 SetupStage::RoundStartLate,
                 0,
                 &setup_owner_uids,
+            )?,
+        );
+        append(
+            &mut result,
+            run_round_start_side_skill_mechanics(
+                managers, pool, catalog, determinism, context, 2, &owner_uids,
             )?,
         );
     }
@@ -199,10 +220,10 @@ pub fn run_round_start_after_ai_split(
 > {
     // These mechanics are the first actions of the next round, even though they are projected in
     // the preceding BeginRound reply. Their reactions use the next round's fresh quotas.
+    managers.toughness.begin_round(context.current_round);
     managers.begin_reaction_round();
     let mut owner_uids = pool
-        .attacker_main
-        .iter()
+        .attacker_card_owners()
         .filter(|entity| managers.hp.current(entity.uid) > 0)
         .map(|entity| entity.uid)
         .collect::<Vec<_>>();
@@ -220,6 +241,35 @@ pub fn run_round_start_after_ai_split(
             round: context.current_round,
         },
     );
+    if managers
+        .rouge
+        .context()
+        .and_then(|context| context.catalyst.as_ref())
+        .is_some_and(|catalyst| catalyst.style_id == 4)
+    {
+        // The captured Pendulum battle sends this again on every round start.
+        // CardInfoPush describes only the opening hand; it cannot refresh the
+        // client's free-movement state after the first turn.
+        append(
+            &mut fight_steps,
+            drain::run(
+                managers,
+                pool,
+                catalog,
+                determinism,
+                context,
+                [RuleOp::EffectMarker {
+                    target_uid: 0,
+                    effect_type: sonettobuf::effect_type_enum::EffectType::Extramoveact as i32,
+                    effect_num: -1,
+                    effect_num1: Some(0),
+                    config_effect: 60005,
+                    reserve_id: Some(0),
+                    reserve_str: None,
+                }],
+            )?,
+        );
+    }
     if !entering_uids.is_empty() {
         append(
             &mut fight_steps,
@@ -255,6 +305,7 @@ pub fn run_round_start_after_ai_split(
         catalog,
         determinism,
         context,
+        context.current_round,
         1,
         &owner_uids,
         true,
@@ -299,26 +350,26 @@ pub fn run_round_start_after_ai_split(
         )?,
     );
     if setup_layout != Some(crate::engine::fight::versions::RoundStartSetupLayout::Version7) {
-        let duration = drain::run(
+        let duration = run_round_start_durations(
             managers,
             pool,
             catalog,
             determinism,
             context,
-            round_start_duration_rules(&round_start_duration_snapshot),
+            &round_start_duration_snapshot,
         )?;
         append_round_phase(&mut settlement, duration);
     }
     if version_seven {
         append_round_phase(
             &mut settlement,
-            drain::run(
+            run_round_start_durations(
                 managers,
                 pool,
                 catalog,
                 determinism,
                 context,
-                round_start_duration_rules(&round_start_duration_snapshot),
+                &round_start_duration_snapshot,
             )?,
         );
     }
@@ -419,6 +470,14 @@ pub fn run_round_start_after_ai_split(
     };
     let mut sync_phase = begin_round_phase(RoundPhase::RoundStartSync);
     append_round_phase(&mut sync_phase, sync_setup);
+    if version_seven {
+        append_round_phase(
+            &mut sync_phase,
+            run_round_start_side_skill_mechanics(
+                managers, pool, catalog, determinism, context, 1, &owner_uids,
+            )?,
+        );
+    }
     let deferred_settlement_setup = if version_seven {
         drain::run_skill_setup_schedule(
             managers,
@@ -459,6 +518,12 @@ pub fn run_round_start_after_ai_split(
         append(&mut fight_steps, settlement);
         append(&mut fight_steps, sync_phase);
         append(&mut fight_steps, late_setup);
+        append(
+            &mut fight_steps,
+            run_round_start_side_skill_mechanics(
+                managers, pool, catalog, determinism, context, 1, &owner_uids,
+            )?,
+        );
         append(&mut fight_steps, card_cleanup);
     }
     let hand_snapshot = managers.card.hand().to_vec();
@@ -498,6 +563,13 @@ pub fn run_round_start_after_ai_split(
             &owner_uids,
         )?,
     );
+    let rouge_round = crate::rouge::round_start(managers, pool, context.current_round, determinism);
+    if !rouge_round.is_empty() {
+        append(
+            &mut next_round_begin_steps,
+            drain::run_command_group(managers, pool, catalog, determinism, context, rouge_round)?,
+        );
+    }
     append(
         &mut next_round_begin_steps,
         run_card_energy_allocation(managers, pool, catalog, determinism, context, 1)?,
@@ -605,6 +677,20 @@ fn duration_advance_rule(take_stage: i32, snapshot: &[(i64, i64)]) -> Option<Rul
     })
 }
 
+fn run_round_start_durations(
+    managers: &mut BattleManagers,
+    pool: &TargetPool,
+    catalog: &SkillEffectCatalog,
+    determinism: &mut RoundDeterminism,
+    context: TargetContext,
+    snapshot: &[(i64, i64)],
+) -> Result<DrainResult, DrainError> {
+    let mut ops =
+        crate::rouge::fade_before_duration(managers, effect_time::ROUND_START_DURATION, snapshot);
+    ops.extend(round_start_duration_rules(snapshot));
+    drain::run(managers, pool, catalog, determinism, context, ops)
+}
+
 fn round_start_duration_rules(snapshot: &[(i64, i64)]) -> impl Iterator<Item = RuleOp> + '_ {
     effect_time::ROUND_START_DURATION_STAGES
         .into_iter()
@@ -658,6 +744,13 @@ pub fn run_start(
 ) -> Result<(DrainResult, Vec<sonettobuf::CardInfo>), DrainError> {
     let mut opening_ultimate_cards: Option<Vec<sonettobuf::CardInfo>> = None;
     let mut result = DrainResult::default();
+    let rouge_opening = crate::rouge::opening(managers, pool);
+    if !rouge_opening.is_empty() {
+        append(
+            &mut result,
+            drain::run_command_group(managers, pool, catalog, determinism, context, rouge_opening)?,
+        );
+    }
     let conduit_initializations = managers
         .conduit
         .initialization_commands()
@@ -679,12 +772,10 @@ pub fn run_start(
     }
     let mut card_setup = Some(card_setup);
     let mut dealt_cards = None;
-    let mut opening_deck_counts = None;
     let mut opening_hand_limit = None;
     let mut opening_draws = Vec::new();
     let owner_uids = pool
-        .attacker_main
-        .iter()
+        .attacker_card_owners()
         .filter(|entity| managers.hp.current(entity.uid) > 0)
         .map(|entity| entity.uid)
         .collect::<Vec<_>>();
@@ -693,6 +784,7 @@ pub fn run_start(
     let mut opening_duration_snapshot = None;
     let mut opening_duration_captured = false;
     let mut opening_settlement = None;
+    let mut opening_late_ran = false;
     let version7_opening =
         crate::engine::fight::versions::round_start_setup_layout(managers.fight_version())
             == Some(crate::engine::fight::versions::RoundStartSetupLayout::Version7);
@@ -705,9 +797,16 @@ pub fn run_start(
                 determinism,
                 context,
                 &setup_owner_uids,
+                opening_late_ran,
             )?;
             let mut sync = begin_round_phase(RoundPhase::RoundStartSync);
             append_opening_round_phase(&mut sync, sync_setup);
+            append_opening_round_phase(
+                &mut sync,
+                run_round_start_side_skill_mechanics(
+                    managers, pool, catalog, determinism, context, 1, &owner_uids,
+                )?,
+            );
             append(&mut result, sync);
             continue;
         }
@@ -736,13 +835,13 @@ pub fn run_start(
                     .expect("opening schedule reaches round start before the buff gate");
                 append_round_phase(
                     &mut settlement,
-                    drain::run(
+                    run_round_start_durations(
                         managers,
                         pool,
                         catalog,
                         determinism,
                         context,
-                        round_start_duration_rules(&duration_snapshot),
+                        &duration_snapshot,
                     )?,
                 );
             }
@@ -799,6 +898,89 @@ pub fn run_start(
                 );
             }
             append(&mut result, settlement);
+            if version7_opening {
+                let (mut losses, settlement_plan) = run_round_start_loss_mechanics(
+                    managers,
+                    pool,
+                    catalog,
+                    determinism,
+                    context,
+                    None,
+                )?;
+                if !losses.frames.is_empty() {
+                    let late_setup = drain::run_opening_parent_late_setup(
+                        managers,
+                        pool,
+                        catalog,
+                        determinism,
+                        context,
+                        &setup_owner_uids,
+                    )?;
+                    append_opening_round_phase(&mut losses, late_setup);
+                    opening_late_ran = true;
+                    append(&mut result, losses);
+                }
+                if settlement_plan.capacity_groups.is_empty() {
+                    append(
+                        &mut result,
+                        run_round_start_after_loss_mechanics(
+                            managers,
+                            pool,
+                            catalog,
+                            determinism,
+                            context,
+                            &owner_uids,
+                            settlement_plan,
+                        )?,
+                    );
+                } else {
+                    let mut capacity_sync = begin_round_phase(RoundPhase::RoundStartCapacitySync);
+                    append_round_phase(
+                        &mut capacity_sync,
+                        run_round_start_owner_settlement(
+                            managers,
+                            pool,
+                            catalog,
+                            determinism,
+                            context,
+                            settlement_plan,
+                        )?,
+                    );
+                    append(&mut result, capacity_sync);
+
+                    let mut settlement = begin_round_phase(RoundPhase::RoundStartSettlement);
+                    append_opening_settlement(
+                        &mut settlement,
+                        run_round_start_skill_mechanics(
+                            managers,
+                            pool,
+                            catalog,
+                            determinism,
+                            context,
+                            &owner_uids,
+                        )?,
+                        true,
+                    );
+                    append(&mut result, settlement);
+                }
+                let duration_snapshot = opening_duration_snapshot
+                    .take()
+                    .expect("Version7 advances late duration after round-start reactions");
+                append(
+                    &mut result,
+                    drain::run(
+                        managers,
+                        pool,
+                        catalog,
+                        determinism,
+                        context,
+                        duration_advance_rule(
+                            effect_time::ROUND_START_AFTER_REACTION_DURATION,
+                            &duration_snapshot,
+                        ),
+                    )?,
+                );
+            }
             continue;
         }
         if stage == SetupStage::CardSetup {
@@ -913,9 +1095,21 @@ pub fn run_start(
                     )?,
                 );
             }
+            managers.card.begin_opening_deal();
             dealt_cards = Some(managers.card.hand().to_vec());
             push_cue(&mut result.frames, RoundCue::EnterFightDeal);
-            opening_deck_counts = Some((initial_deck_num, managers.card.deck_num()));
+            let mut deck_counts = Vec::new();
+            if initial_deck_num > 0 {
+                deck_counts.push(RoundCue::DeckCount {
+                    count: initial_deck_num,
+                    team_type: 1,
+                });
+            }
+            deck_counts.push(RoundCue::DeckCount {
+                count: managers.card.deck_num(),
+                team_type: 1,
+            });
+            push_cues(&mut result.frames, deck_counts);
         }
         let stage_result = if matches!(
             stage,
@@ -977,14 +1171,21 @@ pub fn run_start(
         } else {
             append(&mut result, stage_result);
         }
+        if !version7_opening && stage == SetupStage::RoundStartLate {
+            append(
+                &mut result,
+                run_round_start_side_skill_mechanics(
+                    managers, pool, catalog, determinism, context, 1, &owner_uids,
+                )?,
+            );
+        }
         if matches!(stage, SetupStage::BattleStart | SetupStage::EnterFight) {
             let card_mechanic = crate::engine::mechanic::card::CardMechanic;
             let frozen = opening_ultimate_cards.take().unwrap_or_default();
             let normal = card_mechanic.normal_ultimate_cards(pool, managers);
             let special = card_mechanic.special_team_cards(pool, managers, &[]);
             opening_ultimate_cards = Some(
-                pool.attacker_main
-                    .iter()
+                pool.attacker_card_owners()
                     .filter_map(|entity| {
                         frozen
                             .iter()
@@ -1029,6 +1230,7 @@ pub fn run_start(
                         .expect("Version7 keeps settlement open through duration setup"),
                     duration,
                 );
+                continue;
             }
             let (losses, settlement_plan) = run_round_start_loss_mechanics(
                 managers,
@@ -1089,31 +1291,9 @@ pub fn run_start(
                 );
                 opening_settlement = Some(settlement);
             }
-            if version7_opening {
-                let duration_snapshot = opening_duration_snapshot
-                    .take()
-                    .expect("Version7 advances late duration after round-start reactions");
-                let duration = drain::run(
-                    managers,
-                    pool,
-                    catalog,
-                    determinism,
-                    context,
-                    duration_advance_rule(
-                        effect_time::ROUND_START_AFTER_REACTION_DURATION,
-                        &duration_snapshot,
-                    ),
-                )?;
-                append_opening_round_phase(
-                    opening_settlement
-                        .as_mut()
-                        .expect("Version7 keeps settlement open through late duration"),
-                    duration,
-                );
-            }
         }
     }
-    let mut opening_refill = super::run_opening_hand_refill(
+    let opening_refill = super::run_opening_hand_refill(
         managers,
         pool,
         catalog,
@@ -1125,26 +1305,9 @@ pub fn run_start(
         },
     )?;
     determinism.clear_card_draws();
-    let (initial_deck_num, setup_deck_num) =
-        opening_deck_counts.expect("start schedule has one CardSetup stage");
-    let mut setup_deck_counts = DrainResult::default();
-    let mut deck_counts = Vec::new();
-    if initial_deck_num > 0 {
-        deck_counts.push(RoundCue::DeckCount {
-            count: initial_deck_num,
-            team_type: 1,
-        });
-    }
-    deck_counts.push(RoundCue::DeckCount {
-        count: setup_deck_num,
-        team_type: 1,
-    });
-    push_cues(&mut setup_deck_counts.frames, deck_counts);
-    append_round_phase(&mut opening_refill, setup_deck_counts);
     append(&mut result, opening_refill);
     let owner_uids = pool
-        .attacker_main
-        .iter()
+        .attacker_card_owners()
         .filter(|entity| managers.hp.current(entity.uid) > 0)
         .map(|entity| entity.uid)
         .collect::<Vec<_>>();
@@ -1173,6 +1336,27 @@ pub fn run_start(
             drain::ReactionLane::Skills,
             Some(&owner_uids),
         )?,
+    );
+    // Medication cards must be added after CardSetup/refill; the setup would
+    // otherwise replace the entire hand. Their entry gate prevents a replay
+    // or a repeated setup from generating a second copy.
+    let rouge_cards = crate::rouge::opening_cards(managers);
+    if !rouge_cards.is_empty() {
+        append(
+            &mut result,
+            drain::run_command_group(managers, pool, catalog, determinism, context, rouge_cards)?,
+        );
+    }
+    let rouge_round = crate::rouge::round_start(managers, pool, context.current_round, determinism);
+    if !rouge_round.is_empty() {
+        append(
+            &mut result,
+            drain::run_command_group(managers, pool, catalog, determinism, context, rouge_round)?,
+        );
+    }
+    append(
+        &mut result,
+        super::sovereign::run_unlock(managers, pool, catalog, determinism, context)?,
     );
     append(
         &mut result,
@@ -1218,6 +1402,10 @@ pub fn run_start(
             )?,
         );
     }
+    append(
+        &mut result,
+        run_ai_preparation(managers, pool, catalog, determinism, context)?,
+    );
     Ok((
         result,
         dealt_cards.expect("start schedule has one CardSetup stage"),
@@ -1231,6 +1419,7 @@ fn run_round_start_before_duration(
     catalog: &SkillEffectCatalog,
     determinism: &mut RoundDeterminism,
     context: TargetContext,
+    condition_round: i32,
     team: i32,
     owner_uids: &[i64],
     split_settlement: bool,
@@ -1294,6 +1483,15 @@ fn run_round_start_before_duration(
         } else {
             setup_owner_uids.clone()
         };
+        // RoundAfter runs with the initial duration tick and tests which global
+        // round is opening. Later defender conditions still use its acting round.
+        let setup_context = if stage == SetupStage::RoundStartCondition
+            && priority != effect_time::ROUND_START_INITIAL_DURATION
+        {
+            TargetContext { current_round: condition_round, ..context }
+        } else {
+            context
+        };
         append(
             &mut result,
             drain::run_setup_stage_for_owners(
@@ -1301,7 +1499,7 @@ fn run_round_start_before_duration(
                 pool,
                 catalog,
                 determinism,
-                context,
+                setup_context,
                 stage,
                 priority,
                 &pending_owner_uids,
@@ -1349,13 +1547,13 @@ fn run_round_start_before_duration(
     if !defer_round_start_duration {
         append_round_phase(
             &mut round_start_event,
-            drain::run(
+            run_round_start_durations(
                 managers,
                 pool,
                 catalog,
                 determinism,
                 context,
-                round_start_duration_rules(&duration_snapshot),
+                &duration_snapshot,
             )?,
         );
     }
@@ -1484,6 +1682,61 @@ fn run_round_start_skill_mechanics(
         drain::ReactionLane::Skills,
         Some(owner_uids),
     )
+}
+
+/// Side-owned RoundStart subscriptions resolve after that side's per-actor
+/// late setup. The official Storm sample shows its actor-owned replacement
+/// skills settling before the battlefield-owned 8018104 card rewrite.
+fn run_round_start_side_skill_mechanics(
+    managers: &mut BattleManagers,
+    pool: &TargetPool,
+    catalog: &SkillEffectCatalog,
+    determinism: &mut RoundDeterminism,
+    context: TargetContext,
+    team: i32,
+    active_owners: &[i64],
+) -> Result<DrainResult, DrainError> {
+    if active_owners.is_empty() {
+        return Ok(DrainResult::default());
+    }
+    let side = match team {
+        1 => crate::engine::fight::rules::ATTACKER_SIDE_UID,
+        2 => crate::engine::fight::rules::DEFENDER_SIDE_UID,
+        _ => return Ok(DrainResult::default()),
+    };
+    let subscribers = crate::engine::skill::subscriber::for_compiled_owner_events(
+        pool,
+        managers,
+        catalog,
+        [EventKind::RoundStart],
+        &[side],
+    )
+    .map_err(DrainError::Subscriber)?;
+    if subscribers.skills.is_empty() {
+        return Ok(DrainResult::default());
+    }
+    let mut result = drain::run_group_event(
+        managers, pool, catalog, determinism, context, BattleEvent::RoundStart,
+        drain::ReactionLane::Skills, Some(&[side]),
+    )?;
+    // This is the same RoundStart event already published for the active
+    // actors, not a second event. Preserve any events caused by the skill.
+    if matches!(result.events.first(), Some(BattleEvent::RoundStart)) {
+        result.events.remove(0);
+    }
+    fn has_items(frame: &SemanticFrame) -> bool {
+        frame.items.iter().any(|item| match item {
+            FrameItem::Child(child) => has_items(child),
+            FrameItem::Change(_) | FrameItem::Cue(_) => true,
+        })
+    }
+    if result.outcomes.is_empty()
+        && result.events.is_empty()
+        && !result.frames.iter().any(has_items)
+    {
+        return Ok(DrainResult::default());
+    }
+    Ok(result)
 }
 
 fn run_round_start_damage_heal_settlement(

@@ -69,9 +69,88 @@ pub(super) fn active_feature(
     buff: &BuffInfo,
     definition: Option<&BuffDefinition>,
 ) -> Vec<ActiveBuffFeature> {
+    active_feature_selected(
+        game,
+        owner_uid,
+        team_type,
+        owner_alive,
+        buff,
+        definition,
+        None,
+    )
+}
+
+pub(super) fn active_feature_selected(
+    game: Option<&config::GameDB>,
+    owner_uid: i64,
+    team_type: i32,
+    owner_alive: bool,
+    buff: &BuffInfo,
+    definition: Option<&BuffDefinition>,
+    kind: Option<BuffActKind>,
+) -> Vec<ActiveBuffFeature> {
+    active_feature_filtered(
+        game,
+        owner_uid,
+        team_type,
+        owner_alive,
+        buff,
+        definition,
+        |feature| kind.is_none_or(|kind| feature.kind == Some(kind)),
+    )
+}
+
+pub(super) fn active_feature_subscribed(
+    game: Option<&config::GameDB>,
+    owner_uid: i64,
+    team_type: i32,
+    owner_alive: bool,
+    buff: &BuffInfo,
+    definition: Option<&BuffDefinition>,
+    events: &[crate::engine::event::kind::EventKind],
+) -> Vec<ActiveBuffFeature> {
+    active_feature_filtered(
+        game,
+        owner_uid,
+        team_type,
+        owner_alive,
+        buff,
+        definition,
+        |feature| {
+            feature.values.first().is_some_and(|act_id| {
+                events.iter().any(|event| {
+                    registry::subscribes_to_event(
+                        *act_id,
+                        &feature.act_type,
+                        feature.effect_time,
+                        *event,
+                    )
+                })
+            })
+        },
+    )
+}
+
+fn active_feature_filtered(
+    game: Option<&config::GameDB>,
+    owner_uid: i64,
+    team_type: i32,
+    owner_alive: bool,
+    buff: &BuffInfo,
+    definition: Option<&BuffDefinition>,
+    include: impl Fn(&ResolvedBuffFeature) -> bool,
+) -> Vec<ActiveBuffFeature> {
     let Some(definition) = definition else {
         return Vec::new();
     };
+    // Children must still be expanded even if the parent itself does not
+    // subscribe. Other unrelated statuses need no allocation at all.
+    if !definition.features().iter().any(|feature| {
+        feature.arguments_supported
+            && (include(feature) || feature.kind == Some(BuffActKind::SubBuff))
+    }) {
+        return Vec::new();
+    }
     let buff_id = buff.buff_id.unwrap_or_default();
     let mut visited = vec![buff_id];
     active_features_for_definition(
@@ -81,6 +160,7 @@ pub(super) fn active_feature(
         definition,
         game,
         &mut visited,
+        &include,
     )
 }
 
@@ -91,6 +171,7 @@ fn active_features_for_definition(
     definition: &BuffDefinition,
     game: Option<&config::GameDB>,
     visited: &mut Vec<i32>,
+    include: &impl Fn(&ResolvedBuffFeature) -> bool,
 ) -> Vec<ActiveBuffFeature> {
     let (owner_uid, team_type, owner_alive) = owner;
     if definition.has_effect_count() && buff.count.unwrap_or_default() <= 0 {
@@ -101,20 +182,22 @@ fn active_features_for_definition(
         if !feature.arguments_supported {
             continue;
         }
-        output.push(ActiveBuffFeature {
-            owner_uid,
-            source_uid: buff.from_uid.unwrap_or_default(),
-            buff_uid: buff.uid.unwrap_or_default(),
-            buff_id: feature_buff_id,
-            amount: super::count_or_layer_from(buff, Some(definition)),
-            team_type,
-            owner_alive,
-            act_type: feature.act_type.clone(),
-            effect_time: feature.effect_time,
-            effect_condition: feature.effect_condition,
-            values: feature.values.clone(),
-            raw: feature.raw.clone(),
-        });
+        if include(feature) {
+            output.push(ActiveBuffFeature {
+                owner_uid,
+                source_uid: buff.from_uid.unwrap_or_default(),
+                buff_uid: buff.uid.unwrap_or_default(),
+                buff_id: feature_buff_id,
+                amount: super::count_or_layer_from(buff, Some(definition)),
+                team_type,
+                owner_alive,
+                act_type: feature.act_type.clone(),
+                effect_time: feature.effect_time,
+                effect_condition: feature.effect_condition,
+                values: feature.values.clone(),
+                raw: feature.raw.clone(),
+            });
+        }
         if feature.kind != Some(crate::engine::skill::buff_act::registry::BuffActKind::SubBuff) {
             continue;
         }
@@ -136,6 +219,7 @@ fn active_features_for_definition(
             &child,
             game,
             visited,
+            include,
         ));
         visited.pop();
     }
@@ -196,6 +280,7 @@ pub(super) fn passive_skill_links(
     owner_uid: i64,
     features: &[ResolvedBuffFeature],
     amount: i32,
+    includes_child: &impl Fn(i32) -> bool,
 ) -> Vec<BuffPassiveSkillLink> {
     let mut output = Vec::new();
     collect_passive_skill_links(
@@ -203,6 +288,7 @@ pub(super) fn passive_skill_links(
         owner_uid,
         features,
         amount,
+        includes_child,
         &mut Vec::new(),
         &mut output,
     );
@@ -214,6 +300,7 @@ fn collect_passive_skill_links(
     owner_uid: i64,
     features: &[ResolvedBuffFeature],
     amount: i32,
+    includes_child: &impl Fn(i32) -> bool,
     visited: &mut Vec<i32>,
     output: &mut Vec<BuffPassiveSkillLink>,
 ) {
@@ -240,7 +327,7 @@ fn collect_passive_skill_links(
         let Some(&child_buff_id) = feature.values.get(1) else {
             continue;
         };
-        if visited.contains(&child_buff_id) {
+        if visited.contains(&child_buff_id) || !includes_child(child_buff_id) {
             continue;
         }
         let Some(child) = game.and_then(|game| BuffDefinition::configured(game, child_buff_id))
@@ -248,7 +335,9 @@ fn collect_passive_skill_links(
             continue;
         };
         visited.push(child_buff_id);
-        collect_passive_skill_links(game, owner_uid, child.features(), amount, visited, output);
+        collect_passive_skill_links(
+            game, owner_uid, child.features(), amount, includes_child, visited, output,
+        );
         visited.pop();
     }
 }
@@ -380,7 +469,7 @@ mod tests {
                 .any(|feature| { feature.buff_id == 31260201 && feature.act_id() == Some(865) })
         );
         assert_eq!(
-            passive_skill_links(config::try_get(), 10, definition.features(), 1),
+            passive_skill_links(config::try_get(), 10, definition.features(), 1, &|_| true),
             vec![BuffPassiveSkillLink {
                 owner_uid: 10,
                 runtime_target_uid: 10,

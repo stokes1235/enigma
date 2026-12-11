@@ -1,34 +1,112 @@
 use super::*;
 
 #[test]
-fn selected_event_discovery_preserves_each_lane_and_owner_order() {
+fn filtered_subscribers_match_full_scan_for_poison_and_nested_features() {
     crate::test_support::init_config();
     let fight = Fight {
         attacker: Some(FightTeam {
-            entitys: [10, 11].into_iter().map(|uid| FightEntityInfo {
-                uid: Some(uid), team_type: Some(1), current_hp: Some(1),
-                passive_skill: vec![31100531],
-                buffs: vec![BuffInfo { uid: Some(uid + 100), buff_id: Some(8112651),
-                    from_uid: Some(uid), count: Some(3), layer: Some(3), ..Default::default() }],
+            entitys: vec![FightEntityInfo {
+                uid: Some(10),
+                team_type: Some(1),
+                current_hp: Some(100),
+                buffs: vec![
+                    BuffInfo {
+                        uid: Some(1),
+                        buff_id: Some(31260151),
+                        from_uid: Some(10),
+                        count: Some(1),
+                        ..Default::default()
+                    },
+                    BuffInfo {
+                        uid: Some(2),
+                        buff_id: Some(31260201),
+                        from_uid: Some(10),
+                        ..Default::default()
+                    },
+                    BuffInfo {
+                        uid: Some(3),
+                        buff_id: Some(30940182),
+                        from_uid: Some(10),
+                        ..Default::default()
+                    },
+                ],
                 ..Default::default()
-            }).collect(),
+            }],
+            ..Default::default()
+        }),
+        defender: Some(FightTeam {
+            entitys: vec![FightEntityInfo {
+                uid: Some(-1),
+                team_type: Some(2),
+                current_hp: Some(100),
+                buffs: (0..50)
+                    .map(|i| BuffInfo {
+                        uid: Some(100 + i),
+                        buff_id: Some(31420000),
+                        from_uid: Some(10),
+                        layer: Some(1),
+                        ..Default::default()
+                    })
+                    .collect(),
+                ..Default::default()
+            }],
             ..Default::default()
         }),
         ..Default::default()
     };
-    let catalog = SkillEffectCatalog::from_fight(config::configs::get(), &fight);
     let pool = TargetPool::from_fight(&fight);
     let managers = BattleManagers::seeded(&fight);
-    let events = [EventKind::SkillAction, EventKind::SkillCast, EventKind::RoundStart];
-    let full = for_compiled_owner_events(&pool, &managers, &catalog, events, &[11, 10]).unwrap();
-    assert!(!full.skills.is_empty());
-    assert!(!full.buff_acts.is_empty());
-    let skills = for_compiled_selected_events(&pool, &managers, &catalog, events, Some(&[11, 10]), true, false).unwrap();
-    let buffs = for_compiled_selected_events(&pool, &managers, &catalog, events, Some(&[11, 10]), false, true).unwrap();
-    assert_eq!(skills.skills, full.skills);
-    assert!(skills.buff_acts.is_empty());
-    assert_eq!(buffs.buff_acts, full.buff_acts);
-    assert!(buffs.skills.is_empty());
+    let catalog = SkillEffectCatalog::from_fight(config::configs::get(), &fight);
+    let full = managers.buff.active_features(&managers.hp);
+    for event in [
+        EventKind::RoundEnd,
+        EventKind::Riposte,
+        EventKind::BeAttacked,
+        EventKind::SkillAction,
+        EventKind::BuffAdded,
+    ] {
+        let expected = for_active_buff_features(&managers, &full, event);
+        assert_eq!(
+            for_active_buffs(&managers, event),
+            expected,
+            "event={event:?}"
+        );
+        let mut expected_owner = expected;
+        retain_in_owner_order(&mut expected_owner, &[-1], |item| item.owner_uid);
+        assert_eq!(
+            active_buffs_for_owners(&managers, event, &[-1]),
+            expected_owner,
+            "event={event:?}"
+        );
+    }
+    let events = [
+        EventKind::RoundEnd,
+        EventKind::BeAttacked,
+        EventKind::RoundEnd,
+    ];
+    let mut expected = Vec::new();
+    for event in events {
+        let mut items = for_active_buff_features(&managers, &full, event);
+        items.extend(for_configured_buff_acts(&pool, &managers, &catalog, event));
+        for item in items {
+            if !expected.contains(&item) {
+                expected.push(item);
+            }
+        }
+    }
+    let actual = for_compiled_events(&pool, &managers, &catalog, events).unwrap();
+    assert_eq!(actual.buff_acts, expected);
+    let mut owner_reference = actual.clone();
+    retain_in_owner_order(&mut owner_reference.skills, &[-1, 10], |item| {
+        item.owner_uid
+    });
+    retain_in_owner_order(&mut owner_reference.buff_acts, &[-1, 10], |item| {
+        item.owner_uid
+    });
+    assert_eq!(
+        for_compiled_owner_events(&pool, &managers, &catalog, events, &[-1, 10]).unwrap(),
+        owner_reference
+    );
 }
 
 #[test]
@@ -344,4 +422,67 @@ fn discovers_event_passives_linked_by_active_buffs() {
             .with_timing(crate::engine::event::subscription::ReactionTiming::AfterSharedHit),
         }]
     );
+}
+
+#[test]
+fn combined_event_buff_discovery_matches_individual_events() {
+    crate::test_support::init_config();
+    let fight = Fight {
+        attacker: Some(FightTeam {
+            entitys: [10, 11]
+                .into_iter()
+                .map(|uid| FightEntityInfo {
+                    uid: Some(uid),
+                    team_type: Some(1),
+                    current_hp: Some(1),
+                    passive_skill: vec![31100531],
+                    buffs: vec![BuffInfo {
+                        uid: Some(uid + 100),
+                        buff_id: Some(8112651),
+                        from_uid: Some(uid),
+                        count: Some(3),
+                        layer: Some(3),
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                })
+                .collect(),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let catalog = SkillEffectCatalog::from_fight(config::configs::get(), &fight);
+    let pool = TargetPool::from_fight(&fight);
+    let managers = BattleManagers::seeded(&fight);
+    let events = [
+        EventKind::SkillAction,
+        EventKind::SkillCast,
+        EventKind::RoundStart,
+    ];
+    let combined = for_compiled_events(&pool, &managers, &catalog, events).unwrap();
+    let mut expected = Vec::new();
+    for event in events {
+        for buff_act in for_compiled_event(&pool, &managers, &catalog, event)
+            .unwrap()
+            .buff_acts
+        {
+            if !expected.contains(&buff_act) {
+                expected.push(buff_act);
+            }
+        }
+    }
+    assert!(!expected.is_empty());
+    assert_eq!(combined.buff_acts, expected);
+    for owner in [10, 11, 99] {
+        let all = managers
+            .buff
+            .active_features(&managers.hp)
+            .into_iter()
+            .filter(|feature| feature.owner_uid == owner)
+            .collect::<Vec<_>>();
+        assert_eq!(
+            managers.buff.active_features_for_owner(&managers.hp, owner),
+            all
+        );
+    }
 }

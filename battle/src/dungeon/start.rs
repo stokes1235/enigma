@@ -1,13 +1,63 @@
 use super::attacker::{Attacker, BattleRoster};
 use crate::engine::fight::{defender::Defender, versions};
 use anyhow::Result;
-use sonettobuf::{Fight, FightGroup, FightTaskBox, fight::FightActType};
+use sonettobuf::{Fight, FightGroup, fight::FightActType};
 
 pub struct BuiltFight {
     pub fight: Fight,
+    pub player_level: i32,
     pub ex_attributes: Vec<(i64, sonettobuf::HeroExAttribute)>,
     pub sp_attributes: Vec<(i64, sonettobuf::HeroSpAttribute)>,
+    pub rouge: Option<crate::rouge::RougeContext>,
     pub(crate) battle_rule_skills: Vec<crate::engine::fight::rules::OwnedBattleSkill>,
+}
+
+impl BuiltFight {
+    pub fn apply_attacker_rules(&mut self, tables: &config::GameDB, rules: &[i32]) -> Result<()> {
+        use crate::engine::fight::rules::{ATTACKER_SIDE_UID, AdditionRuleType, OwnedBattleSkill};
+        for id in rules {
+            let row = tables
+                .rule
+                .get(*id)
+                .ok_or_else(|| anyhow::anyhow!("missing attacker rule {id}"))?;
+            let skill_id = row.effect.parse::<i32>()?;
+            match AdditionRuleType::from_id(row.r#type) {
+                Some(AdditionRuleType::FightSkill) => {
+                    self.battle_rule_skills.push(OwnedBattleSkill {
+                        owner_uid: ATTACKER_SIDE_UID,
+                        skill_id,
+                    })
+                }
+                Some(AdditionRuleType::Skill) => {
+                    if let Some(team) = self.fight.attacker.as_mut() {
+                        for hero in team.entitys.iter_mut().chain(&mut team.sub_entitys) {
+                            hero.passive_skill.push(skill_id);
+                        }
+                    }
+                }
+                _ => anyhow::bail!("unsupported attacker rule type {} for {id}", row.r#type),
+            }
+        }
+        Ok(())
+    }
+
+    /// Restore the frozen inputs for a Rouge dungeon without loading a live roster.
+    pub fn from_rouge_snapshot(
+        fight: Fight,
+        player_level: i32,
+        ex_attributes: Vec<(i64, sonettobuf::HeroExAttribute)>,
+        sp_attributes: Vec<(i64, sonettobuf::HeroSpAttribute)>,
+        rouge: Option<crate::rouge::RougeContext>,
+    ) -> Self {
+        Self {
+            fight,
+            player_level,
+            ex_attributes,
+            sp_attributes,
+            rouge,
+            battle_rule_skills: Vec::new(),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Default)]
@@ -47,6 +97,7 @@ pub fn build_fight(
     )?;
 
     Ok(BuiltFight {
+        player_level: roster.player_level,
         fight: Fight {
             attacker: Some(attacker.team),
             defender: Some(defender.team),
@@ -62,11 +113,14 @@ pub fn build_fight(
             last_change_hero_uid: Some(0),
             progress: Some(0),
             progress_max: Some(0),
-            fight_task_box: Some(FightTaskBox { tasks: vec![] }),
+            fight_task_box: Some(crate::engine::manager::fight_task::configured_box(
+                catalog, episode_id,
+            )?),
             ..Default::default()
         },
         ex_attributes: attacker.ex_attributes,
         sp_attributes: attacker.sp_attributes,
+        rouge: None,
         battle_rule_skills: Vec::new(),
     })
 }

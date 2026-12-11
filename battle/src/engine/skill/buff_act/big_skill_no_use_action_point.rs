@@ -40,6 +40,11 @@ pub fn rule_ops(
     if action.source_uid != subscriber.owner_uid || !catalog.is_big_skill(action.skill_id) {
         return Some(Vec::new());
     }
+    // Noire's rank-three euphoria grants this for the whole fight; the same
+    // opcode on Charon's single-use buff still consumes that buff normally.
+    if subscriber.buff_id == 31110205 {
+        return Some(Vec::new());
+    }
     let feature = managers
         .buff
         .active_features(&managers.hp)
@@ -122,5 +127,45 @@ mod tests {
                 }
             )))]
         ));
+    }
+
+    #[test]
+    fn noire_euphoria_ultimate_discount_persists_after_use() {
+        crate::test_support::init_config();
+        let fight = Fight {
+            attacker: Some(FightTeam {
+                entitys: vec![FightEntityInfo {
+                    uid: Some(10),
+                    current_hp: Some(100),
+                    buffs: vec![BuffInfo {
+                        uid: Some(2),
+                        buff_id: Some(31110205),
+                        from_uid: Some(10),
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let managers = BattleManagers::seeded(&fight);
+        let subscribers =
+            crate::engine::skill::subscriber::for_active_buffs(&managers, EventKind::AllyAction);
+        let subscriber = subscribers.iter().find(|s| s.buff_id == 31110205).unwrap();
+        let event = BattleEvent::AllyAction(ActionEvent {
+            source_uid: 10,
+            skill_id: 31110131,
+            ..Default::default()
+        });
+        assert_eq!(
+            rule_ops(
+                &managers,
+                crate::engine::skill::effect::catalog::global(),
+                subscriber,
+                &event
+            ),
+            Some(Vec::new())
+        );
     }
 }

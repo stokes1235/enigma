@@ -126,10 +126,12 @@ fn project_frame(
         change_round_layout,
     )?;
     if effects.is_empty()
-        && !frame
-            .items
-            .iter()
-            .any(|item| matches!(item, FrameItem::Cue(RoundCue::CastStep)))
+        && !frame.items.iter().any(|item| {
+            matches!(
+                item,
+                FrameItem::Cue(RoundCue::CastStep | RoundCue::SupportHero { .. })
+            )
+        })
     {
         return Ok(None);
     }
@@ -139,15 +141,20 @@ fn project_frame(
             skill_id,
             card_index,
             target_uid,
-        } => Ok(Some(normalize_framed_step(
-            EffectPacket::skill_fight_step_with_card_index(
+        } => {
+            let mut step = normalize_framed_step(EffectPacket::skill_fight_step_with_card_index(
                 *skill_id,
                 *source_uid,
                 target_uid.unwrap_or_default(),
                 *card_index,
                 effects,
-            ),
-        ))),
+            ));
+            step.support_hero_id = frame.items.iter().find_map(|item| match item {
+                FrameItem::Cue(RoundCue::SupportHero { hero_id }) => Some(*hero_id),
+                _ => None,
+            });
+            Ok(Some(step))
+        }
         FrameOwner::ConduitSkill {
             source_uid,
             skill_id,
@@ -214,12 +221,14 @@ fn project_frame(
                 step
             }))
         }
-        FrameOwner::BuffDuration { .. } => Ok(StepPacket::effect(effects)),
+        FrameOwner::BuffDuration { .. } | FrameOwner::ArrayDuration => Ok(StepPacket::effect(effects)),
         FrameOwner::SetupSide(_)
         | FrameOwner::SetupEntity { .. }
         | FrameOwner::StageWave { .. }
         | FrameOwner::EventRule
+        | FrameOwner::InitialSovereignBoost
         | FrameOwner::RoundPhase(_)
+        | FrameOwner::SynchronizationCardState { .. }
         | FrameOwner::Command => Ok(StepPacket::effect(effects)),
     }
 }
@@ -297,7 +306,9 @@ fn normalize_framed_step(effect: ActEffect) -> FightStep {
 }
 
 #[cfg(test)]
-fn project_change_for_test(change: &BattleChange) -> Result<Vec<ActEffect>, ProjectionError> {
+pub(crate) fn project_change_for_test(
+    change: &BattleChange,
+) -> Result<Vec<ActEffect>, ProjectionError> {
     project_change_with_reduce_hp(change, true)
 }
 
@@ -407,6 +418,7 @@ fn project_change(
         BattleChange::FightProgressValue(change) => {
             vec![EffectPacket::fight_progress_changed(*change)]
         }
+        BattleChange::FightTask(change) => vec![EffectPacket::fight_task_update(change)],
         BattleChange::BuffActTrigger(trigger) => {
             vec![EffectPacket::buff_act_trigger(*trigger)]
         }
@@ -509,6 +521,9 @@ fn project_change(
             }
             if let Some(removed) = &changes.team_shared_shield_removed {
                 effects.extend(EffectPacket::recorded_buff_changes(removed));
+            }
+            if let Some(expired) = &changes.post_damage_expiry {
+                effects.extend(EffectPacket::recorded_buff_changes(expired));
             }
             if let Some(max_hp) = changes.max_hp {
                 let wire = (changes.origin.domain
@@ -613,6 +628,11 @@ fn project_change(
         {
             vec![EffectPacket::ex_point(*change)]
         }
+        BattleChange::ExPoint(ExPointChanges::Transfer { loss, gain, .. }) => [loss, gain]
+            .into_iter()
+            .filter(|change| change.applied_delta != 0)
+            .map(|change| EffectPacket::ex_point(*change))
+            .collect(),
         BattleChange::ExPoint(ExPointChanges::Resisted {
             target_uid,
             resistance_id,
@@ -856,7 +876,17 @@ fn project_change(
         BattleChange::Conduit(
             crate::engine::manager::conduit::ConduitChange::DeviceRestarted { source_uid, team },
         ) => vec![EffectPacket::conduit_device_restarted(*source_uid, *team)],
-        BattleChange::Card(changes) if changes.kind == CardChangeKind::Setup => Vec::new(),
+        BattleChange::Card(changes)
+            if matches!(
+                changes.kind,
+                CardChangeKind::Setup
+                    | CardChangeKind::AiSkillPrepared
+                    | CardChangeKind::ActionPhaseCompleted
+                    | CardChangeKind::PostActionRefillStarted
+            ) =>
+        {
+            Vec::new()
+        }
         BattleChange::Card(changes) if changes.kind == CardChangeKind::AiQueueRefreshed => {
             Vec::new()
         }
@@ -903,25 +933,65 @@ fn project_change(
                 })
                 .collect()
         }
+        BattleChange::Card(changes) if changes.kind == CardChangeKind::InitialSovereignBoost => {
+            let boost = changes
+                .sovereign_boost
+                .as_ref()
+                .ok_or(ProjectionError::Card(changes.kind))?;
+            super::card::sovereign::initial_boost(boost)
+        }
         BattleChange::Card(changes) if changes.kind == CardChangeKind::Moved => Vec::new(),
+        BattleChange::Card(changes) if changes.kind == CardChangeKind::SovereignUnlocked => {
+            let change = changes
+                .operation
+                .clone()
+                .ok_or(ProjectionError::Card(changes.kind))?;
+            vec![CardPacket::from_change(change)]
+        }
+        BattleChange::Card(changes) if changes.kind == CardChangeKind::HedoneUnlocked => {
+            let change = changes
+                .operation
+                .clone()
+                .ok_or(ProjectionError::Card(changes.kind))?;
+            vec![CardPacket::from_change(change)]
+        }
+        BattleChange::Card(changes) if changes.kind == CardChangeKind::SovereignCharged => {
+            let change = changes
+                .operation
+                .clone()
+                .ok_or(ProjectionError::Card(changes.kind))?;
+            vec![CardPacket::from_change(change)]
+        }
         BattleChange::Card(changes) if changes.kind == CardChangeKind::Dissolved => {
-            if changes.origin.is_some_and(|origin| origin.key.opcode == 30010701) {
+            if changes
+                .origin
+                .is_some_and(|origin| origin.key.opcode == 30010701)
+            {
                 let mut effect = EffectPacket::card_remove(&changes.consumed_indices);
                 effect.effect_num = Some(30010701);
                 let mut effects = vec![effect];
                 effects.extend(changes.operation.clone().map(CardPacket::from_change));
                 effects
-            } else if changes.origin.is_some_and(|origin| origin.key.opcode == 60031) {
+            } else if changes
+                .origin
+                .is_some_and(|origin| origin.key.opcode == 60031)
+            {
                 let mut effect = EffectPacket::card_remove(&changes.consumed_indices);
-                effect.effect_type = Some(sonettobuf::effect_type_enum::EffectType::Mastercardremove as i32);
+                effect.effect_type =
+                    Some(sonettobuf::effect_type_enum::EffectType::Mastercardremove as i32);
                 effect.config_effect = Some(60031);
                 let mut effects = vec![effect];
                 effects.extend(changes.operation.clone().map(CardPacket::from_change));
                 effects
             } else {
-                changes.operation.clone().map(CardPacket::from_change).into_iter().collect()
+                changes
+                    .operation
+                    .clone()
+                    .map(CardPacket::from_change)
+                    .into_iter()
+                    .collect()
             }
-        },
+        }
         BattleChange::Card(changes)
             if changes.kind == CardChangeKind::Composed
                 && changes.origin == Some(CARD_PLAY_ORIGIN) =>
@@ -935,18 +1005,18 @@ fn project_change(
                 .collect()
         }
         BattleChange::Card(changes) if changes.kind == CardChangeKind::Played => Vec::new(),
-        BattleChange::Card(changes) if changes.kind == CardChangeKind::StatePublished => {
+        BattleChange::CardStateSnapshot(snapshot) => {
             let mut effects = match redeal_layout {
                 RedealWireLayout::Version6 => Vec::new(),
                 RedealWireLayout::Version7 => {
-                    vec![CardPacket::redeal_hand_sync(changes.after.clone())]
+                    vec![CardPacket::redeal_hand_sync(snapshot.hand.clone())]
                 }
             };
             effects.push(CardPacket::from_change(
-                changes
-                    .operation
-                    .clone()
-                    .expect("published card state retains its deck count"),
+                crate::engine::manager::card::CardChange::DeckCount {
+                    deck_num: snapshot.deck_num,
+                    team_type: snapshot.team_type,
+                },
             ));
             effects
         }
@@ -989,7 +1059,7 @@ fn project_change(
                 })
                 .collect()
         }
-        BattleChange::Card(changes) if changes.kind == CardChangeKind::AroundRanksChanged => {
+        BattleChange::Card(changes) if changes.kind == CardChangeKind::QueuedRanksChanged => {
             changes
                 .rank_results
                 .iter()
@@ -1041,7 +1111,9 @@ fn project_change(
             vec![CardPacket::allocate_card_energy(changes.after.clone(), 1)]
         }
         BattleChange::Card(changes) if changes.kind == CardChangeKind::EnergyChanged => {
-            vec![CardPacket::allocate_card_energy(changes.after.clone(), 1)]
+            CardPacket::change_card_energy(&changes.before, &changes.after, 1)
+                .into_iter()
+                .collect()
         }
         BattleChange::Card(changes) if changes.kind == CardChangeKind::EnergyCleared => {
             vec![CardPacket::clear_card_energy(changes.after.clone(), 1)]
@@ -1073,13 +1145,18 @@ fn project_change(
                         &changes.consumed_indices,
                     )
                 }
+                Some(crate::engine::manager::card::CardConsumptionKind::Hedone) => {
+                    vec![EffectPacket::hedone_card_remove(&changes.consumed_indices)]
+                }
                 _ => vec![EffectPacket::card_remove(&changes.consumed_indices)],
             }
         }
         BattleChange::Card(changes)
             if matches!(
                 changes.kind,
-                CardChangeKind::GeneratedAdded | CardChangeKind::OwnedGeneratedAdded
+                CardChangeKind::GeneratedAdded
+                    | CardChangeKind::OwnedGeneratedAdded
+                    | CardChangeKind::SovereignInserted
             ) =>
         {
             changes
@@ -1087,8 +1164,13 @@ fn project_change(
                 .clone()
                 .map(CardPacket::from_change)
                 .map(|mut effect| {
-                    if changes.origin.is_some_and(|origin| origin.key.opcode == 60032) {
-                        effect.effect_type = Some(sonettobuf::effect_type_enum::EffectType::Masteraddhandcard as i32);
+                    if changes
+                        .origin
+                        .is_some_and(|origin| origin.key.opcode == 60032)
+                    {
+                        effect.effect_type = Some(
+                            sonettobuf::effect_type_enum::EffectType::Masteraddhandcard as i32,
+                        );
                         effect.team_type = Some(1);
                     }
                     effect
@@ -1096,12 +1178,41 @@ fn project_change(
                 .into_iter()
                 .collect()
         }
+        BattleChange::Card(changes) if changes.kind == CardChangeKind::HedoneAdded => {
+            let operation = changes
+                .operation
+                .clone()
+                .expect("Hedone card commits retain their exact operation");
+            let crate::engine::manager::card::CardChange::HedoneAdd {
+                card,
+                index,
+                team_type,
+            } = operation.clone()
+            else {
+                panic!("Hedone card commits use HedoneAdd operations")
+            };
+            vec![
+                CardPacket::from_change(operation),
+                CardPacket::update_data(index, card, team_type),
+            ]
+        }
         BattleChange::Card(changes) if changes.kind == CardChangeKind::UniversalAdded => changes
             .after
             .iter()
             .skip(changes.before.len())
             .filter_map(|card| card.skill_id)
-            .map(CardPacket::universal_card)
+            .map(|skill_id| {
+                let mut effect = CardPacket::universal_card(skill_id);
+                if changes
+                    .origin
+                    .is_some_and(|origin| origin.key.opcode == 60002)
+                {
+                    // Captured 3.9 AddUniversalCard response retains its opcode.
+                    effect.config_effect = Some(60002);
+                    effect.reserve_id = Some(0);
+                }
+                effect
+            })
             .collect(),
         BattleChange::Card(changes) if changes.kind == CardChangeKind::RedealtKeepRanks => {
             vec![CardPacket::redeal_keep_ranks(
@@ -1166,6 +1277,21 @@ fn project_change(
             }
             effects
         }
+        BattleChange::Card(changes) if changes.kind == CardChangeKind::CatalystMasterAdded => {
+            let card = changes
+                .added
+                .clone()
+                .expect("catalyst card commits retain their added card");
+            let operation = changes
+                .operation
+                .as_ref()
+                .expect("catalyst card commits retain their operation");
+            let crate::engine::manager::card::CardChange::SpCardAdd { team_type, .. } = operation
+            else {
+                panic!("catalyst card commits use SpCardAdd operations")
+            };
+            vec![CardPacket::catalyst_master_card(card, *team_type)]
+        }
         BattleChange::Card(changes) if changes.kind == CardChangeKind::HeroTemporaryAdded => {
             let card = changes
                 .added
@@ -1216,7 +1342,7 @@ fn project_change(
             Vec::new()
         }
         BattleChange::Card(changes) if changes.kind == CardChangeKind::Drawn => {
-            vec![CardPacket::cards_push(changes.after.clone(), 1)]
+            vec![CardPacket::cards_push(changes.visible_after.clone(), 1)]
         }
         BattleChange::Card(changes) if changes.kind == CardChangeKind::OpeningDrawn => Vec::new(),
         BattleChange::Card(changes) if changes.kind == CardChangeKind::DrawPileRecycled => changes
@@ -1266,7 +1392,7 @@ fn project_change(
                     .before
                     .map(|state| {
                         EffectPacket::magic_circle_delete(
-                            state.create_uid,
+                            state.owner_uid,
                             state.definition.field_id,
                         )
                     })
@@ -1391,7 +1517,7 @@ fn project_change(
                     .flat_map(EffectPacket::recorded_buff_changes),
             );
             effects.push(CardPacket::cards_push(
-                applied.card_changes.after.clone(),
+                applied.card_changes.visible_after.clone(),
                 1,
             ));
             effects
@@ -1458,13 +1584,13 @@ fn magic_circle_snapshot(
     let state = change.after?;
     Some(
         crate::engine::mechanic::magic_circle::MagicCircleApplyResult {
-            target_uid: state.create_uid,
+            target_uid: state.owner_uid,
             circle_id: state.definition.field_id,
             info: MagicCircleInfo {
                 magic_circle_id: Some(state.definition.field_id),
                 round: Some(state.definition.duration),
                 create_uid: Some(state.create_uid),
-                electric_level: Some(state.level),
+                electric_level: (state.level > 0).then_some(state.level),
                 electric_progress: Some(state.progress),
                 max_electric_progress: Some(state.next_upgrade_progress),
             },
@@ -1478,7 +1604,7 @@ fn project_cue(
     change_round_layout: ChangeRoundWireLayout,
 ) -> Vec<ActEffect> {
     match cue {
-        RoundCue::CastStep => Vec::new(),
+        RoundCue::CastStep | RoundCue::SupportHero { .. } => Vec::new(),
         RoundCue::EnterFightDeal => vec![CardPacket::enter_fight_deal()],
         RoundCue::ClearUniversalCard => vec![EffectPacket::clear_universal_card()],
         RoundCue::DealCard1 => vec![CardPacket::deal_card1()],

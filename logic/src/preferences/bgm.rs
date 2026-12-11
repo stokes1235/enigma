@@ -7,6 +7,17 @@ use sqlx::SqlitePool;
 
 impl PreferenceManager {
     pub async fn bgm_info(&self, db: &SqlitePool) -> Result<GetBgmInfoReply, AppError> {
+        let items: std::collections::HashSet<i32> = sqlx::query_scalar(
+            "SELECT item_id FROM items WHERE user_id = ? AND (quantity > 0 OR total_gain_count > 0)")
+            .bind(self.player_id).fetch_all(db).await?.into_iter().collect();
+        let cleared: std::collections::HashSet<i32> = sqlx::query_scalar(
+            "SELECT DISTINCT episode_id FROM user_dungeons WHERE user_id = ? AND star > 0")
+            .bind(self.player_id).fetch_all(db).await?.into_iter().collect();
+        let ids: Vec<_> = config::get().bgm_switch.iter().filter(|row| {
+            items.contains(&row.item_id) || row.unlock_condition.strip_prefix("EpisodeFinish=")
+                .and_then(|s| s.parse::<i32>().ok()).is_some_and(|id| cleared.contains(&id))
+        }).map(|row|row.id).collect();
+        bgm::unlock_bgms(db,self.player_id,&ids,ServerTime::now_sec_i32()).await?;
         let (bgm_infos, use_bgm_id) = bgm::load_user_bgm(db, self.player_id).await?;
         Ok(GetBgmInfoReply {
             bgm_infos,

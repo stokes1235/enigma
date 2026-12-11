@@ -1,3 +1,4 @@
+pub(crate) mod array_lifetime;
 pub mod bloodtithe;
 pub mod buff_precast;
 pub mod card;
@@ -5,9 +6,13 @@ pub mod extra_round;
 pub mod field_transfer;
 pub mod focus_all_entity_buff;
 pub mod heat_scale;
+pub mod hedone_device_power;
+pub mod hedone_energy;
+pub mod hedone_starting_charge;
 pub mod impromptu;
 pub mod lingering_glow;
 pub mod magic_circle;
+pub mod magic_circle_level;
 pub mod monster_change;
 pub mod nuo_di_ka;
 pub mod pulsing_field;

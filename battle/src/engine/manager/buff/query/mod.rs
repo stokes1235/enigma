@@ -3,6 +3,15 @@ use super::*;
 use crate::engine::skill::buff_act::registry::BuffActKind;
 
 pub(super) fn fixed_attribute_value(active: &ActiveBuff, attr_id: AttrId) -> Option<i32> {
+    fixed_attribute_value_for(active, BuffActKind::EachChangeAttrOneWay, 1, attr_id)
+}
+
+fn fixed_attribute_value_for(
+    active: &ActiveBuff,
+    kind: BuffActKind,
+    attr_index: usize,
+    attr_id: AttrId,
+) -> Option<i32> {
     let act_id = active
         .definition
         .as_ref()?
@@ -10,8 +19,8 @@ pub(super) fn fixed_attribute_value(active: &ActiveBuff, attr_id: AttrId) -> Opt
         .iter()
         .find_map(|feature| {
             (feature.arguments_supported
-                && feature.kind == Some(BuffActKind::EachChangeAttrOneWay)
-                && feature.values.get(1).copied() == Some(attr_id.id()))
+                && feature.kind == Some(kind)
+                && feature.values.get(attr_index).copied() == Some(attr_id.id()))
             .then(|| feature.values.first().copied())
             .flatten()
         })?;
@@ -39,6 +48,15 @@ pub struct SpecialCountOutput {
 }
 
 impl BuffManager {
+    pub(crate) fn has_force_field(&self, owner_uid: i64) -> bool {
+        self.buffs
+            .iter()
+            .filter(|active| active.effective && active.owner_uid == owner_uid)
+            .filter(|active| !super::is_layer_halo_slave(&active.buff))
+            .filter_map(|active| active.buff.buff_id)
+            .any(|buff_id| crate::engine::buff::halo::is_force_field(self.catalog(), buff_id))
+    }
+
     pub fn buff_act_state(&self, owner_uid: i64, kind: BuffActKind) -> Option<(i32, &str)> {
         self.buffs
             .iter()
@@ -60,15 +78,19 @@ impl BuffManager {
             })
     }
 
-    pub fn act_common_value(&self, owner_uid: i64, buff_uid: i64, act_id: i32) -> Option<i32> {
-        let raw = self
-            .buffs
+    pub(crate) fn act_common_params(&self, owner_uid: i64, buff_uid: i64) -> Option<&str> {
+        self.buffs
             .iter()
             .find(|active| active.owner_uid == owner_uid && active.buff.uid == Some(buff_uid))?
             .buff
             .act_common_params
-            .as_deref()?;
-        let (actual_act_id, value) = raw.split_once('#')?;
+            .as_deref()
+    }
+
+    pub fn act_common_value(&self, owner_uid: i64, buff_uid: i64, act_id: i32) -> Option<i32> {
+        let (actual_act_id, value) = self
+            .act_common_params(owner_uid, buff_uid)?
+            .split_once('#')?;
         (actual_act_id.parse::<i32>().ok()? == act_id)
             .then(|| value.parse::<i32>().ok())
             .flatten()
@@ -143,6 +165,12 @@ impl BuffManager {
             .collect()
     }
 
+    pub(crate) fn category_snapshots(&self, uid: i64, category: i32) -> Vec<sonettobuf::BuffInfo> {
+        self.buffs.iter().filter(|active| active.effective && active.owner_uid == uid
+            && active.definition.as_ref().is_some_and(|d| d.matches_type_category(category)))
+            .map(|active| active.buff.clone()).collect()
+    }
+
     pub fn buff_act_carrier(&self, owner_uid: i64, kind: BuffActKind) -> Option<(i64, i32, i32)> {
         self.buffs
             .iter()
@@ -164,12 +192,12 @@ impl BuffManager {
             active.effective
                 && active.owner_uid == owner_uid
                 && active.definition.as_ref().is_some_and(|definition| {
-                    definition
-                        .features()
-                        .iter()
-                        .any(|feature| (feature.kind == Some(kind)
-                            || (kind == BuffActKind::Poison && feature.kind == Some(BuffActKind::PowerfulPoison)))
-                            && feature.arguments_supported)
+                    definition.features().iter().any(|feature| {
+                        (feature.kind == Some(kind)
+                            || (kind == BuffActKind::Poison
+                                && feature.kind == Some(BuffActKind::PowerfulPoison)))
+                            && feature.arguments_supported
+                    })
                 })
         })
     }
@@ -296,11 +324,11 @@ impl BuffManager {
             .filter(|active| active.owner_uid == owner_uid)
             .filter(|active| {
                 active.definition.as_ref().is_some_and(|definition| {
-                    definition
-                        .features()
-                        .iter()
-                        .any(|feature| feature.kind == Some(kind)
-                            || (kind == BuffActKind::Poison && feature.kind == Some(BuffActKind::PowerfulPoison)))
+                    definition.features().iter().any(|feature| {
+                        feature.kind == Some(kind)
+                            || (kind == BuffActKind::Poison
+                                && feature.kind == Some(BuffActKind::PowerfulPoison))
+                    })
                 })
             })
             .map(|active| count_or_layer_from(&active.buff, active.definition.as_ref()).max(1))
@@ -548,6 +576,29 @@ impl BuffManager {
             .sum()
     }
 
+    /// Count this caster's effective stacks; older saves can lack an applier UID.
+    pub(crate) fn buff_id_amount_from_source(&self, uid: i64, buff_id: i32, source_uid: i64) -> i32 {
+        self.buffs.iter().filter(|active| {
+            active.effective && active.owner_uid == uid && active.buff.buff_id == Some(buff_id)
+                && active.buff.from_uid.is_none_or(|source| source == 0 || source == source_uid)
+        }).map(|active| count_or_layer_from(&active.buff, active.definition.as_ref())).sum()
+    }
+
+    pub(crate) fn effective_buff_instances(
+        &self,
+        uid: i64,
+        buff_id: i32,
+    ) -> impl Iterator<Item = (i64, i32)> + '_ {
+        self.buffs.iter().filter_map(move |active| {
+            if !active.effective || active.owner_uid != uid || active.buff.buff_id != Some(buff_id)
+            {
+                return None;
+            }
+            let amount = count_or_layer_from(&active.buff, active.definition.as_ref());
+            (amount > 0).then_some((active.buff.uid?, amount))
+        })
+    }
+
     pub fn buff_id_or_type_amount(&self, uid: i64, buff_id_or_type_id: i32) -> i32 {
         self.buffs
             .iter()
@@ -666,6 +717,22 @@ impl BuffManager {
                     })
             })
             .count() as i32
+    }
+
+    pub fn buff_status_layer_amount(&self, uid: i64, status_ids: &[i32]) -> i32 {
+        self.buffs
+            .iter()
+            .filter(|active| {
+                active.effective
+                    && active.owner_uid == uid
+                    && active.definition.as_ref().is_some_and(|definition| {
+                        status_ids
+                            .iter()
+                            .any(|status| definition.matches_type_category(*status))
+                    })
+            })
+            .map(|active| count_or_layer_from(&active.buff, active.definition.as_ref()))
+            .sum()
     }
 
     pub fn visible_buff_status_type_count(&self, uid: i64, status_ids: &[i32]) -> i32 {
@@ -877,7 +944,8 @@ impl BuffManager {
     }
 
     pub fn fixed_attribute_delta(&self, uid: i64, attr_id: AttrId) -> i32 {
-        self.buffs
+        let one_way = self
+            .buffs
             .iter()
             .filter(|active| active.effective && active.owner_uid == uid)
             .filter(|active| {
@@ -890,13 +958,79 @@ impl BuffManager {
                 })
             })
             .filter_map(|active| self.fixed_attribute_value(active.buff.uid?, attr_id))
-            .sum()
+            .fold(0, i32::saturating_add);
+        let after_add = self
+            .buffs
+            .iter()
+            .filter(|active| active.effective && active.owner_uid == uid)
+            .filter_map(|active| {
+                fixed_attribute_value_for(
+                    active,
+                    BuffActKind::EachChangeAttrOneWayAfterAdd,
+                    2,
+                    attr_id,
+                )
+            })
+            .fold(0, i32::saturating_add);
+        let each_change = self
+            .buffs
+            .iter()
+            .filter(|active| active.effective)
+            .filter_map(|active| {
+                let buff_uid = active.buff.uid?;
+                let amount = attribute_amount(&active.buff);
+                active
+                    .definition
+                    .as_ref()?
+                    .features()
+                    .iter()
+                    .any(|feature| {
+                        feature.arguments_supported
+                            && feature.kind == Some(BuffActKind::EachChangeAttr)
+                    })
+                    .then(|| {
+                        crate::engine::skill::buff_act::each_change_attr::attribute_delta(
+                            buff_uid, uid, amount, attr_id, self,
+                        )
+                    })
+            })
+            .fold(0, i32::saturating_add);
+        one_way
+            .saturating_add(after_add)
+            .saturating_add(each_change)
     }
 
     pub fn configured_attribute_deltas(buff_id: i32) -> Vec<(AttrId, i32)> {
         BuffDefinition::get(buff_id)
             .map(|definition| definition.attribute_deltas().to_vec())
             .unwrap_or_default()
+    }
+
+    pub(crate) fn configured_attribute_delta_for_uids(
+        &self,
+        owner_uid: i64,
+        attr_id: AttrId,
+        buff_uids: &[i64],
+    ) -> i32 {
+        self.buffs
+            .iter()
+            .filter(|active| {
+                active.effective
+                    && active.owner_uid == owner_uid
+                    && active.buff.uid.is_some_and(|uid| buff_uids.contains(&uid))
+            })
+            .filter_map(|active| {
+                let amount = attribute_amount(&active.buff);
+                active.definition.as_ref().map(|definition| {
+                    definition
+                        .attribute_deltas()
+                        .iter()
+                        .filter_map(|(actual, value)| (*actual == attr_id).then_some(*value))
+                        .fold(0, i32::saturating_add)
+                        .saturating_mul(amount)
+                })
+            })
+            .fold(0, i32::saturating_add)
     }
 
     pub fn configured_accepts_explicit_grant_amount(buff_id: i32) -> bool {
@@ -910,7 +1044,8 @@ impl BuffManager {
 
     pub fn team_type(&self, uid: i64) -> Option<i32> {
         match uid {
-            crate::engine::fight::rules::ATTACKER_SIDE_UID => Some(1),
+            crate::engine::fight::rules::ATTACKER_SIDE_UID
+            | crate::engine::manager::emitter::UID => Some(1),
             crate::engine::fight::rules::DEFENDER_SIDE_UID => Some(2),
             _ => self.team_types.get(&uid).copied(),
         }
@@ -935,27 +1070,42 @@ impl BuffManager {
     }
 
     pub fn active_features(&self, hp: &HpManager) -> Vec<ActiveBuffFeature> {
-        self.active_features_matching(hp, |_| true)
+        self.active_features_matching(hp, |_| true, None, None)
     }
 
-    pub(crate) fn active_features_for_owner(&self, hp: &HpManager, uid: i64) -> Vec<ActiveBuffFeature> {
-        self.active_features_matching(hp, |owner| owner == uid)
+    pub(crate) fn active_features_for_owner(
+        &self,
+        hp: &HpManager,
+        uid: i64,
+    ) -> Vec<ActiveBuffFeature> {
+        self.active_features_matching(hp, |owner| owner == uid, None, None)
     }
 
-    fn active_features_matching(&self, hp: &HpManager, include_owner: impl Fn(i64) -> bool) -> Vec<ActiveBuffFeature> {
-        let materialized = self
-            .buffs
-            .iter()
-            .filter(|active| include_owner(active.owner_uid))
-            .filter(|active| active.effective)
-            .filter_map(|active| {
-                Some((
-                    active.owner_uid,
-                    active.buff.from_uid.unwrap_or_default(),
-                    active.buff.buff_id?,
-                ))
-            })
-            .collect::<std::collections::HashSet<_>>();
+    pub(crate) fn active_features_of_kind_matching(
+        &self,
+        hp: &HpManager,
+        kind: BuffActKind,
+        include_owner: impl Fn(i64) -> bool,
+    ) -> Vec<ActiveBuffFeature> {
+        self.active_features_matching(hp, include_owner, Some(kind), None)
+    }
+
+    pub(crate) fn active_features_subscribing(
+        &self,
+        hp: &HpManager,
+        events: &[crate::engine::event::kind::EventKind],
+        include_owner: impl Fn(i64) -> bool,
+    ) -> Vec<ActiveBuffFeature> {
+        self.active_features_matching(hp, include_owner, None, Some(events))
+    }
+
+    fn active_features_matching(
+        &self,
+        hp: &HpManager,
+        include_owner: impl Fn(i64) -> bool,
+        kind: Option<BuffActKind>,
+        events: Option<&[crate::engine::event::kind::EventKind]>,
+    ) -> Vec<ActiveBuffFeature> {
         self.buffs
             .iter()
             .filter(|active| include_owner(active.owner_uid))
@@ -965,22 +1115,46 @@ impl BuffManager {
                 let owner_uid = active.owner_uid;
                 let source_uid = active.buff.from_uid.unwrap_or_default();
                 let root_buff_id = active.buff.buff_id.unwrap_or_default();
-                let materialized = &materialized;
-                active_feature(
-                    Some(self.catalog().game_data()),
-                    owner_uid,
-                    active.team_type,
-                    owner_alive,
-                    &active.buff,
-                    active.definition.as_ref(),
-                )
-                .into_iter()
-                .filter(move |feature| {
+                let game = Some(self.catalog().game_data());
+                let selected = if let Some(events) = events {
+                    active_feature_subscribed(
+                        game,
+                        owner_uid,
+                        active.team_type,
+                        owner_alive,
+                        &active.buff,
+                        active.definition.as_ref(),
+                        events,
+                    )
+                } else {
+                    active_feature_selected(
+                        game,
+                        owner_uid,
+                        active.team_type,
+                        owner_alive,
+                        &active.buff,
+                        active.definition.as_ref(),
+                        kind,
+                    )
+                };
+                selected.into_iter().filter(move |feature| {
                     feature.buff_id == root_buff_id
-                        || !materialized.contains(&(owner_uid, source_uid, feature.buff_id))
+                        || !self.materialized_child_buff(owner_uid, source_uid, feature.buff_id)
                 })
             })
             .collect()
+    }
+
+    fn materialized_child_buff(&self, owner_uid: i64, source_uid: i64, child_buff_id: i32) -> bool {
+        // A materialized variant from the same source replaces its embedded fallback.
+        let child_type_id = self.catalog().buff_type_id(child_buff_id);
+        self.buffs.iter().any(|active| {
+            active.effective
+                && active.owner_uid == owner_uid
+                && active.buff.from_uid.unwrap_or_default() == source_uid
+                && (active.buff.buff_id == Some(child_buff_id)
+                    || (child_type_id > 0 && active.type_id == child_type_id))
+        })
     }
 
     pub fn detonation_features(
@@ -1040,27 +1214,65 @@ impl BuffManager {
         configured_features(Some(game), buff_id, definition.as_ref())
     }
 
+    pub(crate) fn each_change_attr_sources(&self) -> Vec<(i64, i32, i64, i64)> {
+        self.buffs
+            .iter()
+            .filter(|active| active.effective)
+            .filter(|active| {
+                active.definition.as_ref().is_some_and(|definition| {
+                    definition.features().iter().any(|feature| {
+                        feature.arguments_supported
+                            && feature.kind == Some(BuffActKind::EachChangeAttr)
+                    })
+                })
+            })
+            .filter_map(|active| {
+                Some((
+                    active.buff.uid?,
+                    active.buff.buff_id?,
+                    active.buff.from_uid.unwrap_or(active.owner_uid),
+                    active.owner_uid,
+                ))
+            })
+            .collect()
+    }
+
     pub fn passive_skill_links_for(&self, uid: i64) -> Vec<BuffPassiveSkillLink> {
         self.buffs
             .iter()
             .filter(|active| active.owner_uid == uid)
-            .flat_map(|active| {
-                let owner_uid = passive_skill_owner(active);
-                let amount = count_or_layer_from(&active.buff, active.definition.as_ref());
-                active
-                    .definition
-                    .as_ref()
-                    .map(|definition| {
-                        passive_skill_links(
-                            Some(self.catalog().game_data()),
-                            owner_uid,
-                            definition.features(),
-                            amount,
-                        )
-                    })
-                    .unwrap_or_default()
-            })
+            .flat_map(|active| self.passive_skill_links_for_buff(active))
             .collect()
+    }
+
+    pub fn passive_skill_links(&self) -> Vec<BuffPassiveSkillLink> {
+        self.buffs
+            .iter()
+            .flat_map(|active| self.passive_skill_links_for_buff(active))
+            .collect()
+    }
+
+    fn passive_skill_links_for_buff(&self, active: &ActiveBuff) -> Vec<BuffPassiveSkillLink> {
+        let amount = count_or_layer_from(&active.buff, active.definition.as_ref());
+        active
+            .definition
+            .as_ref()
+            .map(|definition| {
+                passive_skill_links(
+                    Some(self.catalog().game_data()),
+                    active.owner_uid,
+                    definition.features(),
+                    amount,
+                    &|child_buff_id| {
+                        !self.materialized_child_buff(
+                            active.owner_uid,
+                            active.buff.from_uid.unwrap_or_default(),
+                            child_buff_id,
+                        )
+                    },
+                )
+            })
+            .unwrap_or_default()
     }
 
     pub fn static_power_max_adds(&self) -> Vec<BuffPowerMaxAdd> {
@@ -1126,23 +1338,6 @@ fn configured_features(
     )
 }
 
-fn passive_skill_owner(active: &ActiveBuff) -> i64 {
-    let source_owned = active.definition.as_ref().is_some_and(|definition| {
-        definition
-            .features()
-            .iter()
-            .any(|feature| feature.kind == Some(BuffActKind::SlaveHalo))
-    });
-    if source_owned {
-        active
-            .buff
-            .from_uid
-            .filter(|source_uid| *source_uid != 0)
-            .unwrap_or(active.owner_uid)
-    } else {
-        active.owner_uid
-    }
-}
 
 #[cfg(test)]
 mod tests;

@@ -1,5 +1,9 @@
 use crate::engine::skill::condition::parse::{ParsedConditionKind, parse_i32_list};
 
+pub(crate) fn cornerstone_conditional_riposte(effect_id: i32) -> bool {
+    matches!(effect_id, 31400111..=31400113 | 31401111..=31401113 | 31402111..=31402113)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ExtraSkillKind {
     ExtraAction,
@@ -28,6 +32,7 @@ impl ExtraSkillKind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ExtraActionConditionMode {
     ActiveAction,
+    TeamAction,
     OtherAllyAction,
     DamageAction,
     IncomingAttack,
@@ -51,9 +56,31 @@ pub fn active_action(_: i32, _: &str, args: &[String]) -> Option<ParsedCondition
     })
 }
 
+pub fn active_action_kinds(_: i32, _: &str, args: &[String]) -> Option<ParsedConditionKind> {
+    let [raw] = args else {
+        return None;
+    };
+    let kinds = match raw.as_str() {
+        "1" => vec![1],
+        "1,2,3" => vec![1, 2, 3],
+        _ => return None,
+    };
+    Some(ParsedConditionKind::ExtraAction {
+        mode: ExtraActionConditionMode::ActiveAction,
+        kinds,
+    })
+}
+
 pub fn other_ally_action(_: i32, _: &str, args: &[String]) -> Option<ParsedConditionKind> {
     Some(ParsedConditionKind::ExtraAction {
         mode: ExtraActionConditionMode::OtherAllyAction,
+        kinds: parse_i32_list(args.first()?)?,
+    })
+}
+
+pub fn team_action(_: i32, _: &str, args: &[String]) -> Option<ParsedConditionKind> {
+    Some(ParsedConditionKind::ExtraAction {
+        mode: ExtraActionConditionMode::TeamAction,
         kinds: parse_i32_list(args.first()?)?,
     })
 }

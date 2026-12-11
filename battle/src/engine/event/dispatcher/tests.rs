@@ -17,6 +17,112 @@ use crate::engine::{
 };
 
 #[test]
+fn cached_event_selection_matches_all_original_filter_lanes() {
+    use crate::engine::event::subscription::{
+        PublicationPhase as P, ReactionTiming as T, SubscriptionKey,
+    };
+    use crate::engine::manager::hp::HurtDamageFromType;
+
+    let timings = [
+        T::Immediate,
+        T::AfterSettlement,
+        T::AfterSkill,
+        T::AfterHitSkills,
+        T::AttackedSkills,
+        T::HpThresholds,
+        T::BeforeAfterHitObservers,
+        T::AfterHitObservers,
+        T::AfterHitShell,
+        T::AfterSharedHit,
+        T::AfterAction,
+    ];
+    let mut compiled = subscriber::EventSubscribers::default();
+    for (i, timing) in timings.into_iter().enumerate() {
+        for publication in [P::BeforePublish, P::AfterPublish] {
+            let key = SubscriptionKey::new(
+                EventKind::BeAttacked,
+                DefinitionKey::new(i as i32 + 1, "StageTest"),
+            )
+            .with_timing(timing)
+            .with_publication(publication);
+            compiled.skills.push(SkillSubscriber {
+                owner_uid: 10,
+                skill_id: i as i32,
+                slot_index: Some(i),
+                key,
+            });
+            compiled.buff_acts.push(BuffActSubscriber {
+                owner_uid: 10,
+                source_uid: 10,
+                buff_uid: i as i64,
+                buff_id: i as i32,
+                team_type: 1,
+                owner_alive: true,
+                amount: 1,
+                key,
+                act_type: "StageTest".to_owned(),
+                effect_time: 0,
+                effect_condition: 0,
+                args: vec![],
+                raw: String::new(),
+            });
+        }
+    }
+    for shared in [0, 1] {
+        let event = BattleEvent::Hit(HitEvent {
+            origin: CommandOrigin {
+                domain: RuleDomain::Behavior,
+                key: DefinitionKey::new(1, "Test"),
+            },
+            source_uid: -1,
+            target_uid: 10,
+            skill_id: 1,
+            amount: 1,
+            resolved_damage: 1,
+            shield_absorbed: 0,
+            career_restraint: false,
+            damage_from: HurtDamageFromType::Skill,
+            share_count: shared,
+            assassinate: false,
+            ignore_riposte: false,
+        });
+        for lane in [
+            None,
+            Some(ReactionLane::Skills),
+            Some(ReactionLane::BuffActs),
+            Some(ReactionLane::BuffActsBeforeSettlement),
+            Some(ReactionLane::BuffActsAfterSettlement),
+        ] {
+            for publication in [None, Some(P::BeforePublish), Some(P::AfterPublish)] {
+                for timing in timings {
+                    let selection = DispatchSelection {
+                        publication,
+                        lane,
+                        timing,
+                    };
+                    let mut expected = compiled.clone();
+                    if let Some(publication) = publication {
+                        retain_publication(&mut expected, publication);
+                    }
+                    retain_reaction_lane(&mut expected, lane);
+                    retain_reaction_timing(
+                        &mut expected,
+                        timing,
+                        &event,
+                        matches!(lane, Some(ReactionLane::Skills)),
+                    );
+                    assert_eq!(
+                        select_compiled_event(&compiled, &selection, &event),
+                        expected,
+                        "shared={shared}, lane={lane:?}, publication={publication:?}, timing={timing:?}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn reaction_timing_selects_subscribers_before_rule_outputs() {
     let skill = |timing| SkillSubscriber {
         owner_uid: 10,
@@ -309,8 +415,8 @@ fn derived_skill_cast_does_not_require_a_skill_action_phase() {
     let managers = BattleManagers::seeded(&fight);
     let catalog = SkillEffectCatalog::from_fight(config::configs::get(), &fight);
     let event = BattleEvent::SkillAction(crate::engine::skill::action::SkillActionEvent {
-        card_index: 0,
         source_uid: -1,
+        card_index: 0,
         skill_id: 370_001_002,
         target_uid: -2,
         target_uids: vec![-2],
@@ -382,8 +488,8 @@ fn ally_attacked_observer_uses_primary_hit_targets_once_per_action() {
         ),
     };
     let mut action = crate::engine::skill::action::SkillActionEvent {
-        card_index: 0,
         source_uid: -1,
+        card_index: 0,
         skill_id: 2,
         target_uid: 10,
         target_uids: vec![10, 11],
@@ -465,8 +571,8 @@ fn team_skill_observer_sees_allied_nested_actions() {
         ),
     };
     let action = |source_uid| crate::engine::skill::action::SkillActionEvent {
-        card_index: 0,
         source_uid,
+        card_index: 0,
         skill_id: 2,
         target_uid: -1,
         target_uids: vec![-1],
@@ -535,8 +641,8 @@ fn team_actor_buff_act_observes_an_allied_skill_action() {
     let managers = BattleManagers::seeded(&fight);
     let catalog = SkillEffectCatalog::from_game_db(config::configs::get());
     let event = BattleEvent::SkillAction(crate::engine::skill::action::SkillActionEvent {
-        card_index: 0,
         source_uid: 11,
+        card_index: 0,
         skill_id: 100,
         target_uid: -1,
         target_uids: vec![-1],
@@ -575,8 +681,8 @@ fn team_actor_buff_act_observes_an_allied_skill_action() {
     assert!(dispatched.buff_acts.iter().any(|(subscriber, ops)| {
         subscriber.key.definition == DefinitionKey::new(800, "TeammateInjuryCount")
             && matches!(
-                ops.as_deref(),
-                Some([buff_act::BuffActRuleOp {
+                ops,
+                Ok(Some(ops)) if matches!(ops.as_slice(), [buff_act::BuffActRuleOp {
                     op: RuleOp::Command(BattleCommand::Buff(BuffCommand::AccumulateActValue(_))),
                     ..
                 }])
@@ -696,7 +802,7 @@ fn exact_linked_buff_act_emits_a_skill_output() {
         dispatched.buff_acts.as_slice(),
         [(
             subscriber,
-            Some(ops)
+            Ok(Some(ops))
         )] if subscriber.key.definition == DefinitionKey::new(759, "UseSkillToEnemy")
             && matches!(ops.as_slice(), [buff_act::BuffActRuleOp {
                 op: RuleOp::Skill(
@@ -875,36 +981,26 @@ fn committed_hit_discovers_target_attacked_skill_and_be_attacked_buff_act() {
                 && subscriber.skill_id == 530000151
                 && subscriber.key.event == EventKind::TargetAttacked)
     );
-    assert!(
-        dispatched
-            .buff_acts
-            .iter()
-            .any(|(subscriber, ops)| subscriber.owner_uid == -1
-                && subscriber.key.event == EventKind::BeAttacked
-                && subscriber.key.definition == DefinitionKey::new(926, "ExPointAddByHit")
-                && ops.as_ref().is_some_and(|ops| matches!(
-                    ops.as_slice(),
-                    [
-                        buff_act::BuffActRuleOp {
-                            op: RuleOp::Command(
-                                crate::engine::skill::rule::output::BattleCommand::Buff(_)
-                            ),
-                            ..
-                        },
-                        buff_act::BuffActRuleOp {
-                            op: RuleOp::BuffFeatureMarker {
-                                buff_act_id: 926,
-                                ..
-                            },
-                            ..
-                        },
-                        buff_act::BuffActRuleOp {
-                            op: RuleOp::Command(
-                                crate::engine::skill::rule::output::BattleCommand::ExPoint(_)
-                            ),
-                            ..
-                        }
-                    ]
-                )))
-    );
+    assert!(dispatched.buff_acts.iter().any(|(subscriber, ops)| {
+        subscriber.owner_uid == -1
+            && subscriber.key.event == EventKind::BeAttacked
+            && subscriber.key.definition == DefinitionKey::new(926, "ExPointAddByHit")
+            && matches!(ops, Ok(Some(ops)) if matches!(
+                ops.as_slice(),
+                [
+                    buff_act::BuffActRuleOp {
+                        op: RuleOp::Command(
+                            crate::engine::skill::rule::output::BattleCommand::Buff(_)
+                        ),
+                        ..
+                    },
+                    buff_act::BuffActRuleOp {
+                        op: RuleOp::Command(
+                            crate::engine::skill::rule::output::BattleCommand::HitMoxieAward(_)
+                        ),
+                        ..
+                    }
+                ]
+            ))
+    }));
 }

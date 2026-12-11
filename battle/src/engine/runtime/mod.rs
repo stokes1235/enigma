@@ -18,6 +18,7 @@ use crate::{
 use self::determinism::RoundDeterminism;
 
 pub use crate::engine::round::outcome::BattleOutcome;
+pub(crate) use round::selected_enemy_target;
 
 pub(crate) mod change;
 pub mod cloth_skill;
@@ -56,24 +57,66 @@ pub struct BattleRuntime {
 }
 
 impl BattleRuntime {
-    // Temporary, account-free diagnostics for the reported Semmelweis card loss.
-    fn trace_semmelweis_cards(&self, phase: &'static str, sent: Option<&[CardInfo]>) {
-        let Some(hero) = self.fight.attacker.as_ref().and_then(|team| team.entitys.iter()
-            .find(|hero| hero.model_id == Some(3088))) else { return; };
-        let Some(uid) = hero.uid else { return; };
-        let ultimate = hero.ex_skill.unwrap_or_default();
-        let is_ultimate = |card: &&CardInfo| card.uid == Some(uid) && card.skill_id.is_some_and(|skill| {
-            skill == ultimate || self.managers.catalog().skill_is_ultimate_for_model(skill, 3088)
-        });
-        let hand_count = self.managers.card.hand().iter().chain(self.managers.card.team_cards())
-            .filter(is_ultimate).count();
-        let sent_count = sent.map(|cards| cards.iter().filter(is_ultimate).count() as i32).unwrap_or(-1);
-        tracing::info!(phase, battle_id = self.fight.battle_id.unwrap_or_default(),
-            episode_id = self.fight.episode_id.unwrap_or_default(), round = self.round_state.cur_round,
-            ultimate, moxie = self.managers.ex_point.get(uid), hand_count, sent_count,
-            "Semmelweis ultimate card state");
+    pub fn configure_rouge(&mut self, context: crate::rouge::RougeContext) {
+        assert!(
+            self.round.is_none(),
+            "Rouge context must precede battle opening"
+        );
+        assert!(
+            self.managers.rouge.context().is_none(),
+            "Rouge context is already configured"
+        );
+        let mut support_roots = context
+            .support_skills
+            .iter()
+            .flat_map(|support| support.skill_ids.iter().copied())
+            .collect::<Vec<_>>();
+        support_roots.extend(
+            context
+                .support_ultimates
+                .iter()
+                .map(|mapping| mapping.skill_id),
+        );
+        support_roots.extend(crate::rouge::catalyst::extra_skill_roots(
+            context.catalyst.as_ref(),
+        ));
+        if context
+            .artefacts
+            .iter()
+            .any(|item| matches!(item.item_id, 8110805 | 8310815))
+        {
+            // Both the electric grenade and the Omega gun invoke this actual
+            // AOE Genesis skill; ensure it is available after reconnect too.
+            support_roots.push(811080592);
+        }
+        if let Some(entry) = &context.entry {
+            support_roots.extend(crate::rouge::artefact_entry::medication_skill_ids(entry));
+        }
+        self.catalog_data
+            .expect("battle runtime was not constructed with a catalog")
+            .extend_skill_roots(&mut self.catalog, support_roots, std::iter::empty());
+        crate::rouge::catalyst::configure_catalog(&mut self.catalog, context.catalyst.as_ref());
+        for support in &context.support_skills {
+            self.managers
+                .card
+                .register_skill_group(support.owner_uid, &support.skill_ids);
+        }
+        crate::rouge::configure(&mut self.managers, context);
+        self.sync_rouge_skill_infos();
     }
 
+    pub fn rouge_context(&self) -> Option<&crate::rouge::RougeContext> {
+        self.managers.rouge.context()
+    }
+    pub fn rouge_counters(&self) -> crate::rouge::Counters {
+        self.managers.rouge.counters()
+    }
+    pub fn rouge_summary(&self) -> Option<crate::rouge::BattleSummary> {
+        self.managers.rouge.summary()
+    }
+    pub fn rouge_resources(&self) -> Option<crate::rouge::Resources> {
+        self.managers.rouge.resources()
+    }
     /// Plans client auto-battle operations without mutating authoritative state.
     pub fn plan_auto_round(
         &self,
@@ -100,6 +143,10 @@ impl BattleRuntime {
         battle_outcome(&self.fight, &pool, &self.managers)
     }
 
+    pub fn is_finished(&self) -> bool {
+        self.round_state.is_finish
+    }
+
     pub fn current_round(&self) -> i32 {
         self.round_state.cur_round
     }
@@ -119,38 +166,19 @@ impl BattleRuntime {
     /// Returns the synchronized fight state and most recently committed round for reconnect.
     pub fn reconnect_state(&self) -> (Fight, Option<FightRound>) {
         let mut fight = self.fight.clone();
-        // Device changes are normally delivered as timeline events. Reconnect
-        // needs the current area even before the first round has been completed.
-        for (side, team) in [(1, fight.attacker.as_mut()), (2, fight.defender.as_mut())] {
-            if let (Some(team), Some(area)) = (team, self.managers.conduit.area_snapshot(side)) {
-                team.device_area = Some(area);
-            }
+        // The opening reply keeps its initial snapshot for playback. Reconnecting
+        // after a lethal opening effect needs the settled snapshot instead.
+        if self.round_state.is_finish && fight.is_finish != Some(true) {
+            self.managers.sync_entities(&mut fight);
+            fight.is_finish = Some(true);
         }
-        // Emitter activation, buffs, and gauges are normally delivered as timeline
-        // events. A reconnect starts from a fresh Fight snapshot instead.
-        if let Some(gauge) = self.managers.gauge.get(
-            crate::engine::mechanic::impromptu::inspiration_key(
-                crate::engine::manager::emitter::UID,
-            ),
-        ) {
-            if let Some(attacker) = fight.attacker.as_mut() {
-                let mut emitter = attacker.emitter.take()
-                    .unwrap_or_else(crate::engine::manager::emitter::activation_entity);
-                self.managers.buff.sync_entity(&mut emitter);
-                attacker.emitter = Some(emitter);
-                attacker.emitter_info = Some(sonettobuf::EmitterInfo {
-                    energy: Some(gauge.current),
-                });
-                if let Some(team_energy) = self.managers.gauge.get(
-                    crate::engine::mechanic::impromptu::team_energy_key(1),
-                ) {
-                    attacker.energy = Some(team_energy.current);
-                }
-            }
-        }
-        // Field changes are normally sent as timeline effects; reconnect needs
-        // the current authoritative state in the full Fight snapshot as well.
-        fight.magic_circle = self.managers.field.get(1).or_else(|| self.managers.field.get(2))
+        // Field updates are emitted as round effects, but a reconnect starts
+        // from Fight. Project the current field instead of the opening field.
+        fight.magic_circle = self
+            .managers
+            .field
+            .get(1)
+            .or_else(|| self.managers.field.get(2))
             .map(|state| sonettobuf::MagicCircleInfo {
                 magic_circle_id: Some(state.definition.field_id),
                 round: Some(state.definition.duration),
@@ -159,6 +187,13 @@ impl BattleRuntime {
                 electric_progress: Some(state.progress),
                 max_electric_progress: Some(state.next_upgrade_progress),
             });
+        if let Some(team) = fight.attacker.as_mut() {
+            team.indicators = self.managers.indicator.snapshot();
+            if let Some((entity, energy)) = self.emitter_snapshot() {
+                team.emitter = Some(entity);
+                team.emitter_info = Some(sonettobuf::EmitterInfo { energy: Some(energy) });
+            }
+        }
         (fight, self.round.clone())
     }
 
@@ -291,7 +326,18 @@ impl BattleRuntime {
             .collect()
     }
 
+    fn emitter_snapshot(&self) -> Option<(sonettobuf::FightEntityInfo, i32)> {
+        use crate::engine::{manager::emitter, mechanic::impromptu::inspiration_key};
+        let energy = self.managers.gauge.get(inspiration_key(emitter::UID))?.current;
+        let mut entity = self.fight.attacker.as_ref()?.emitter.clone().unwrap_or_else(emitter::activation_entity);
+        self.managers.buff.sync_entity(&mut entity);
+        Some((entity, energy))
+    }
+
     pub fn entity_info(&self, uid: i64) -> Option<sonettobuf::FightEntityInfo> {
+        if uid == crate::engine::manager::emitter::UID {
+            return self.emitter_snapshot().map(|(entity, _)| entity);
+        }
         self.managers.entity_snapshot(uid)
     }
 
@@ -307,11 +353,21 @@ impl BattleRuntime {
     }
 
     pub fn attack_statistics(&self) -> Vec<FightStatistics> {
-        self.fight
-            .attacker
-            .iter()
-            .flat_map(|team| team.entitys.iter().chain(&team.sub_entitys))
+        let Some(team) = &self.fight.attacker else {
+            return Vec::new();
+        };
+        let mut sources: Vec<_> = team.entitys.iter().chain(&team.sub_entitys)
             .filter_map(|entity| entity.uid)
+            .collect();
+        // Impromptu can be activated after the opening roster was built.
+        let emitter_uid = team.emitter.as_ref().and_then(|entity| entity.uid).or_else(|| {
+            self.managers.emitter.is_enabled().then_some(crate::engine::manager::emitter::UID)
+        });
+        if let Some(uid) = emitter_uid && !sources.contains(&uid) {
+            sources.push(uid);
+        }
+
+        sources.into_iter()
             .map(|hero_uid| FightStatistics {
                 hero_uid: Some(hero_uid),
                 harm: Some(self.managers.hp.total_damage_dealt(hero_uid)),
@@ -336,6 +392,19 @@ impl BattleRuntime {
             .collect()
     }
 
+    pub fn weekwalk_statistics(&self) -> Vec<sonettobuf::WeekwalkVer2SettleHeroInfo> {
+        self.attack_statistics().into_iter().filter_map(|stats| {
+            let uid=stats.hero_uid?;
+            let hero_id=self.managers.entity.snapshot(uid)?.model_id?;
+            self.catalog_data?.game_data().character.get(hero_id)?;
+            Some(sonettobuf::WeekwalkVer2SettleHeroInfo {
+                hero_id:Some(hero_id),all_harm:stats.harm,all_hurt:stats.hurt,all_heal:stats.heal,
+                single_high_harm:Some(self.managers.hp.peak_damage_dealt(uid)),
+                all_healed:Some(self.managers.hp.total_healing_received(uid)),battle_num:Some(1),
+            })
+        }).collect()
+    }
+
     pub fn extend_battle_rule_skills(
         &mut self,
         skills: impl IntoIterator<Item = crate::engine::fight::rules::OwnedBattleSkill>,
@@ -352,7 +421,7 @@ impl BattleRuntime {
     }
 
     /// Builds a runtime by seeding every manager and exact skill catalog from a fight.
-    pub fn new(catalog: BattleCatalog, fight: Fight) -> Self {
+    pub fn new(catalog: BattleCatalog, fight: Fight) -> Result<Self, String> {
         Self::new_with_ex_attributes(catalog, fight, std::iter::empty())
     }
 
@@ -360,7 +429,7 @@ impl BattleRuntime {
         catalog: BattleCatalog,
         fight: Fight,
         ex_attributes: impl IntoIterator<Item = (i64, HeroExAttribute)>,
-    ) -> Self {
+    ) -> Result<Self, String> {
         Self::new_with_attributes(catalog, fight, ex_attributes, std::iter::empty())
     }
 
@@ -370,8 +439,20 @@ impl BattleRuntime {
         fight: Fight,
         ex_attributes: impl IntoIterator<Item = (i64, HeroExAttribute)>,
         sp_attributes: impl IntoIterator<Item = (i64, HeroSpAttribute)>,
-    ) -> Self {
-        let mut managers = BattleManagers::seeded_with_catalog(catalog, &fight);
+    ) -> Result<Self, String> {
+        Self::new_with_player_level(catalog, fight, ex_attributes, sp_attributes, 0)
+    }
+
+    pub(crate) fn new_with_player_level(
+        catalog: BattleCatalog,
+        fight: Fight,
+        ex_attributes: impl IntoIterator<Item = (i64, HeroExAttribute)>,
+        sp_attributes: impl IntoIterator<Item = (i64, HeroSpAttribute)>,
+        player_level: i32,
+    ) -> Result<Self, String> {
+        let mut managers = BattleManagers::seeded_with_catalog(catalog, &fight)
+            .map_err(|error| error.to_string())?;
+        managers.player = crate::engine::manager::player::BattlePlayerManager::new(player_level);
         if let Some(target_model_ids) = catalog.boss_rush_target_models(
             fight.episode_id.unwrap_or_default(),
             fight.battle_id.unwrap_or_default(),
@@ -405,8 +486,9 @@ impl BattleRuntime {
         let absorb_hurt_map_layout = crate::engine::fight::versions::absorb_hurt_map_layout(
             fight.version.unwrap_or_default(),
         );
+        let track_regular_mane = catalog.is_regular_mane_episode(fight.episode_id.unwrap_or_default());
 
-        Self {
+        Ok(Self {
             catalog_data: Some(catalog),
             fight,
             managers,
@@ -417,9 +499,9 @@ impl BattleRuntime {
             pending_redeal: None,
             wave_entry_condition_uids: Vec::new(),
             cloth_skill_uses: HashMap::new(),
-            objectives: Default::default(),
+            objectives: objective::ObjectiveProgress::new(track_regular_mane),
             absorb_hurt_map_layout,
-        }
+        })
     }
 }
 

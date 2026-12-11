@@ -17,6 +17,8 @@ pub struct DungeonCompletion<'a> {
 }
 
 pub struct DungeonSettlement {
+    pub reward_point: Option<i32>,
+    pub fairy_tale_updates: Vec<DungeonUpdatePush>,
     pub kill_count: i32,
     pub hero_ids: Vec<i32>,
     pub rewards: AppliedRewards,
@@ -24,6 +26,7 @@ pub struct DungeonSettlement {
     pub open_infos: Vec<sonettobuf::OpenInfo>,
     pub end_dungeon: EndDungeonPush,
     pub compose_push: Option<sonettobuf::TowerComposeFightSettlePush>,
+    pub tasks: Vec<logic::task::UserTask>,
 }
 
 pub struct BattlelessSettlement {
@@ -34,6 +37,7 @@ pub struct BattlelessSettlement {
 pub struct RefundSettlement {
     pub rewards: AppliedRewards,
     pub compose_push: Option<sonettobuf::TowerComposeFightSettlePush>,
+    pub tasks: Vec<logic::task::UserTask>,
 }
 
 pub async fn finish_fight_instance(
@@ -65,12 +69,12 @@ pub async fn settle_active(
     .await?;
     settlement.kill_count =
         i32::try_from(active.runtime.defeated_defender_count()).unwrap_or(i32::MAX);
-    logic::activity::settle_act128_score_in_transaction(
+    settlement.tasks = logic::activity::settle_act128_score_in_transaction(
         &mut tx,
         player_id,
         active.episode_id,
         active.battle_id,
-        active.runtime.activity_score(),
+        act128_score_for_progress(active),
     )
     .await?;
     if let Some(extra) = act128_score_extra(active) {
@@ -159,13 +163,22 @@ async fn settle_completion_in_transaction(
         .apply_dungeon_in_transaction(tx, completion_rewards.rewards)
         .await?;
     if episode_id == 11321 {
-        if let Some(cloth) = database::db::game::cloths::reconcile_atonal_sequence_in_transaction(tx, player_id).await? {
+        if let Some(cloth) =
+            database::db::game::cloths::reconcile_atonal_sequence_in_transaction(tx, player_id)
+                .await?
+        {
             rewards.cloth_updates.push(cloth);
         }
     }
     let open_infos = open_infos::reconcile_progression_in_transaction(tx, player_id).await?;
 
+    let (reward_point,fairy) = logic::dungeon::reconcile_story_episode(tx,player_id,episode,previous_star,star,&mut rewards).await?;
+    rewards.cloth_updates.sort_by_key(|cloth| cloth.cloth_id);
+    rewards.cloth_updates.dedup_by_key(|cloth| cloth.cloth_id);
+    let fairy_tale_updates = fairy.into_iter().map(|row| DungeonUpdatePush {dungeon_info:Some(row.into()),..Default::default()}).collect();
     Ok(DungeonSettlement {
+        reward_point,
+        fairy_tale_updates,
         kill_count: 0,
         hero_ids,
         rewards,
@@ -196,6 +209,7 @@ async fn settle_completion_in_transaction(
             total_round: Some(total_round),
         },
         compose_push: None,
+        tasks: Vec::new(),
     })
 }
 
@@ -220,7 +234,7 @@ pub async fn settle_refund(
         Some((
             active.episode_id,
             active.battle_id,
-            active.runtime.activity_score(),
+            act128_score_for_progress(active),
         )),
     )
     .await
@@ -247,7 +261,7 @@ pub async fn settle_failed(
         Some((
             active.episode_id,
             active.battle_id,
-            active.runtime.activity_score(),
+            act128_score_for_progress(active),
         )),
     )
     .await
@@ -278,20 +292,20 @@ async fn settle_refund_rewards(
         Some(active) => tower_compose::settle_in_transaction(&mut tx, player_id, active).await?,
         None => None,
     };
-    if let Some((episode_id, battle_id, score)) = activity128_score {
+    let tasks = if let Some((episode_id, battle_id, score)) = activity128_score {
         logic::activity::settle_act128_score_in_transaction(
             &mut tx, player_id, episode_id, battle_id, score,
         )
-        .await?;
-    }
+        .await?
+    } else {
+        Vec::new()
+    };
     battle_db::finish_fight_instance_in_transaction(&mut tx, player_id, fight_id).await?;
-    // Invalid-checkpoint refunds must not leave a dead exploration encounter bound.
-    sqlx::query("DELETE FROM user_explore_pending_battles WHERE user_id = ? AND fight_id = ?")
-        .bind(player_id).bind(fight_id).execute(&mut *tx).await?;
     tx.commit().await?;
     Ok(RefundSettlement {
         rewards,
         compose_push,
+        tasks,
     })
 }
 

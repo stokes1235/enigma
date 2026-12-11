@@ -130,12 +130,17 @@ fn run_owned_buff_act_groups(
                 | RuleOp::Publish(_)
                 | RuleOp::SkillLifecycle(_)
                 | RuleOp::ActionHandSettlement { .. }
+                | RuleOp::ProtectionRoundEnd(_)
                 | RuleOp::ImmediateReservePromotion
                 | RuleOp::DeathSettlement(_)
                 | RuleOp::DeathEventGroupComplete(_)
                 | RuleOp::SubscriberGroupComplete
                 | RuleOp::TerminalSettlement
                 | RuleOp::BeginSkillAction { .. }
+                | RuleOp::PaySkillAction { .. }
+                | RuleOp::DebitUltimate { .. }
+                | RuleOp::PayDelegatedUltimate { .. }
+                | RuleOp::PaidSkillStarted(_)
                 | RuleOp::BuffFeatureMarker { .. }
                 | RuleOp::EffectMarker { .. }
                 | RuleOp::SceneChange { .. }
@@ -143,6 +148,7 @@ fn run_owned_buff_act_groups(
                 | RuleOp::BuffActInfoMarker(_)
                 | RuleOp::MarkBuffActFired { .. }
                 | RuleOp::ModifyActiveSkillTargets { .. }
+                | RuleOp::ExpandActiveSkillTargets { .. }
                 | RuleOp::FreezeActiveSkillRates
                 | RuleOp::NuoDiKaHit(_) => (Some(buff_act.clone()), None, skill_trigger.clone()),
                 // A skill cast by a buff act is an active cast, also during a setup stage.

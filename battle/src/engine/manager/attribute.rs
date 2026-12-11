@@ -210,11 +210,30 @@ impl AttributeManager {
         self.values.get(&(uid, id)).copied().unwrap_or_default()
     }
 
+    pub(crate) fn add(&mut self, uid: i64, id: AttrId, value: i32) {
+        self.set(uid, id, self.get(uid, id).saturating_add(value));
+    }
+
     pub fn base(&self, uid: i64, id: AttrId) -> i32 {
         self.base_values
             .get(&(uid, id))
             .copied()
             .unwrap_or_default()
+    }
+
+    pub(super) fn primary_with_buffs(
+        &self,
+        uid: i64,
+        id: AttrId,
+        buffs: &super::buff::BuffManager,
+        hp: &super::hp::HpManager,
+    ) -> i32 {
+        let base = i64::from(self.base(uid, id));
+        let rate = i64::from(self.get(uid, id))
+            + i64::from(super::persistent_attribute_delta(buffs, hp, uid, id));
+        let flat = i64::from(buffs.fixed_attribute_delta(uid, id))
+            + i64::from(super::snapshotted_attribute_delta(buffs, hp, uid, id));
+        (base + base * rate / 1000 + flat).clamp(0, i64::from(i32::MAX)) as i32
     }
 
     fn set(&mut self, uid: i64, id: AttrId, value: i32) {

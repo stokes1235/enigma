@@ -1,6 +1,43 @@
 use super::*;
 
 #[test]
+fn device_ultimate_compound_uses_the_activation_driver_in_either_order() {
+    init_config();
+
+    for raw in ["25208&792208", "792208&25208"] {
+        let conditions =
+            crate::engine::skill::condition::parse_conditions(config::configs::get(), raw);
+        let route =
+            crate::engine::skill::rule::route::ConditionRoute::compile(&conditions).unwrap();
+
+        let descriptors = &route.branches[0].conditions;
+        assert_eq!(descriptors.len(), 2);
+        for key in [
+            crate::engine::skill::rule::DefinitionKey::new(25208, "UseExSkill"),
+            crate::engine::skill::rule::DefinitionKey::new(792208, "UseDeviceSkill"),
+        ] {
+            assert_eq!(
+                descriptors
+                    .iter()
+                    .filter(|descriptor| descriptor.key == key)
+                    .count(),
+                1
+            );
+        }
+        assert_eq!(
+            route.branches[0].driver,
+            Some(crate::engine::skill::rule::route::ConditionDriver::Trigger(
+                crate::engine::skill::rule::route::ConditionTrigger {
+                    key: crate::engine::skill::rule::DefinitionKey::new(792208, "UseDeviceSkill",),
+                    event: crate::engine::event::kind::EventKind::ConduitActivated,
+                    phase: None,
+                },
+            ))
+        );
+    }
+}
+
+#[test]
 fn ultimate_rank_compound_keeps_its_after_hit_driver_and_buff_branches() {
     init_config();
     let catalog = SkillEffectCatalog::from_game_db(config::configs::get());
@@ -274,6 +311,18 @@ fn dynamic_behavior_targets_keep_per_target_conditions_for_logic_targets() {
     assert_eq!(effect.slots[1].condition_target.code, 0);
     assert_eq!(effect.slots[1].target.code, 202);
     assert!(effect.slots[1].target_from_condition);
+}
+
+#[test]
+fn tower_212000242_compiles_both_interval_slots_to_the_transition_stage() {
+    init_config();
+    let catalog = SkillEffectCatalog::from_roots(config::configs::get(), [212000242], []);
+    let skill = catalog.get(212000242).unwrap();
+    for slot in &skill.slots[..2] {
+        assert!(!slot.setup_keys(crate::engine::skill::rule::SetupStage::RoundTransitionStart, 0).is_empty());
+        assert!(slot.compiled_subscriptions().unwrap().is_empty());
+    }
+    assert_eq!(skill.slots[1].conditions.len(), 2);
 }
 
 #[test]

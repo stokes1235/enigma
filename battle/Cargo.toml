@@ -8,9 +8,13 @@ private-fixtures = []
 
 [dependencies]
 anyhow.workspace = true
+common.workspace = true
 config.workspace = true
 protocol.workspace = true
 rand.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tracing.workspace = true
+
+[dev-dependencies]
+tracing-subscriber.workspace = true

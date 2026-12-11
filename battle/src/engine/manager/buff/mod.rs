@@ -7,11 +7,13 @@ use crate::engine::entity::attr::AttrId;
 use crate::engine::manager::hp::HpManager;
 
 mod apply;
+pub(crate) mod array;
 mod command;
 mod definition;
 mod feature;
 mod grant_plan;
 mod lifecycle;
+pub(crate) mod moxie_field;
 mod query;
 mod result;
 mod resync;
@@ -27,7 +29,7 @@ pub(crate) use command::BuffPlan;
 pub use command::{
     BuffAccumulateActValue, BuffAccumulateCappedActState, BuffAmount, BuffChangeDuration,
     BuffChanges, BuffChildUidReservation, BuffCommand, BuffCommandError, BuffConsume, BuffConvert,
-    BuffDispel, BuffDurationAdvance, BuffEntryHaloFanout, BuffGrant, BuffGrantChild,
+    BuffDispel, BuffDurationAdvance, BuffEntryHaloFanout, BuffGrant, BuffGrantChild, BuffGrantWithDuration,
     BuffGrantRelation, BuffGrantUidReservation, BuffLifecycleTransition, BuffRefreshDuration,
     BuffRefreshDurationBySelector, BuffRefreshWire, BuffRemove, BuffRemoveSelector, BuffReplace,
     BuffRoundStartDurationSync, BuffSelector, BuffSetAmount, BuffSetState, BuffSpecialCount,
@@ -36,7 +38,10 @@ pub use command::{
 use definition::BuffDefinition;
 pub use feature::BuffPassiveSkillLink;
 pub use feature::{ActiveBuffFeature, BuffHpMaxAddRate, BuffPowerMaxAdd};
-use feature::{active_feature, hp_max_add_rate, passive_skill_links, power_max_add};
+use feature::{
+    active_feature, active_feature_selected, active_feature_subscribed, hp_max_add_rate,
+    passive_skill_links, power_max_add,
+};
 pub(crate) use lifecycle::{BuffDurationTarget, BuffTakeAction};
 pub use query::SpecialCountOutput;
 pub use result::{
@@ -61,10 +66,6 @@ pub(crate) fn wire_markers(
         .unwrap_or_default()
 }
 
-pub(crate) fn removal_max_hp_sync_act_id(buff_id: i32) -> Option<i32> {
-    BuffDefinition::get(buff_id)?.removal_max_hp_sync_act_id()
-}
-
 #[derive(Debug, Clone)]
 /// Owns active buff instances, storage policy, private act state, and buff UID allocation.
 /// Callers submit `BuffCommand`s rather than choosing stacking, exclusion, or UID policy.
@@ -73,12 +74,14 @@ pub struct BuffManager {
     buffs: Vec<ActiveBuff>,
     entities: Vec<TrackedEntity>,
     team_types: HashMap<i64, i32>,
+    protection_reapplications: HashMap<i64, i32>,
     added_by_owner: HashMap<(i64, i32), i32>,
     added_by_team: HashMap<(i32, i32), i32>,
     added_history: HashMap<i64, Vec<i32>>,
     act_states: HashMap<(i64, i32), state::DotState>,
     act_values: HashMap<(i64, i32), i32>,
     grant_values: HashMap<(i64, i32), i32>,
+    attr_snapshots: HashMap<(i64, i64, AttrId), i32>,
     mode_attributes: HashMap<i32, i32>,
     transition_progress: HashMap<(i64, i32), i32>,
     reserved_grant_uids: HashMap<(i64, i32), VecDeque<i64>>,
@@ -95,12 +98,14 @@ impl Default for BuffManager {
             buffs: Vec::new(),
             entities: Vec::new(),
             team_types: HashMap::new(),
+            protection_reapplications: HashMap::new(),
             added_by_owner: HashMap::new(),
             added_by_team: HashMap::new(),
             added_history: HashMap::new(),
             act_states: HashMap::new(),
             act_values: HashMap::new(),
             grant_values: HashMap::new(),
+            attr_snapshots: HashMap::new(),
             mode_attributes: HashMap::new(),
             transition_progress: HashMap::new(),
             reserved_grant_uids: HashMap::new(),
@@ -120,6 +125,14 @@ struct BuffTransactionState {
 }
 
 impl BuffManager {
+    pub(crate) fn begin_round(&mut self) {
+        self.protection_reapplications.clear();
+    }
+
+    pub(crate) fn protection_round_end_casts(&self, uid: i64) -> i32 {
+        1 + self.protection_reapplications.get(&uid).copied().unwrap_or(0)
+    }
+
     fn tracks_single_transition(definition: &BuffDefinition) -> bool {
         matches!(definition.stack_transition(), Some((threshold, replacement))
             if threshold > 0 && replacement > 0)
@@ -220,6 +233,8 @@ struct ActiveBuff {
     definition: Option<BuffDefinition>,
     fanout_emitter_uid: Option<i64>,
     effective: bool,
+    moxie_field: Option<moxie_field::MoxieField>,
+    array_owner: Option<array::ArrayBuffOwner>,
     buff: BuffInfo,
 }
 
@@ -235,7 +250,11 @@ struct TrackedEntity {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct GrantInputs {
     pub source_attack: Option<i32>,
+    pub source_max_hp: Option<i32>,
     pub resist_roll: Option<ResistRoll>,
+    pub snapshot_strength: Option<i32>,
+    pub duration_status_mask: u32,
+    pub duration_delta: i32,
 }
 
 /// A partial-resistance roll for one grant, rolled like a crit.
@@ -403,6 +422,16 @@ impl BuffManager {
                     .copied()
                     .unwrap_or(0)
             })
+            .sum()
+    }
+
+    pub fn added_type_count_for_owner(&self, owner_uid: i64, type_ids: &[i32]) -> i32 {
+        self.added_by_owner
+            .iter()
+            .filter(|((uid, buff_id), _)| {
+                *uid == owner_uid && type_ids.contains(&self.catalog().buff_type_id(*buff_id))
+            })
+            .map(|(_, amount)| *amount)
             .sum()
     }
 

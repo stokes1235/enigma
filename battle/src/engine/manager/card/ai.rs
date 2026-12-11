@@ -32,16 +32,20 @@ pub fn generate_ai_deck_with_extra_actions<R: Rng + ?Sized>(
     extra_actions: i32,
     rng: &mut R,
 ) -> Vec<CardInfo> {
-    let enemies = active_enemy_entities(fight);
-    if enemies.is_empty() {
-        return Vec::new();
-    }
+    let cards = selectable_cards(config::try_get(), fight, ex_point, eureka);
+    generate_from_cards(&active_player_uids(fight), cards, extra_actions, rng)
+}
 
-    let target_uids = active_player_uids(fight);
+pub(super) fn generate_from_cards<R: Rng + ?Sized>(
+    target_uids: &[i64],
+    cards: Vec<CardInfo>,
+    extra_actions: i32,
+    rng: &mut R,
+) -> Vec<CardInfo> {
     if target_uids.is_empty() {
         return Vec::new();
     }
-    let mut cards = selectable_cards(enemies, ex_point, eureka)
+    let mut cards = cards
         .into_iter()
         .map(|mut card| {
             card.target_uid = target_uids
@@ -53,9 +57,6 @@ pub fn generate_ai_deck_with_extra_actions<R: Rng + ?Sized>(
     let candidates = cards.clone();
     let action_count = action_count(cards.len(), extra_actions);
     cards.truncate(action_count);
-    if candidates.is_empty() {
-        return cards;
-    }
     while cards.len() < action_count {
         let mut card = candidates[rng.random_range(0..candidates.len())].clone();
         card.target_uid = target_uids
@@ -66,21 +67,6 @@ pub fn generate_ai_deck_with_extra_actions<R: Rng + ?Sized>(
     cards
 }
 
-pub(crate) fn generated_ai_action_count(
-    fight: &Fight,
-    ex_point: &ExPointManager,
-    eureka: &EurekaManager,
-    extra_actions: i32,
-) -> usize {
-    if active_player_uids(fight).is_empty() {
-        return 0;
-    }
-    action_count(
-        selectable_cards(active_enemy_entities(fight), ex_point, eureka).len(),
-        extra_actions,
-    )
-}
-
 pub(crate) fn resolve_configured_targets(
     fight: &Fight,
     managers: &BattleManagers,
@@ -89,6 +75,28 @@ pub(crate) fn resolve_configured_targets(
     cards: &mut [CardInfo],
 ) -> Result<(), String> {
     let pool = TargetPool::from_fight_with_catalog(managers.catalog(), fight);
+    resolve_targets(
+        &pool,
+        managers,
+        catalog,
+        determinism,
+        TargetContext {
+            battle_id: fight.battle_id.unwrap_or_default(),
+            current_round: fight.cur_round.unwrap_or_default(),
+            ..Default::default()
+        },
+        cards,
+    )
+}
+
+pub(crate) fn resolve_targets(
+    pool: &TargetPool,
+    managers: &BattleManagers,
+    catalog: &SkillEffectCatalog,
+    determinism: &RoundDeterminism,
+    context: TargetContext,
+    cards: &mut [CardInfo],
+) -> Result<(), String> {
     for card in cards {
         let source_uid = card
             .uid
@@ -130,9 +138,7 @@ pub(crate) fn resolve_configured_targets(
                 active_skill_type: managers.catalog().damage_target_count_kind(code),
                 active_skill_effect_tag: catalog.effect_tag(skill_id),
                 damage_target_count_kind: managers.catalog().damage_target_count_kind(code),
-                battle_id: fight.battle_id.unwrap_or_default(),
-                current_round: fight.cur_round.unwrap_or_default(),
-                ..Default::default()
+                ..context
             },
         );
         let target_uid = card
@@ -149,18 +155,32 @@ pub(crate) fn resolve_configured_targets(
     Ok(())
 }
 
-fn selectable_cards(
-    enemies: Vec<&sonettobuf::FightEntityInfo>,
+pub(super) fn selectable_cards(
+    game_data: Option<&config::GameDB>,
+    fight: &Fight,
     ex_point: &ExPointManager,
     eureka: &EurekaManager,
 ) -> Vec<CardInfo> {
-    enemies
+    // Recorded fights with AI link 93201 use the second ordinary skill on even
+    // rounds, including after an ultimate or a turn with no ordinary action.
+    let even_mane_turn = fight
+        .cur_round
+        .is_some_and(|round| round > 0 && round % 2 == 0)
+        && game_data
+            .and_then(|db| crate::engine::fight::configured_battle_with_game_data(db, fight))
+            .is_some_and(|battle| battle.ai_link == 93201);
+    active_enemy_entities(fight)
         .into_iter()
-        .filter_map(|entity| card_for(entity, select_skill(entity, ex_point, eureka)))
+        .filter_map(|entity| {
+            card_for(
+                entity,
+                select_skill(entity, ex_point, eureka, even_mane_turn),
+            )
+        })
         .collect()
 }
 
-fn action_count(candidate_count: usize, extra_actions: i32) -> usize {
+pub(super) fn action_count(candidate_count: usize, extra_actions: i32) -> usize {
     if candidate_count == 0 {
         return 0;
     }
@@ -174,6 +194,7 @@ fn select_skill(
     entity: &sonettobuf::FightEntityInfo,
     ex_point: &ExPointManager,
     eureka: &EurekaManager,
+    even_mane_turn: bool,
 ) -> Option<i32> {
     let ultimate = entity.ex_skill.filter(|skill_id| *skill_id > 0);
     let uid = entity.uid.unwrap_or_default();
@@ -181,6 +202,12 @@ fn select_skill(
     if boss_power.max > 0 {
         return if boss_power.is_full() {
             ultimate
+        } else if even_mane_turn {
+            entity
+                .skill_group2
+                .first()
+                .or(entity.skill_group1.first())
+                .copied()
         } else {
             entity
                 .skill_group1

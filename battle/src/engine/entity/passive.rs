@@ -63,7 +63,7 @@ impl Passive {
         equips: &[EquipmentBuildInput],
         destiny: Option<&HashMap<i32, i32>>,
     ) -> Vec<PassiveSkill> {
-        let mut passives = Self::base(game, hero.hero_id);
+        let mut passives = Self::at_rank(game, hero.hero_id, hero.rank);
         Self::apply_upgrades(
             game,
             &mut passives,
@@ -72,6 +72,12 @@ impl Passive {
             destiny,
             hero.destiny_rank,
             hero.destiny_stone,
+        );
+        Self::append_destiny_passives(
+            &mut passives,
+            hero.hero_id,
+            hero.destiny_stone,
+            hero.destiny_rank,
         );
         if let Some(gear) = game.equipped_gear(hero.hero_id, &hero.extra_str, hero.ex_skill_level) {
             if !gear.exchange_skills.trim().is_empty() {
@@ -177,6 +183,7 @@ impl Passive {
             destiny_rank,
             destiny_stone,
         );
+        Self::append_destiny_passives(&mut passives, hero_id, destiny_stone, destiny_rank);
         if let Some((psychube_id, psychube_level)) = psychube {
             passives.extend(Self::psychube_from(game, psychube_id, Some(psychube_level)));
         }
@@ -208,38 +215,7 @@ impl Passive {
         psychube: Option<(i32, i32)>,
         destiny: Option<(i32, i32)>,
     ) -> Vec<PassiveSkill> {
-        let insight_level = game
-            .character_rank
-            .iter()
-            .find(|row| row.hero_id == hero_id && row.rank == rank)
-            .and_then(|row| {
-                row.effect
-                    .split('|')
-                    .filter_map(|effect| effect.split_once('#'))
-                    .find_map(|(kind, value)| (kind == "2").then(|| value.parse().ok()).flatten())
-            })
-            .unwrap_or_default();
-        let mut passives = Self::base(game, hero_id)
-            .into_iter()
-            .filter(|passive| {
-                passive.source.kind != PassiveSourceKind::Insight
-                    || passive.source.rank <= insight_level
-            })
-            .collect::<Vec<_>>();
-        passives.extend(
-            game.character_rank
-                .iter()
-                .filter(|row| row.hero_id == hero_id && row.rank < rank)
-                .flat_map(|row| row.effect.split('|'))
-                .filter_map(|effect| effect.split_once('#'))
-                .filter_map(|(kind, skill_id)| {
-                    (kind == "5").then(|| skill_id.parse().ok()).flatten()
-                })
-                .map(|skill_id| PassiveSkill {
-                    skill_id,
-                    source: PassiveSource::new(PassiveSourceKind::Rank),
-                }),
-        );
+        let mut passives = Self::at_rank(game, hero_id, rank);
 
         let (destiny_stone, destiny_rank) = destiny.unwrap_or_default();
         let destiny = Destiny::exchanges(game, destiny_stone, destiny_rank);
@@ -252,8 +228,36 @@ impl Passive {
             destiny_rank,
             destiny_stone,
         );
+        Self::append_destiny_passives(&mut passives, hero_id, destiny_stone, destiny_rank);
         if let Some((psychube_id, psychube_level)) = psychube {
             passives.extend(Self::psychube_from(game, psychube_id, Some(psychube_level)));
+        }
+        passives
+    }
+
+    fn at_rank(game: &config::GameDB, hero_id: i32, rank: i32) -> Vec<PassiveSkill> {
+        let insight_level = game
+            .character_rank_passive_level(hero_id, rank)
+            .unwrap_or_default();
+        let mut passives = Self::base(game, hero_id)
+            .into_iter()
+            .filter(|passive| {
+                passive.source.kind != PassiveSourceKind::Insight
+                    || passive.source.rank <= insight_level
+            })
+            .collect::<Vec<_>>();
+        let grants = game.character_rank
+            .iter()
+            .filter(|row| row.hero_id == hero_id && row.rank < rank)
+            .flat_map(|row| row.effect.split('|'))
+            .filter_map(|effect| effect.strip_prefix("5#")?.parse::<i32>().ok());
+        for skill_id in grants {
+            if passives.iter().all(|passive| passive.skill_id != skill_id) {
+                passives.push(PassiveSkill {
+                    skill_id,
+                    source: PassiveSource::new(PassiveSourceKind::Rank),
+                });
+            }
         }
         passives
     }
@@ -301,35 +305,99 @@ impl Passive {
         destiny_stone: i32,
     ) {
         let ex_map = Self::build_ex_map(game, hero_id, ex_level);
-        let facet_portrayal = game.character_destiny_facets.iter()
-            .filter(|row| row.facets_id == destiny_stone && row.level > 0 && row.level <= destiny_rank)
-            .max_by_key(|row| row.level).is_some_and(|row| row.ex_level_exchange);
-        let mut facet_upgrades = game.destiny_facets_ex_level.iter()
-            .filter(|row| facet_portrayal && row.hero_id == destiny_stone && row.skill_level <= ex_level)
-            .collect::<Vec<_>>();
-        facet_upgrades.sort_by_key(|row| row.skill_level);
         for passive in passives {
-            if facet_portrayal {
-                if let Some(&upgraded) = ex_map.get(&passive.skill_id) { passive.skill_id = upgraded; }
-            }
-            if let Some(&overridden) = destiny.and_then(|map| map.get(&passive.skill_id)) {
+            let base_id = passive.skill_id;
+            let portrait_id = ex_map.get(&base_id).copied().unwrap_or(base_id);
+            if let Some(&overridden) =
+                destiny.and_then(|map| map.get(&portrait_id).or_else(|| map.get(&base_id)))
+            {
                 passive.skill_id = overridden;
                 passive.source = PassiveSource {
                     kind: PassiveSourceKind::Destiny,
                     rank: destiny_rank,
                     source_id: destiny_stone,
                 };
-            } else if !facet_portrayal {
-                if let Some(&upgraded) = ex_map.get(&passive.skill_id) { passive.skill_id = upgraded; }
+            } else {
+                passive.skill_id = portrait_id;
             }
-            for row in &facet_upgrades {
-                for pair in row.exchange_skill.split('|') {
-                    if let Some((from, to)) = pair.split_once('#') {
-                        if from.parse::<i32>().ok() == Some(passive.skill_id) {
-                            if let Ok(next) = to.parse::<i32>() { passive.skill_id = next; }
-                        }
+        }
+    }
+
+    fn append_destiny_passives(
+        passives: &mut Vec<PassiveSkill>,
+        hero_id: i32,
+        stone: i32,
+        rank: i32,
+    ) {
+        if hero_id == 3100 && stone == 310001 && rank > 0 {
+            // The available facet exchange rows omit the separate harmony
+            // passives; rank four replaces its rank-one harmony skill.
+            let harmony = if rank >= 4 { 31000421 } else { 31000301 };
+            for skill_id in [Some(harmony), (rank >= 2).then_some(31000321)]
+                .into_iter()
+                .flatten()
+            {
+                if !passives.iter().any(|passive| passive.skill_id == skill_id) {
+                    passives.push(PassiveSkill {
+                        skill_id,
+                        source: PassiveSource {
+                            kind: PassiveSourceKind::Destiny,
+                            rank,
+                            source_id: stone,
+                        },
+                    });
+                }
+            }
+            return;
+        }
+        if hero_id == 3110 && stone == 311001 && rank > 0 {
+            // The facet tables omit the separate Nuo Dance passive. At rank
+            // three their counter replacements still point at the rank-two
+            // area buffs; use the corresponding rank-three rows instead.
+            if rank == 3 {
+                for passive in passives.iter_mut() {
+                    if (31100261..=31100265).contains(&passive.skill_id) {
+                        passive.skill_id += 240;
                     }
                 }
+            }
+            let skill_id = if rank >= 4 { 31100511 } else { 31100201 };
+            if !passives.iter().any(|passive| passive.skill_id == skill_id) {
+                passives.push(PassiveSkill {
+                    skill_id,
+                    source: PassiveSource {
+                        kind: PassiveSourceKind::Destiny,
+                        rank,
+                        source_id: stone,
+                    },
+                });
+            }
+            return;
+        }
+        // These facet effects are described by skill rows but omitted from
+        // exchangeSkills in the available 3.9 tables.
+        let additions: &[(i32, i32)] = match (hero_id, stone) {
+            (3032, 303201) => &[(1, 30320201)],
+            (3062, 306201) => &[(1, 30620144), (4, 30620147)],
+            (3020, 302001) => &[(1, 303020010), (2, 303020011), (3, 303020012)],
+            (3073, 307301) => &[(1, 30730201)],
+            (3070, 307001) => &[(2, 307001742), (3, 307001743)],
+            (3111, 311101) => &[(1, 31110201), (3, 31110203)],
+            (3081, 308101) => &[(1, 30810201)],
+            (3088, 308801) => &[(1, 308801911), (1, 308801921), (3, 308802111)],
+            _ => return,
+        };
+        for &(required_rank, skill_id) in additions {
+            if rank >= required_rank && !passives.iter().any(|passive| passive.skill_id == skill_id)
+            {
+                passives.push(PassiveSkill {
+                    skill_id,
+                    source: PassiveSource {
+                        kind: PassiveSourceKind::Destiny,
+                        rank,
+                        source_id: stone,
+                    },
+                });
             }
         }
     }
@@ -408,28 +476,4 @@ impl Passive {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::test_support::init_config;
-
-    #[test]
-    fn selected_build_uses_requested_psychube_and_destiny_levels() {
-        init_config();
-        let passives = Passive::for_config(3086, Some((1527, 4)), Some((308601, 3)));
-        assert_eq!(
-            passives,
-            Passive::configured(
-                crate::test_support::game_data(),
-                3086,
-                Some((1527, 4)),
-                Some((308601, 3)),
-            )
-        );
-
-        assert!(passives.iter().any(|passive| {
-            passive.skill_id == 432714
-                && passive.source.kind == PassiveSourceKind::Psychube
-                && passive.source.rank == 4
-        }));
-    }
-}
+mod tests;

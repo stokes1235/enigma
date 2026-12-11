@@ -36,7 +36,72 @@ pub struct DungeonManager {
     player_id: i64,
 }
 
+#[derive(Default)]
+pub struct StoryRecovery {
+    pub rewards: AppliedRewards,
+    pub material_changes: Vec<(u32,u32,i32)>,
+    pub reopened_puzzles: u64,
+    pub fairy_tale_count: usize,
+    pub reward_point: Option<i32>,
+}
+
+fn awards_trail_points(episode: &config::episode::Episode) -> bool {
+    config::get().chapter.get(episode.chapter_id).is_some_and(|ch| matches!(ch.r#type,1|2|3|28))
+}
+
+pub async fn reconcile_story_episode(tx: &mut Transaction<'_,Sqlite>, player:i64, episode: &config::episode::Episode, previous_star:i32, star:i32, rewards: &mut AppliedRewards) -> Result<(Option<i32>,Option<UserDungeon>),AppError> {
+    let mut gained = if awards_trail_points(episode) {star.saturating_sub(previous_star).max(0)} else {0};
+    let mut cleared = None;
+    if let Some(fairy) = config::get().episode.get(episode.chain_episode).filter(|_| episode.chain_episode > 0 && star > 0) {
+        cleared = sqlx::query_as::<_,UserDungeon>("INSERT INTO user_dungeons
+            (user_id,chapter_id,episode_id,star,challenge_count,has_record,left_return_all_num,today_pass_num,today_total_num,created_at,updated_at)
+            VALUES (?,?,?,1,0,0,1,0,0,?,?) ON CONFLICT(user_id,chapter_id,episode_id) DO UPDATE SET
+            star=1,updated_at=excluded.updated_at WHERE star<1 RETURNING *")
+            .bind(player).bind(fairy.chapter_id).bind(fairy.id).bind(common::time::ServerTime::now_ms()).bind(common::time::ServerTime::now_ms())
+            .fetch_optional(&mut **tx).await?;
+        if cleared.is_some() {
+            let grant = completion_rewards(fairy,true,0,1,1);
+            rewards.extend(RewardManager::new(player).apply_dungeon_in_transaction(tx,grant.rewards).await?);
+            gained += i32::from(awards_trail_points(fairy));
+        }
+    }
+    let point = if gained > 0 { Some(dungeons::add_reward_points_in_transaction(tx,player,0,gained).await?) } else {None};
+    Ok((point,cleared))
+}
+
 impl DungeonManager {
+    pub async fn recover_story_progress(self,db:&SqlitePool) -> Result<StoryRecovery,AppError> {
+        let mut tx=db.begin().await?;
+        let player=self.player_id;
+        let reopened_puzzles=sqlx::query("UPDATE user_dungeon_elements AS e SET is_finished=0
+          WHERE e.user_id=? AND e.is_finished=1 AND e.element_record=''
+          AND EXISTS(SELECT 1 FROM user_dungeon_finished_puzzles p WHERE p.user_id=e.user_id AND p.puzzle_id=e.element_id)
+          AND NOT EXISTS(SELECT 1 FROM user_dungeon_element_settlement_receipts r WHERE r.user_id=e.user_id AND r.element_id=e.element_id)")
+          .bind(player).execute(&mut *tx).await?.rows_affected();
+        let mut result=StoryRecovery { reopened_puzzles,..Default::default() };
+        let stars: Vec<(i32,i32)>=sqlx::query_as("SELECT episode_id, MAX(star) FROM user_dungeons WHERE user_id=? AND star>0 GROUP BY episode_id")
+          .bind(player).fetch_all(&mut *tx).await?;
+        let mut minimum=0i32;
+        for (id,star) in stars {
+            let Some(ep)=config::get().episode.get(id) else {continue};
+            if awards_trail_points(ep) { minimum=minimum.saturating_add(star); }
+            if ep.chain_episode>0 {
+                let (point,clear)=reconcile_story_episode(&mut tx,player,ep,star,star,&mut result.rewards).await?;
+                if let Some(row)=clear {
+                    if let Some(fairy)=config::get().episode.get(row.episode_id) {
+                        result.material_changes.extend(completion_rewards(fairy,true,0,1,1).rewards.material_changes());
+                    }
+                    result.fairy_tale_count+=1; minimum=minimum.saturating_add(1);
+                }
+                if point.is_some() {result.reward_point=point;}
+            }
+        }
+        let current=dungeons::reward_point_in_transaction(&mut tx,player,0).await?;
+        if current<minimum {result.reward_point=Some(dungeons::add_reward_points_in_transaction(&mut tx,player,0,minimum-current).await?);}
+        tx.commit().await?;
+        Ok(result)
+    }
+
     pub fn new(player_id: i64) -> Self {
         Self { player_id }
     }
@@ -46,11 +111,11 @@ impl DungeonManager {
         db: &SqlitePool,
         episode_id: i32,
     ) -> Result<DungeonUnlock, AppError> {
-        config::configs::get()
-            .episode
-            .get(episode_id)
+        let tables = config::configs::get();
+        let targets = tables
+            .episode_family_ids(episode_id)
             .ok_or(AppError::InvalidRequest)?;
-        self.unlock(db, [episode_id]).await
+        self.unlock(db, targets).await
     }
 
     pub async fn unlock_chapter(
@@ -59,9 +124,8 @@ impl DungeonManager {
         chapter_id: i32,
     ) -> Result<DungeonUnlock, AppError> {
         let tables = config::configs::get();
-        tables
-            .chapter
-            .get(chapter_id)
+        let chapter_ids = tables
+            .chapter_family_ids(chapter_id)
             .ok_or(AppError::InvalidRequest)?;
         let missing_heroes = chapter_missing_reward_heroes(chapter_id);
         if !missing_heroes.is_empty() {
@@ -72,7 +136,7 @@ impl DungeonManager {
         let targets = tables
             .episode
             .iter()
-            .filter(|episode| episode.chapter_id == chapter_id)
+            .filter(|episode| chapter_ids.contains(&episode.chapter_id))
             .map(|episode| episode.id)
             .collect::<Vec<_>>();
         if targets.is_empty() {
@@ -229,19 +293,24 @@ impl DungeonManager {
     ) -> Result<DungeonUnlock, AppError> {
         let targets = targets.into_iter().collect::<Vec<_>>();
         let prerequisites = dungeons::prerequisite_episode_ids(targets.iter().copied())?;
-        let episodes = config::configs::get()
+        let mut episodes = config::configs::get()
             .tutorial_episodes()
             .map(|episode| episode.id)
             .chain(prerequisites)
-            .collect();
-        self.complete(db, episodes, targets).await
+            .collect::<Vec<_>>();
+        let mut included = episodes.iter().copied().collect::<HashSet<_>>();
+        episodes.extend(
+            targets
+                .into_iter()
+                .filter(|episode_id| included.insert(*episode_id)),
+        );
+        self.complete(db, episodes).await
     }
 
     async fn complete(
         self,
         db: &SqlitePool,
         episodes: Vec<i32>,
-        targets: Vec<i32>,
     ) -> Result<DungeonUnlock, AppError> {
         let mut tx = db.begin().await?;
         let mut completed = Vec::new();
@@ -266,18 +335,6 @@ impl DungeonManager {
                 completed.push(completion);
             }
         }
-        for episode_id in targets {
-            complete_episode_trails_in_transaction(
-                &mut tx,
-                self.player_id,
-                episode_id,
-                &mut finished_element_ids,
-                &mut reward_points,
-                &mut trail_reward_set,
-                &mut trail_material_changes,
-            )
-            .await?;
-        }
         let rewards = RewardManager::new(self.player_id)
             .apply_in_transaction(&mut tx, db, trail_reward_set)
             .await?;
@@ -297,11 +354,14 @@ impl DungeonManager {
 
 pub fn chapter_missing_reward_heroes(chapter_id: i32) -> Vec<i32> {
     let tables = config::configs::get();
+    let Some(chapter_ids) = tables.chapter_family_ids(chapter_id) else {
+        return Vec::new();
+    };
     let mut missing = BTreeSet::new();
     for episode in tables
         .episode
         .iter()
-        .filter(|episode| episode.chapter_id == chapter_id)
+        .filter(|episode| chapter_ids.contains(&episode.chapter_id))
     {
         let rewards =
             completion_rewards(episode, true, 0, configured_clear_star(episode), 1).rewards;
@@ -563,28 +623,20 @@ pub fn completion_rewards(
 ) -> CompletionRewards {
     let tables = config::configs::get();
     let cost = episode_cost_value(episode);
-    let mut normal_rewards = reward::parse_bonus_with_cost(episode.bonus, cost);
-    // The Temporary Scale battle stages store their fixed repeat-clear rewards
-    // in `reward` rather than the older `bonus` field. Its story, easy and
-    // hard groups have been checked against the shipped reward tables.
-    if matches!(episode.chapter_id, 38_101 | 38_301 | 38_401)
-        && episode.battle_id > 0
-        && episode.bonus == 0
-        && episode.reward > 0
-    {
-        normal_rewards.extend(reward::parse_reward_id_with_cost(episode.reward, cost));
-    }
+    let sources = tables.episode_rewards(episode);
+    let mut normal_rewards = reward::parse_bonus_with_cost(sources.bonus, cost);
+    normal_rewards.extend(reward::parse_fixed_reward(sources.reward, cost));
     if tables.is_breakthrough_episode(episode) {
         normal_rewards.extend(reward::parse(&episode.reward_list));
     }
     normal_rewards.scale(multiplier);
     let first_rewards = if first_pass {
-        reward::parse_bonus_with_cost(episode.first_bonus, cost)
+        reward::parse_bonus_with_cost(sources.first_bonus, cost)
     } else {
         Default::default()
     };
     let advanced_rewards = if previous_star < 2 && star >= 2 {
-        reward::parse_bonus_with_cost(episode.advanced_bonus, cost)
+        reward::parse_bonus_with_cost(sources.advanced_bonus, cost)
     } else {
         Default::default()
     };

@@ -1,6 +1,60 @@
 use super::*;
 
 #[tokio::test]
+async fn featured_observation_fight_end_persists_damage_from_the_logged_stage() {
+    let _ = config::init(&format!(
+        "{}/../data/excel2json",
+        env!("CARGO_MANIFEST_DIR")
+    ));
+    let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
+    database::run_migrations(&pool).await.unwrap();
+    sqlx::query("INSERT INTO users (id,username,created_at,updated_at) VALUES(27,'featured',0,0)")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let episode_id = 13500426;
+    let battle_id = 120395201;
+    let fight_id = battle_db::create_fight_instance(
+        &pool,
+        battle_db::NewFightInstance {
+            user_id: 27,
+            episode_id,
+            battle_id,
+            multiplication: 1,
+            entry_cost: "{}",
+            checkpoint: "{}",
+            created_at: 0,
+        },
+    )
+    .await
+    .unwrap();
+    let runtime = act128_runtime_with_score(episode_id, battle_id, battle_id, 20, 1_000_000);
+    let expected = runtime.activity_score();
+    assert!(expected > 0);
+    let active = ActiveBattle {
+        fight_id: Some(fight_id),
+        episode_id,
+        battle_id,
+        chapter_id: configs::get().episode.get(episode_id).unwrap().chapter_id,
+        runtime,
+        ..Default::default()
+    };
+    settle_failed(&pool, 27, &active, true).await.unwrap();
+    let info = logic::activity::ActivityManager::new(27)
+        .act128_info(&pool, Some(13919))
+        .await
+        .unwrap();
+    let boss = info
+        .boss_detail
+        .iter()
+        .find(|boss| boss.boss_id == Some(2))
+        .unwrap();
+    assert_eq!(boss.latest_point, Some(expected));
+    assert_eq!(boss.highest_point, Some(expected));
+    assert_eq!(info.max_total_latest_point, Some(expected));
+}
+
+#[tokio::test]
 async fn incomplete_act128_settlement_persists_score_without_dungeon_completion() {
     let data_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
@@ -32,10 +86,7 @@ async fn incomplete_act128_settlement_persists_score_without_dungeon_completion(
     .await
     .unwrap();
 
-    // The configured limit counts playable rounds; execute the last round before
-    // expecting an out-of-rounds result.
-    let final_round = configs::get().battle.get(118353100).unwrap().max_round;
-    let runtime = act128_runtime_with_score(13500420, 118353100, 118353111, final_round, 1_000_000);
+    let runtime = act128_runtime_with_score(13500420, 118353100, 118353111, 20, 1_000_000);
     assert_eq!(runtime.outcome(), ::battle::BattleOutcome::OutOfRounds);
     let expected_score = runtime.activity_score();
     let active = ActiveBattle {
@@ -46,7 +97,12 @@ async fn incomplete_act128_settlement_persists_score_without_dungeon_completion(
         runtime,
         ..Default::default()
     };
-    settle_failed(&pool, 27, &active, true).await.unwrap();
+    let failure = settle_failed(&pool, 27, &active, true).await.unwrap();
+    assert!(
+        failure.tasks.iter().any(|task| {
+            task.activity_id == 138520 && task.progress == expected_score.min(50_000)
+        })
+    );
 
     let reply = logic::activity::ActivityManager::new(27)
         .act128_info(&pool, Some(138520))
@@ -90,7 +146,10 @@ async fn incomplete_act128_settlement_persists_score_without_dungeon_completion(
         runtime: abort_runtime,
         ..Default::default()
     };
-    settle_refund(&pool, 28, &abort, false).await.unwrap();
+    let refund = settle_refund(&pool, 28, &abort, false).await.unwrap();
+    assert!(refund.tasks.iter().any(|task| {
+        task.activity_id == 138520 && task.progress == abort_expected_score.min(50_000)
+    }));
     let abort_reply = logic::activity::ActivityManager::new(28)
         .act128_info(&pool, Some(138520))
         .await
@@ -115,7 +174,7 @@ async fn act128_end_routes_emit_the_current_run_score() {
         player::{Player, PlayerState},
     };
     use prost::Message;
-    use sonettobuf::{CmdId, EndDungeonPush, EndDungeonRequest, EndFightRequest};
+    use sonettobuf::{CmdId, EndDungeonPush, EndDungeonRequest, EndFightRequest, UpdateTaskPush};
     use tokio::sync::mpsc;
 
     let data_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -127,11 +186,12 @@ async fn act128_end_routes_emit_the_current_run_score() {
         .activity128_battle(13500416, 109380001)
         .unwrap();
 
-    for (player_id, dungeon_route, is_abort) in [
-        (37, false, false),
-        (38, true, false),
-        (41, false, true),
-        (42, true, true),
+    for (player_id, dungeon_route, is_abort, won) in [
+        (37, false, false, false),
+        (38, true, false, false),
+        (41, false, true, false),
+        (42, true, true, false),
+        (43, true, false, true),
     ] {
         let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
         database::run_migrations(&pool).await.unwrap();
@@ -172,30 +232,20 @@ async fn act128_end_routes_emit_the_current_run_score() {
             13500416,
             109380001,
             109380001,
-            if is_abort { 1 } else { configs::get().battle.get(109380001).unwrap().max_round },
-            1_000_000,
+            if is_abort || won { 1 } else { 20 },
+            if won { 1 } else { 1_000_000 },
         );
         assert_eq!(
             runtime.outcome(),
             if is_abort {
                 ::battle::BattleOutcome::Unfinished
+            } else if won {
+                ::battle::BattleOutcome::Victory
             } else {
                 ::battle::BattleOutcome::OutOfRounds
             }
         );
         let run_score = runtime.activity_score();
-        let prior_score = 37;
-        let mut tx = pool.begin().await.unwrap();
-        logic::activity::settle_act128_score_in_transaction(
-            &mut tx,
-            player_id,
-            13500416,
-            109380001,
-            prior_score,
-        )
-        .await
-        .unwrap();
-        tx.commit().await.unwrap();
 
         let active = ActiveBattle {
             fight_id: Some(fight_id),
@@ -249,18 +299,33 @@ async fn act128_end_routes_emit_the_current_run_score() {
             .unwrap();
         }
 
-        let score_push = std::iter::from_fn(|| packets.try_recv().ok()).find_map(|packet| {
+        let pushes = std::iter::from_fn(|| packets.try_recv().ok()).collect::<Vec<_>>();
+        let score_push = pushes.iter().find_map(|packet| {
             let CommandPacket::Push { cmd_id, body, .. } = packet else {
                 return None;
             };
-            (cmd_id == CmdId::DungeonEndDungeonPushCmd)
-                .then(|| EndDungeonPush::decode(&*body).unwrap())
+            (*cmd_id == CmdId::DungeonEndDungeonPushCmd)
+                .then(|| EndDungeonPush::decode(&**body).unwrap())
         });
         let score_push = score_push.expect("Activity 128 completion must emit EndDungeonPush");
         assert_eq!(
             serde_json::from_str::<serde_json::Value>(&score_push.extra_str.unwrap()).unwrap(),
             serde_json::json!({ "score": run_score })
         );
+        let task = pushes
+            .iter()
+            .filter_map(|packet| {
+                let CommandPacket::Push { cmd_id, body, .. } = packet else {
+                    return None;
+                };
+                (*cmd_id == CmdId::UpdateTaskPushCmd)
+                    .then(|| UpdateTaskPush::decode(&**body).unwrap())
+            })
+            .flat_map(|push| push.task_info)
+            .find(|task| task.id == 221363)
+            .expect("Activity 128 settlement must forward the first boss score task");
+        assert_eq!(task.r#type, Some(22));
+        assert_eq!(task.progress, run_score.min(50_000));
 
         let info = logic::activity::ActivityManager::new(player_id)
             .act128_info(ctx.state.db, Some(route.activity_id))
@@ -271,7 +336,7 @@ async fn act128_end_routes_emit_the_current_run_score() {
             .iter()
             .find(|boss| boss.boss_id == Some(route.boss_id))
             .unwrap();
-        assert_eq!(boss.total_point, Some(prior_score + run_score));
+        assert_eq!(boss.total_point, Some(run_score));
         assert_eq!(boss.highest_point, Some(run_score));
     }
 }
@@ -452,4 +517,273 @@ async fn failed_non_act128_route_does_not_emit_a_score_result_push() {
             assert_ne!(cmd_id, CmdId::DungeonEndDungeonPushCmd);
         }
     }
+}
+
+#[tokio::test]
+async fn activity_13916_boss_results_include_captured_score_fields_and_persist_progress() {
+    let data_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .join("data/excel2json");
+    let _ = config::init(data_dir.to_str().unwrap());
+    let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
+    database::run_migrations(&pool).await.unwrap();
+    sqlx::query(
+        "INSERT INTO users (id, username, created_at, updated_at) VALUES (987, 'mane13916', 0, 0)",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    for (stage, episode_id, battle_id) in [
+        (1, 13500422, 109390001),
+        (2, 13500423, 109380001),
+        (3, 13500424, 103370111),
+    ] {
+        let fight_id = battle_db::create_fight_instance(
+            &pool,
+            battle_db::NewFightInstance {
+                user_id: 987,
+                episode_id,
+                battle_id,
+                multiplication: 1,
+                entry_cost: "{}",
+                checkpoint: "{}",
+                created_at: 0,
+            },
+        )
+        .await
+        .unwrap();
+        let runtime = act128_runtime_with_score(episode_id, battle_id, battle_id, 19, 1_000_000);
+        let score = runtime.activity_score();
+        let active = ActiveBattle {
+            fight_id: Some(fight_id),
+            chapter_id: 128003,
+            episode_id,
+            battle_id,
+            runtime,
+            ..Default::default()
+        };
+        let (_, end) = act128_score_dungeon_updates(&pool, 987, &active)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&end.extra_str.unwrap()).unwrap(),
+            serde_json::json!({"score":score,"baseScore":score,"ruleScore":0,"evaluate":""})
+        );
+        settle_failed(&pool, 987, &active, true).await.unwrap();
+        let info = logic::activity::ActivityManager::new(987)
+            .act128_info(&pool, Some(13916))
+            .await
+            .unwrap();
+        let boss = info
+            .boss_detail
+            .iter()
+            .find(|boss| boss.boss_id == Some(stage))
+            .unwrap();
+        assert_eq!(
+            (boss.total_point, boss.highest_point),
+            (Some(score), Some(score))
+        );
+    }
+}
+
+#[tokio::test]
+async fn featured_reconnect_then_end_returns_the_score_and_acknowledges_a_retry() {
+    use crate::{
+        net::{
+            app::AppState, context::ConnectionContext, outbound::CommandPacket,
+            packet::ClientPacket, router::dispatch_packet,
+        },
+        player::{Player, PlayerState},
+    };
+    use prost::Message;
+    use sonettobuf::{CmdId, EndDungeonRequest, Get128InfosReply, ReconnectFightReply};
+    let _ = config::init(&format!(
+        "{}/../data/excel2json",
+        env!("CARGO_MANIFEST_DIR")
+    ));
+    let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+    database::run_migrations(&db).await.unwrap();
+    sqlx::query("INSERT INTO users (id,username,created_at,updated_at) VALUES(27,'reconnect',0,0)")
+        .execute(&db)
+        .await
+        .unwrap();
+    let episode_id = 13500426;
+    let battle_id = 120395201;
+    let fight_id = battle_db::create_fight_instance(
+        &db,
+        battle_db::NewFightInstance {
+            user_id: 27,
+            episode_id,
+            battle_id,
+            multiplication: 1,
+            entry_cost: "{}",
+            checkpoint: "{}",
+            created_at: 0,
+        },
+    )
+    .await
+    .unwrap();
+    let round_limit = configs::get().battle.get(battle_id).unwrap().max_round;
+    let runtime = act128_runtime_with_score(episode_id, battle_id, battle_id, round_limit - 1, 1_000_000);
+    let expected = runtime.activity_score();
+    assert!(expected > 0 && !runtime.is_finished());
+    let state = Box::leak(Box::new(AppState::new(db, configs::get())));
+    let (outbound, mut packets) = tokio::sync::mpsc::channel(128);
+    let mut ctx = ConnectionContext::new(outbound, state);
+    let mut player = Player::new(27, PlayerState::new(27, 0));
+    player.battle.restore_active(ActiveBattle {
+        fight_id: Some(fight_id),
+        start_request: Some(sonettobuf::StartDungeonRequest {
+            episode_id: Some(episode_id),
+            ..Default::default()
+        }),
+        chapter_id: configs::get().episode.get(episode_id).unwrap().chapter_id,
+        episode_id,
+        battle_id,
+        runtime,
+        ..Default::default()
+    });
+    ctx.player = Some(player);
+    let packet = |cmd: CmdId, tag, data| ClientPacket {
+        cmd_id: cmd as i16,
+        sequence: 0,
+        up_tag: tag,
+        data,
+    };
+    dispatch_packet(&mut ctx, packet(CmdId::ReconnectFightCmd, 5, vec![]))
+        .await
+        .unwrap();
+    let CommandPacket::Push {
+        cmd_id: CmdId::Get128InfosCmd,
+        body,
+        ..
+    } = packets.try_recv().unwrap()
+    else {
+        panic!("missing activity state")
+    };
+    assert_eq!(
+        Get128InfosReply::decode(&*body).unwrap().activity_id,
+        Some(13919)
+    );
+    let CommandPacket::Reply {
+        cmd_id: CmdId::ReconnectFightCmd,
+        body,
+        up_tag: 5,
+        ..
+    } = packets.try_recv().unwrap()
+    else {
+        panic!("missing fight state")
+    };
+    let team = ReconnectFightReply::decode(&*body)
+        .unwrap()
+        .fight
+        .unwrap()
+        .attacker
+        .unwrap();
+    assert_eq!(
+        team.indicators
+            .iter()
+            .filter(|i| matches!(i.inticator_id, Some(4 | 6 | 168)))
+            .map(|i| i.num.unwrap())
+            .sum::<i32>(),
+        expected
+    );
+    dispatch_packet(&mut ctx, packet(CmdId::BeginRoundCmd, 8, vec![]))
+        .await
+        .unwrap();
+    let CommandPacket::Reply {
+        cmd_id: CmdId::BeginRoundCmd,
+        body,
+        result_code: 0,
+        ..
+    } = packets.try_recv().unwrap()
+    else {
+        panic!("missing final round")
+    };
+    let round = sonettobuf::BeginRoundReply::decode(&*body).unwrap();
+    assert_eq!(round.round.unwrap().is_finish, Some(true));
+    let expected = ctx
+        .player()
+        .unwrap()
+        .battle
+        .active_snapshot()
+        .unwrap()
+        .runtime
+        .activity_score();
+    let end = EndDungeonRequest {
+        is_abort: Some(false),
+        ..Default::default()
+    }
+    .encode_to_vec();
+    dispatch_packet(
+        &mut ctx,
+        packet(CmdId::DungeonEndDungeonCmd, 6, end.clone()),
+    )
+    .await
+    .unwrap();
+    let mut order = Vec::new();
+    while let Ok(msg) = packets.try_recv() {
+        match msg {
+            CommandPacket::Push {
+                cmd_id: CmdId::DungeonEndDungeonPushCmd,
+                body,
+                ..
+            } => {
+                let end = EndDungeonPush::decode(&*body).unwrap();
+                assert_eq!(
+                    serde_json::from_str::<serde_json::Value>(&end.extra_str.unwrap()).unwrap()["score"],
+                    expected
+                );
+                order.push(1);
+            }
+            CommandPacket::Push {
+                cmd_id: CmdId::FightEndFightPushCmd,
+                ..
+            } => order.push(2),
+            CommandPacket::Reply {
+                cmd_id: CmdId::DungeonEndDungeonCmd,
+                up_tag: 6,
+                result_code: 0,
+                ..
+            } => order.push(3),
+            _ => {}
+        }
+    }
+    assert_eq!(order, [1, 2, 3]);
+    dispatch_packet(&mut ctx, packet(CmdId::DungeonEndDungeonCmd, 7, end))
+        .await
+        .unwrap();
+    assert!(matches!(
+        packets.try_recv(),
+        Ok(CommandPacket::Reply {
+            cmd_id: CmdId::DungeonEndDungeonCmd,
+            up_tag: 7,
+            result_code: 0,
+            ..
+        })
+    ));
+    assert!(packets.try_recv().is_err());
+    assert!(
+        battle_db::load_active_fight(state.db, 27)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    let info = ctx
+        .player()
+        .unwrap()
+        .activity
+        .act128_info(state.db, Some(13919))
+        .await
+        .unwrap();
+    assert_eq!(
+        info.boss_detail
+            .iter()
+            .find(|boss| boss.boss_id == Some(2))
+            .unwrap()
+            .latest_point,
+        Some(expected)
+    );
 }

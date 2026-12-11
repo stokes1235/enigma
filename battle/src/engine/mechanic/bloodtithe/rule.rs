@@ -41,8 +41,11 @@ pub fn enable_rule_op(
     }
     // Different bloodtithe heroes can grant different tag buff IDs. Any live
     // team tag enables the shared gauge; the IDs need not be identical.
-    if !features.iter().any(|feature| feature.team_type == team && feature.owner_alive
-        && buff_act::is_kind(feature, BuffActKind::BloodPoolTag)) {
+    if !features.iter().any(|feature| {
+        feature.team_type == team
+            && feature.owner_alive
+            && buff_act::is_kind(feature, BuffActKind::BloodPoolTag)
+    }) {
         return None;
     }
     let origin = buff_act::feature_command_origin(enabler)?;
@@ -110,25 +113,22 @@ pub fn hp_loss_event_rule_op(
     team: i32,
     target_uid: i64,
     hp_loss: i32,
+    from_attack: bool,
     skill_id: i32,
 ) -> Vec<RuleOp> {
     let key = key(team);
     let Some(state) = managers.gauge.get(key) else {
         return Vec::new();
     };
-    let Some(max) = managers.gauge.accumulation_max(key) else {
-        return Vec::new();
-    };
-    if hp_loss <= 0 || state.current >= max {
+    if hp_loss <= 0 || state.max.is_some_and(|max| state.current >= max) {
         return Vec::new();
     }
-    let threshold = super::hp_loss_threshold(max);
     let command = GaugeCommand::new(
         origin,
         key,
         GaugeOperation::AccumulateValue {
-            amount: hp_loss,
-            threshold,
+            amount: super::hp_loss::contribution_tenths(hp_loss, from_attack),
+            threshold: super::hp_loss::POINT_COST_TENTHS,
         },
     )
     .attributed_to(target_uid, 0)
@@ -185,7 +185,7 @@ mod tests {
     };
 
     #[test]
-    fn hp_loss_uses_the_current_bloodtithe_limit_for_conversion() {
+    fn mixed_attacks_and_hp_costs_share_the_fixed_cost_across_capacity_changes() {
         let mut managers = BattleManagers::default();
         managers
             .gauge
@@ -204,16 +204,20 @@ mod tests {
             ))
             .unwrap();
 
-        assert!(matches!(
-            hp_loss_event_rule_op(&managers, ORIGIN, 1, 10, 2_940, 20).as_slice(),
-            [RuleOp::Command(BattleCommand::Gauge(GaugeCommand {
-                operation: GaugeOperation::AccumulateValue {
-                    amount: 2_940,
-                    threshold: 2_940,
-                },
-                ..
-            }))]
-        ));
+        for (loss, attacked, expected) in [
+            (2_940, false, 0),
+            (199, true, 0),
+            (1, true, 1),
+            (10_000, true, 2),
+            (3_000, false, 3),
+        ] {
+            let ops = hp_loss_event_rule_op(&managers, ORIGIN, 1, 10, loss, attacked, 20);
+            let [RuleOp::Command(BattleCommand::Gauge(command))] = ops.as_slice() else {
+                panic!("expected a bloodtithe contribution");
+            };
+            managers.gauge.execute_command(*command).unwrap();
+            assert_eq!(managers.gauge.get(key(1)).unwrap().current, expected);
+        }
     }
 
     #[test]
@@ -265,15 +269,26 @@ mod tests {
     #[test]
     fn different_blood_pool_tag_buffs_still_enable_the_team_gauge() {
         let feature = |uid, buff_id| ActiveBuffFeature {
-            owner_uid: uid, source_uid: uid, buff_uid: uid, buff_id, amount: 1,
-            team_type: 1, owner_alive: true, act_type: "BloodPoolTag".to_owned(),
-            effect_time: 0, effect_condition: 0, raw: "953".to_owned(), values: vec![953],
+            owner_uid: uid,
+            source_uid: uid,
+            buff_uid: uid,
+            buff_id,
+            amount: 1,
+            team_type: 1,
+            owner_alive: true,
+            act_type: "BloodPoolTag".to_owned(),
+            effect_time: 0,
+            effect_condition: 0,
+            raw: "953".to_owned(),
+            values: vec![953],
         };
         let features = [feature(10, 6270501), feature(11, 31250131)];
         let managers = BattleManagers::default();
         let operations = enable_rule_ops(&managers, &features);
         assert_eq!(operations.len(), 1);
-        assert!(matches!(&operations[0], RuleOp::Command(BattleCommand::Gauge(command))
-            if command.key == key(1) && matches!(command.operation, GaugeOperation::Enable { .. })));
+        assert!(
+            matches!(&operations[0], RuleOp::Command(BattleCommand::Gauge(command))
+            if command.key == key(1) && matches!(command.operation, GaugeOperation::Enable { .. }))
+        );
     }
 }

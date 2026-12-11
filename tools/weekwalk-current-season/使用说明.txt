@@ -1,0 +1,28 @@
+3.9-handoff 深眠域、醒梦域更新（2026-12-12）
+
+安装：
+1. 退出游戏和启动器，停止 gameserver。
+2. 用本包 gameserver.exe 替换 Server 中的同名文件。
+3. 合并本包 data 文件夹。若 config.toml 的 paths.excel_data 使用自定义目录，
+   将 data/excel2json/task_weekwalk_ver2.json 放入该实际目录。
+4. 将 apply-weekwalk-config.cmd、apply-weekwalk-config.ps1、weekwalk-v2-current.toml
+   放到 Server/config.toml 旁，双击 apply-weekwalk-config.cmd。
+   脚本只更新 weekwalk_v2 段，并自动保存原配置的 .bak 副本。
+   也可手动用 weekwalk-v2-current.toml 的内容替换原同名配置段。
+5. 重新启动启动器与游戏。
+
+本次内容：
+- 深眠域直接开放第一层，使用现有 3.9 数据中的第 61 期；后续层依次通关解锁。
+- 醒梦域启用第 22 期，关卡 1073–1076，共八场战斗。
+  时间：北京时间 2026-12-01 18:00 至 2027-01-01 17:59:59.999。
+- 接入醒梦域战斗、重连、退出、前后半场推进、重置、奖杯和奖励领取。
+- 正确处理说明性关卡规则，记录伤害、治疗、承伤和单次最高伤害。
+- 醒梦域旧期状态及奖励记录先归档，再创建新一期进度。
+
+启动日志版本标记：Build: 3.9-handoff-weekwalk-access-20261212
+本包不附带存档，也不要求哈希校验。
+
+联合邮报术阵排查：
+收到的客户端配置和 Lua 脚本已包含鹭鸶剪、葛天的术阵标签；
+使用这些实际文件重放统计和显示代码，队伍应显示术阵 2/4。
+实机显示差异仍需确认运行时资源及缓存，不能据此宣称客户端问题已修复。

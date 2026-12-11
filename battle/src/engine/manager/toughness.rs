@@ -60,6 +60,8 @@ pub struct ToughnessReset {
 pub struct ToughnessManager {
     states: HashMap<i64, ToughnessState>,
     recovery_penalties: HashMap<i64, i32>,
+    current_round: i32,
+    broken_in_round: HashMap<i64, i32>,
 }
 
 impl ToughnessManager {
@@ -94,6 +96,8 @@ impl ToughnessManager {
     ) {
         self.states.clear();
         self.recovery_penalties.clear();
+        self.broken_in_round.clear();
+        self.begin_round(fight.cur_round.unwrap_or(1));
         for entity in entities(fight) {
             let values = configured(entity);
             self.register_from(entity, values);
@@ -133,6 +137,7 @@ impl ToughnessManager {
 
     fn register_from(&mut self, entity: &FightEntityInfo, configured: Option<(i32, i32)>) {
         let Some(uid) = entity.uid else { return };
+        self.broken_in_round.remove(&uid);
         let value = entity.toughness_value.unwrap_or_default().max(0);
         let point = entity.toughness_point.unwrap_or_default().max(0);
         let segment_value = configured.map_or(value, |values| values.0);
@@ -185,6 +190,7 @@ impl ToughnessManager {
             state.value = 0;
             state.point = 0;
             state.broken = true;
+            self.broken_in_round.insert(target_uid, self.current_round);
         } else {
             state.point = ((after_total + i64::from(state.segment_value) - 1)
                 / i64::from(state.segment_value)) as i32;
@@ -200,6 +206,14 @@ impl ToughnessManager {
             after: *state,
             broke: !before.broken && state.broken,
         })
+    }
+
+    pub(crate) fn begin_round(&mut self, round: i32) {
+        self.current_round = round;
+    }
+
+    pub(crate) fn broke_this_round(&self, target_uid: i64) -> bool {
+        self.broken_in_round.get(&target_uid) == Some(&self.current_round)
     }
 
     pub fn is_broken(&self, target_uid: i64) -> bool {
@@ -227,6 +241,7 @@ impl ToughnessManager {
         if !state.broken {
             return None;
         }
+        self.broken_in_round.remove(&command.target_uid);
         let max_total = i64::from(state.max_point) * i64::from(state.segment_value);
         let after_total = (max_total
             - i64::from(

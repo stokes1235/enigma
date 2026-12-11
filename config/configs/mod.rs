@@ -16,6 +16,7 @@ pub mod activity104_retail;
 pub mod activity104_special;
 pub mod activity104_trial;
 pub mod activity106_task;
+pub mod activity107;
 pub mod activity109_task;
 pub mod activity112_task;
 pub mod activity113_task;
@@ -34,8 +35,11 @@ pub mod activity125_task;
 pub mod activity128_const;
 pub mod activity128_countboss;
 pub mod activity128_episode;
+pub mod activity128_expand_bond;
+pub mod activity128_gallery;
 pub mod activity128_level;
 pub mod activity128_rewards;
+pub mod activity128_stage;
 pub mod activity128_task;
 pub mod activity130_task;
 pub mod activity131_task;
@@ -140,6 +144,7 @@ pub mod activity217_control;
 pub mod activity218_control;
 pub mod activity218_dailydifficultly;
 pub mod activity218_milestone_bonus;
+pub mod activity220_episode;
 pub mod activity220_task;
 pub mod activity221;
 pub mod activity221_ball;
@@ -160,6 +165,7 @@ pub mod activity226_task;
 pub mod activity228;
 pub mod activity229_const;
 pub mod activity229_episode;
+pub mod activity229_skill;
 pub mod activity229_task;
 pub mod activity233_bp;
 pub mod activity233_lv_bonus;
@@ -170,6 +176,8 @@ pub mod activity239;
 pub mod activity240;
 pub mod activity240_backdate;
 pub mod activity240_task;
+pub mod activity243_const;
+pub mod activity243_episode;
 pub mod actvity186_like;
 pub mod actvity186_mini_game;
 pub mod actvity186_stage;
@@ -242,6 +250,9 @@ pub mod equip_const;
 pub mod equip_skill;
 pub mod equip_strengthen;
 pub mod equip_strengthen_cost;
+pub mod explore_chest;
+pub mod explore_item;
+pub mod explore_scene;
 pub mod fairy_land_element;
 pub mod fairyland_puzzle;
 pub mod fairyland_puzzle_talk;
@@ -256,6 +267,7 @@ pub mod fight_eziozhuangbei;
 pub mod fight_eziozhuangbei_icon;
 pub mod fight_jgz_const;
 pub mod fight_prompt;
+pub mod fight_task;
 pub mod formula;
 pub mod friendless;
 pub mod guide;
@@ -278,11 +290,14 @@ pub mod investigate_clue;
 pub mod item;
 pub mod language_en;
 pub mod magic_circle;
+pub mod magic_wqsz;
 pub mod manufacture_building;
 pub mod manufacture_building_level;
 pub mod manufacture_building_trade_level;
 pub mod manufacture_const;
 pub mod manufacture_item;
+pub mod milestone;
+pub mod milestone_bonus;
 pub mod monster;
 pub mod monster_group;
 pub mod monster_instance;
@@ -309,11 +324,16 @@ pub mod power_item;
 pub mod production_line;
 pub mod production_line_level;
 pub mod push_box_task;
+pub mod racing_gift;
+pub mod racing_racer;
+pub mod racing_reward;
 pub mod reddot;
 pub mod resistances_attribute;
 pub mod resistances_const;
 pub mod reward;
 pub mod reward_group;
+pub mod rogue_collection;
+pub mod rogue_collection_backpack;
 pub mod role_activity_task;
 pub mod room_block_color;
 pub mod room_building;
@@ -326,12 +346,100 @@ pub mod room_order_refresh;
 pub mod room_skin;
 pub mod room_theme;
 pub mod rouge2_active_skill;
+pub mod rouge2_attribute;
 pub mod rouge2_buff;
 pub mod rouge2_career;
+pub mod rouge2_difficulty;
+pub mod rouge2_formula;
+pub mod rouge2_genius;
+pub mod rouge2_genius_type;
 pub mod rouge2_material;
 pub mod rouge2_outside_const;
 pub mod rouge2_relics;
 pub mod rouge2_reward;
+pub mod rouge2_shop_date;
+pub mod rouge2_system;
+pub mod rouge_active_skill;
+pub mod rouge_attr;
+pub mod rouge_badge;
+pub mod rouge_choice;
+pub mod rouge_choice_event;
+pub mod rouge_collection_trammels;
+pub mod rouge_collection_unlock;
+pub mod rouge_const;
+pub mod rouge_desc;
+pub mod rouge_difficulty;
+pub mod rouge_displace;
+pub mod rouge_dlc3_const;
+pub mod rouge_dlc_const;
+pub mod rouge_drop;
+pub mod rouge_drop_group;
+pub mod rouge_effect;
+pub mod rouge_enchant;
+pub mod rouge_ending;
+pub mod rouge_entrust;
+pub mod rouge_entrust_desc;
+pub mod rouge_episode_rule;
+pub mod rouge_event;
+pub mod rouge_event_type;
+pub mod rouge_extra_desc;
+pub mod rouge_fight_event;
+pub mod rouge_genius;
+pub mod rouge_genius_branch;
+pub mod rouge_genius_branchlight;
+pub mod rouge_genius_overview;
+pub mod rouge_goods;
+pub mod rouge_illustration_list;
+pub mod rouge_interactive;
+pub mod rouge_item_static_desc;
+pub mod rouge_last_reward;
+pub mod rouge_layer;
+pub mod rouge_layer_difficulty;
+pub mod rouge_layer_rule;
+pub mod rouge_level;
+pub mod rouge_limit;
+pub mod rouge_limit_buff;
+pub mod rouge_limit_group;
+pub mod rouge_limit_unlock;
+pub mod rouge_map_choice;
+pub mod rouge_map_rule;
+pub mod rouge_map_skill;
+pub mod rouge_middle_layer;
+pub mod rouge_monster_rule;
+pub mod rouge_open;
+pub mod rouge_outside_const;
+pub mod rouge_path_select;
+pub mod rouge_piece;
+pub mod rouge_piece_position;
+pub mod rouge_piece_select;
+pub mod rouge_piece_talk;
+pub mod rouge_quality;
+pub mod rouge_random_event;
+pub mod rouge_repair_shop;
+pub mod rouge_repair_shop_price;
+pub mod rouge_result;
+pub mod rouge_reward;
+pub mod rouge_reward_stage;
+pub mod rouge_risk;
+pub mod rouge_season;
+pub mod rouge_shop_event;
+pub mod rouge_short_voice;
+pub mod rouge_short_voice_group;
+pub mod rouge_spcollection_desc;
+pub mod rouge_speaker;
+pub mod rouge_special_trigger;
+pub mod rouge_story_list;
+pub mod rouge_style;
+pub mod rouge_style_talent;
+pub mod rouge_surprise_attack;
+pub mod rouge_synthesis;
+pub mod rouge_tag;
+pub mod rouge_talent;
+pub mod rouge_talent_branch;
+pub mod rouge_talk;
+pub mod rouge_unlock_desc;
+pub mod rouge_unlock_skills;
+pub mod rouge_write_desc;
 pub mod rule;
 pub mod same_currency_exchange;
 pub mod scene_switch;
@@ -345,9 +453,11 @@ pub mod skill_behavior_condition;
 pub mod skill_buff;
 pub mod skill_bufftype;
 pub mod skill_effect;
+pub mod skill_energy;
 pub mod skill_ex_level;
 pub mod skill_next;
 pub mod skill_passive_level;
+pub mod skill_target_type_define;
 pub mod skin;
 pub mod store;
 pub mod store_charge_goods;
@@ -370,12 +480,14 @@ pub mod task_achievement;
 pub mod task_activity_bonus;
 pub mod task_activity_show;
 pub mod task_daily;
+pub mod task_explore;
 pub mod task_guide;
 pub mod task_room;
 pub mod task_season;
 pub mod task_type;
 pub mod task_weekly;
 pub mod task_weekwalk;
+pub mod task_weekwalk_ver2;
 pub mod teaching;
 pub mod teaching_card;
 pub mod teaching_episode;
@@ -391,16 +503,10 @@ pub mod tower_boss;
 pub mod tower_boss_episode;
 pub mod tower_boss_teach;
 pub mod tower_boss_time;
-pub mod tower_compose_boss_lv;
-pub mod tower_compose_const;
-pub mod tower_compose_extra;
-pub mod tower_compose_point_level;
-pub mod tower_compose_point_round;
 pub mod tower_compose_episode;
 pub mod tower_compose_mod;
 pub mod tower_compose_research;
 pub mod tower_compose_support;
-pub mod tower_compose_task;
 pub mod tower_compose_theme;
 pub mod tower_const;
 pub mod tower_hero_trial;
@@ -421,12 +527,24 @@ pub mod trigger_action;
 pub mod turnback;
 pub mod turnback_daily_bonus;
 pub mod turnback_drop;
+pub mod turnback_return_range;
+pub mod turnback_return_reward;
 pub mod turnback_sign_in;
 pub mod turnback_task;
 pub mod turnback_task_bonus;
 pub mod udimo;
 pub mod udimo_background;
 pub mod udimo_decoration;
+pub mod weekwalk;
+pub mod weekwalk_dialog;
+pub mod weekwalk_element;
+pub mod weekwalk_scene;
+pub mod weekwalk_type;
+pub mod weekwalk_ver2;
+pub mod weekwalk_ver2_cup;
+pub mod weekwalk_ver2_element;
+pub mod weekwalk_ver2_skill;
+pub mod weekwalk_ver2_time;
 
 use std::sync::{Mutex, OnceLock};
 
@@ -447,6 +565,7 @@ pub struct GameDB {
     pub activity104_special: activity104_special::Activity104SpecialTable,
     pub activity104_trial: activity104_trial::Activity104TrialTable,
     pub activity106_task: activity106_task::Activity106TaskTable,
+    pub activity107: activity107::Activity107Table,
     pub activity109_task: activity109_task::Activity109TaskTable,
     pub activity112_task: activity112_task::Activity112TaskTable,
     pub activity113_task: activity113_task::Activity113TaskTable,
@@ -465,8 +584,11 @@ pub struct GameDB {
     pub activity128_const: activity128_const::Activity128ConstTable,
     pub activity128_countboss: activity128_countboss::Activity128CountbossTable,
     pub activity128_episode: activity128_episode::Activity128EpisodeTable,
+    pub activity128_expand_bond: activity128_expand_bond::Activity128ExpandBondTable,
+    pub activity128_gallery: activity128_gallery::Activity128GalleryTable,
     pub activity128_level: activity128_level::Activity128LevelTable,
     pub activity128_rewards: activity128_rewards::Activity128RewardsTable,
+    pub activity128_stage: activity128_stage::Activity128StageTable,
     pub activity128_task: activity128_task::Activity128TaskTable,
     pub activity130_task: activity130_task::Activity130TaskTable,
     pub activity131_task: activity131_task::Activity131TaskTable,
@@ -569,8 +691,10 @@ pub struct GameDB {
     pub activity216_task: activity216_task::Activity216TaskTable,
     pub activity217_control: activity217_control::Activity217ControlTable,
     pub activity218_control: activity218_control::Activity218ControlTable,
-    pub activity218_dailydifficultly: activity218_dailydifficultly::Activity218DailydifficultlyTable,
+    pub activity218_dailydifficultly:
+        activity218_dailydifficultly::Activity218DailydifficultlyTable,
     pub activity218_milestone_bonus: activity218_milestone_bonus::Activity218MilestoneBonusTable,
+    pub activity220_episode: activity220_episode::Activity220EpisodeTable,
     pub activity220_task: activity220_task::Activity220TaskTable,
     pub activity221: activity221::Activity221Table,
     pub activity221_ball: activity221_ball::Activity221BallTable,
@@ -583,14 +707,19 @@ pub struct GameDB {
     pub activity225_npc: activity225_npc::Activity225NpcTable,
     pub activity225_npc_interactive: activity225_npc_interactive::Activity225NpcInteractiveTable,
     pub activity225_question: activity225_question::Activity225QuestionTable,
-    pub activity225_red_envelope_rain: activity225_red_envelope_rain::Activity225RedEnvelopeRainTable,
-    pub activity225_red_envelope_rain_pool: activity225_red_envelope_rain_pool::Activity225RedEnvelopeRainPoolTable,
-    pub activity225_rock_paper_scissors: activity225_rock_paper_scissors::Activity225RockPaperScissorsTable,
-    pub activity225_rock_paper_scissors_difficult: activity225_rock_paper_scissors_difficult::Activity225RockPaperScissorsDifficultTable,
+    pub activity225_red_envelope_rain:
+        activity225_red_envelope_rain::Activity225RedEnvelopeRainTable,
+    pub activity225_red_envelope_rain_pool:
+        activity225_red_envelope_rain_pool::Activity225RedEnvelopeRainPoolTable,
+    pub activity225_rock_paper_scissors:
+        activity225_rock_paper_scissors::Activity225RockPaperScissorsTable,
+    pub activity225_rock_paper_scissors_difficult:
+        activity225_rock_paper_scissors_difficult::Activity225RockPaperScissorsDifficultTable,
     pub activity226_task: activity226_task::Activity226TaskTable,
     pub activity228: activity228::Activity228Table,
     pub activity229_const: activity229_const::Activity229ConstTable,
     pub activity229_episode: activity229_episode::Activity229EpisodeTable,
+    pub activity229_skill: activity229_skill::Activity229SkillTable,
     pub activity229_task: activity229_task::Activity229TaskTable,
     pub activity233_bp: activity233_bp::Activity233BpTable,
     pub activity233_lv_bonus: activity233_lv_bonus::Activity233LvBonusTable,
@@ -601,6 +730,8 @@ pub struct GameDB {
     pub activity240: activity240::Activity240Table,
     pub activity240_backdate: activity240_backdate::Activity240BackdateTable,
     pub activity240_task: activity240_task::Activity240TaskTable,
+    pub activity243_const: activity243_const::Activity243ConstTable,
+    pub activity243_episode: activity243_episode::Activity243EpisodeTable,
     pub actvity186_like: actvity186_like::Actvity186LikeTable,
     pub actvity186_mini_game: actvity186_mini_game::Actvity186MiniGameTable,
     pub actvity186_stage: actvity186_stage::Actvity186StageTable,
@@ -642,7 +773,8 @@ pub struct GameDB {
     pub character_data: character_data::CharacterDataTable,
     pub character_destiny: character_destiny::CharacterDestinyTable,
     pub character_destiny_facets: character_destiny_facets::CharacterDestinyFacetsTable,
-    pub character_destiny_facets_consume: character_destiny_facets_consume::CharacterDestinyFacetsConsumeTable,
+    pub character_destiny_facets_consume:
+        character_destiny_facets_consume::CharacterDestinyFacetsConsumeTable,
     pub character_destiny_slots: character_destiny_slots::CharacterDestinySlotsTable,
     pub character_level: character_level::CharacterLevelTable,
     pub character_rank: character_rank::CharacterRankTable,
@@ -673,6 +805,9 @@ pub struct GameDB {
     pub equip_skill: equip_skill::EquipSkillTable,
     pub equip_strengthen: equip_strengthen::EquipStrengthenTable,
     pub equip_strengthen_cost: equip_strengthen_cost::EquipStrengthenCostTable,
+    pub explore_chest: explore_chest::ExploreChestTable,
+    pub explore_item: explore_item::ExploreItemTable,
+    pub explore_scene: explore_scene::ExploreSceneTable,
     pub fairy_land_element: fairy_land_element::FairyLandElementTable,
     pub fairyland_puzzle: fairyland_puzzle::FairylandPuzzleTable,
     pub fairyland_puzzle_talk: fairyland_puzzle_talk::FairylandPuzzleTalkTable,
@@ -687,6 +822,7 @@ pub struct GameDB {
     pub fight_eziozhuangbei_icon: fight_eziozhuangbei_icon::FightEziozhuangbeiIconTable,
     pub fight_jgz_const: fight_jgz_const::FightJgzConstTable,
     pub fight_prompt: fight_prompt::FightPromptTable,
+    pub fight_task: fight_task::FightTaskTable,
     pub formula: formula::FormulaTable,
     pub friendless: friendless::FriendlessTable,
     pub guide: guide::GuideTable,
@@ -709,11 +845,15 @@ pub struct GameDB {
     pub item: item::ItemTable,
     pub language_en: language_en::LanguageEnTable,
     pub magic_circle: magic_circle::MagicCircleTable,
+    pub magic_wqsz: magic_wqsz::MagicWqszTable,
     pub manufacture_building: manufacture_building::ManufactureBuildingTable,
     pub manufacture_building_level: manufacture_building_level::ManufactureBuildingLevelTable,
-    pub manufacture_building_trade_level: manufacture_building_trade_level::ManufactureBuildingTradeLevelTable,
+    pub manufacture_building_trade_level:
+        manufacture_building_trade_level::ManufactureBuildingTradeLevelTable,
     pub manufacture_const: manufacture_const::ManufactureConstTable,
     pub manufacture_item: manufacture_item::ManufactureItemTable,
+    pub milestone: milestone::MilestoneTable,
+    pub milestone_bonus: milestone_bonus::MilestoneBonusTable,
     pub monster: monster::MonsterTable,
     pub monster_group: monster_group::MonsterGroupTable,
     pub monster_instance: monster_instance::MonsterInstanceTable,
@@ -740,11 +880,16 @@ pub struct GameDB {
     pub production_line: production_line::ProductionLineTable,
     pub production_line_level: production_line_level::ProductionLineLevelTable,
     pub push_box_task: push_box_task::PushBoxTaskTable,
+    pub racing_gift: racing_gift::RacingGiftTable,
+    pub racing_racer: racing_racer::RacingRacerTable,
+    pub racing_reward: racing_reward::RacingRewardTable,
     pub reddot: reddot::ReddotTable,
     pub resistances_attribute: resistances_attribute::ResistancesAttributeTable,
     pub resistances_const: resistances_const::ResistancesConstTable,
     pub reward: reward::RewardTable,
     pub reward_group: reward_group::RewardGroupTable,
+    pub rogue_collection: rogue_collection::RogueCollectionTable,
+    pub rogue_collection_backpack: rogue_collection_backpack::RogueCollectionBackpackTable,
     pub role_activity_task: role_activity_task::RoleActivityTaskTable,
     pub room_block_color: room_block_color::RoomBlockColorTable,
     pub room_building: room_building::RoomBuildingTable,
@@ -757,12 +902,100 @@ pub struct GameDB {
     pub room_skin: room_skin::RoomSkinTable,
     pub room_theme: room_theme::RoomThemeTable,
     pub rouge2_active_skill: rouge2_active_skill::Rouge2ActiveSkillTable,
+    pub rouge2_attribute: rouge2_attribute::Rouge2AttributeTable,
     pub rouge2_buff: rouge2_buff::Rouge2BuffTable,
     pub rouge2_career: rouge2_career::Rouge2CareerTable,
+    pub rouge2_difficulty: rouge2_difficulty::Rouge2DifficultyTable,
+    pub rouge2_formula: rouge2_formula::Rouge2FormulaTable,
+    pub rouge2_genius: rouge2_genius::Rouge2GeniusTable,
+    pub rouge2_genius_type: rouge2_genius_type::Rouge2GeniusTypeTable,
     pub rouge2_material: rouge2_material::Rouge2MaterialTable,
     pub rouge2_outside_const: rouge2_outside_const::Rouge2OutsideConstTable,
     pub rouge2_relics: rouge2_relics::Rouge2RelicsTable,
     pub rouge2_reward: rouge2_reward::Rouge2RewardTable,
+    pub rouge2_shop_date: rouge2_shop_date::Rouge2ShopDateTable,
+    pub rouge2_system: rouge2_system::Rouge2SystemTable,
+    pub rouge_active_skill: rouge_active_skill::RougeActiveSkillTable,
+    pub rouge_attr: rouge_attr::RougeAttrTable,
+    pub rouge_badge: rouge_badge::RougeBadgeTable,
+    pub rouge_choice: rouge_choice::RougeChoiceTable,
+    pub rouge_choice_event: rouge_choice_event::RougeChoiceEventTable,
+    pub rouge_collection_trammels: rouge_collection_trammels::RougeCollectionTrammelsTable,
+    pub rouge_collection_unlock: rouge_collection_unlock::RougeCollectionUnlockTable,
+    pub rouge_const: rouge_const::RougeConstTable,
+    pub rouge_desc: rouge_desc::RougeDescTable,
+    pub rouge_difficulty: rouge_difficulty::RougeDifficultyTable,
+    pub rouge_displace: rouge_displace::RougeDisplaceTable,
+    pub rouge_dlc3_const: rouge_dlc3_const::RougeDlc3ConstTable,
+    pub rouge_dlc_const: rouge_dlc_const::RougeDlcConstTable,
+    pub rouge_drop: rouge_drop::RougeDropTable,
+    pub rouge_drop_group: rouge_drop_group::RougeDropGroupTable,
+    pub rouge_effect: rouge_effect::RougeEffectTable,
+    pub rouge_enchant: rouge_enchant::RougeEnchantTable,
+    pub rouge_ending: rouge_ending::RougeEndingTable,
+    pub rouge_entrust: rouge_entrust::RougeEntrustTable,
+    pub rouge_entrust_desc: rouge_entrust_desc::RougeEntrustDescTable,
+    pub rouge_episode_rule: rouge_episode_rule::RougeEpisodeRuleTable,
+    pub rouge_event: rouge_event::RougeEventTable,
+    pub rouge_event_type: rouge_event_type::RougeEventTypeTable,
+    pub rouge_extra_desc: rouge_extra_desc::RougeExtraDescTable,
+    pub rouge_fight_event: rouge_fight_event::RougeFightEventTable,
+    pub rouge_genius: rouge_genius::RougeGeniusTable,
+    pub rouge_genius_branch: rouge_genius_branch::RougeGeniusBranchTable,
+    pub rouge_genius_branchlight: rouge_genius_branchlight::RougeGeniusBranchlightTable,
+    pub rouge_genius_overview: rouge_genius_overview::RougeGeniusOverviewTable,
+    pub rouge_goods: rouge_goods::RougeGoodsTable,
+    pub rouge_illustration_list: rouge_illustration_list::RougeIllustrationListTable,
+    pub rouge_interactive: rouge_interactive::RougeInteractiveTable,
+    pub rouge_item_static_desc: rouge_item_static_desc::RougeItemStaticDescTable,
+    pub rouge_last_reward: rouge_last_reward::RougeLastRewardTable,
+    pub rouge_layer: rouge_layer::RougeLayerTable,
+    pub rouge_layer_difficulty: rouge_layer_difficulty::RougeLayerDifficultyTable,
+    pub rouge_layer_rule: rouge_layer_rule::RougeLayerRuleTable,
+    pub rouge_level: rouge_level::RougeLevelTable,
+    pub rouge_limit: rouge_limit::RougeLimitTable,
+    pub rouge_limit_buff: rouge_limit_buff::RougeLimitBuffTable,
+    pub rouge_limit_group: rouge_limit_group::RougeLimitGroupTable,
+    pub rouge_limit_unlock: rouge_limit_unlock::RougeLimitUnlockTable,
+    pub rouge_map_choice: rouge_map_choice::RougeMapChoiceTable,
+    pub rouge_map_rule: rouge_map_rule::RougeMapRuleTable,
+    pub rouge_map_skill: rouge_map_skill::RougeMapSkillTable,
+    pub rouge_middle_layer: rouge_middle_layer::RougeMiddleLayerTable,
+    pub rouge_monster_rule: rouge_monster_rule::RougeMonsterRuleTable,
+    pub rouge_open: rouge_open::RougeOpenTable,
+    pub rouge_outside_const: rouge_outside_const::RougeOutsideConstTable,
+    pub rouge_path_select: rouge_path_select::RougePathSelectTable,
+    pub rouge_piece: rouge_piece::RougePieceTable,
+    pub rouge_piece_position: rouge_piece_position::RougePiecePositionTable,
+    pub rouge_piece_select: rouge_piece_select::RougePieceSelectTable,
+    pub rouge_piece_talk: rouge_piece_talk::RougePieceTalkTable,
+    pub rouge_quality: rouge_quality::RougeQualityTable,
+    pub rouge_random_event: rouge_random_event::RougeRandomEventTable,
+    pub rouge_repair_shop: rouge_repair_shop::RougeRepairShopTable,
+    pub rouge_repair_shop_price: rouge_repair_shop_price::RougeRepairShopPriceTable,
+    pub rouge_result: rouge_result::RougeResultTable,
+    pub rouge_reward: rouge_reward::RougeRewardTable,
+    pub rouge_reward_stage: rouge_reward_stage::RougeRewardStageTable,
+    pub rouge_risk: rouge_risk::RougeRiskTable,
+    pub rouge_season: rouge_season::RougeSeasonTable,
+    pub rouge_shop_event: rouge_shop_event::RougeShopEventTable,
+    pub rouge_short_voice: rouge_short_voice::RougeShortVoiceTable,
+    pub rouge_short_voice_group: rouge_short_voice_group::RougeShortVoiceGroupTable,
+    pub rouge_spcollection_desc: rouge_spcollection_desc::RougeSpcollectionDescTable,
+    pub rouge_speaker: rouge_speaker::RougeSpeakerTable,
+    pub rouge_special_trigger: rouge_special_trigger::RougeSpecialTriggerTable,
+    pub rouge_story_list: rouge_story_list::RougeStoryListTable,
+    pub rouge_style: rouge_style::RougeStyleTable,
+    pub rouge_style_talent: rouge_style_talent::RougeStyleTalentTable,
+    pub rouge_surprise_attack: rouge_surprise_attack::RougeSurpriseAttackTable,
+    pub rouge_synthesis: rouge_synthesis::RougeSynthesisTable,
+    pub rouge_tag: rouge_tag::RougeTagTable,
+    pub rouge_talent: rouge_talent::RougeTalentTable,
+    pub rouge_talent_branch: rouge_talent_branch::RougeTalentBranchTable,
+    pub rouge_talk: rouge_talk::RougeTalkTable,
+    pub rouge_unlock_desc: rouge_unlock_desc::RougeUnlockDescTable,
+    pub rouge_unlock_skills: rouge_unlock_skills::RougeUnlockSkillsTable,
+    pub rouge_write_desc: rouge_write_desc::RougeWriteDescTable,
     pub rule: rule::RuleTable,
     pub same_currency_exchange: same_currency_exchange::SameCurrencyExchangeTable,
     pub scene_switch: scene_switch::SceneSwitchTable,
@@ -776,9 +1009,11 @@ pub struct GameDB {
     pub skill_buff: skill_buff::SkillBuffTable,
     pub skill_bufftype: skill_bufftype::SkillBufftypeTable,
     pub skill_effect: skill_effect::SkillEffectTable,
+    pub skill_energy: skill_energy::SkillEnergyTable,
     pub skill_ex_level: skill_ex_level::SkillExLevelTable,
     pub skill_next: skill_next::SkillNextTable,
     pub skill_passive_level: skill_passive_level::SkillPassiveLevelTable,
+    pub skill_target_type_define: skill_target_type_define::SkillTargetTypeDefineTable,
     pub skin: skin::SkinTable,
     pub store: store::StoreTable,
     pub store_charge_goods: store_charge_goods::StoreChargeGoodsTable,
@@ -801,12 +1036,14 @@ pub struct GameDB {
     pub task_activity_bonus: task_activity_bonus::TaskActivityBonusTable,
     pub task_activity_show: task_activity_show::TaskActivityShowTable,
     pub task_daily: task_daily::TaskDailyTable,
+    pub task_explore: task_explore::TaskExploreTable,
     pub task_guide: task_guide::TaskGuideTable,
     pub task_room: task_room::TaskRoomTable,
     pub task_season: task_season::TaskSeasonTable,
     pub task_type: task_type::TaskTypeTable,
     pub task_weekly: task_weekly::TaskWeeklyTable,
     pub task_weekwalk: task_weekwalk::TaskWeekwalkTable,
+    pub task_weekwalk_ver2: task_weekwalk_ver2::TaskWeekwalkVer2Table,
     pub teaching: teaching::TeachingTable,
     pub teaching_card: teaching_card::TeachingCardTable,
     pub teaching_episode: teaching_episode::TeachingEpisodeTable,
@@ -822,16 +1059,10 @@ pub struct GameDB {
     pub tower_boss_episode: tower_boss_episode::TowerBossEpisodeTable,
     pub tower_boss_teach: tower_boss_teach::TowerBossTeachTable,
     pub tower_boss_time: tower_boss_time::TowerBossTimeTable,
-    pub tower_compose_boss_lv: tower_compose_boss_lv::TowerComposeBossLvTable,
-    pub tower_compose_const: tower_compose_const::TowerComposeConstTable,
-    pub tower_compose_extra: tower_compose_extra::TowerComposeExtraTable,
-    pub tower_compose_point_level: tower_compose_point_level::TowerComposePointLevelTable,
-    pub tower_compose_point_round: tower_compose_point_round::TowerComposePointRoundTable,
     pub tower_compose_episode: tower_compose_episode::TowerComposeEpisodeTable,
     pub tower_compose_mod: tower_compose_mod::TowerComposeModTable,
     pub tower_compose_research: tower_compose_research::TowerComposeResearchTable,
     pub tower_compose_support: tower_compose_support::TowerComposeSupportTable,
-    pub tower_compose_task: tower_compose_task::TowerComposeTaskTable,
     pub tower_compose_theme: tower_compose_theme::TowerComposeThemeTable,
     pub tower_const: tower_const::TowerConstTable,
     pub tower_hero_trial: tower_hero_trial::TowerHeroTrialTable,
@@ -852,1298 +1083,2274 @@ pub struct GameDB {
     pub turnback: turnback::TurnbackTable,
     pub turnback_daily_bonus: turnback_daily_bonus::TurnbackDailyBonusTable,
     pub turnback_drop: turnback_drop::TurnbackDropTable,
+    pub turnback_return_range: turnback_return_range::TurnbackReturnRangeTable,
+    pub turnback_return_reward: turnback_return_reward::TurnbackReturnRewardTable,
     pub turnback_sign_in: turnback_sign_in::TurnbackSignInTable,
     pub turnback_task: turnback_task::TurnbackTaskTable,
     pub turnback_task_bonus: turnback_task_bonus::TurnbackTaskBonusTable,
     pub udimo: udimo::UdimoTable,
     pub udimo_background: udimo_background::UdimoBackgroundTable,
     pub udimo_decoration: udimo_decoration::UdimoDecorationTable,
+    pub weekwalk: weekwalk::WeekwalkTable,
+    pub weekwalk_dialog: weekwalk_dialog::WeekwalkDialogTable,
+    pub weekwalk_element: weekwalk_element::WeekwalkElementTable,
+    pub weekwalk_scene: weekwalk_scene::WeekwalkSceneTable,
+    pub weekwalk_type: weekwalk_type::WeekwalkTypeTable,
+    pub weekwalk_ver2: weekwalk_ver2::WeekwalkVer2Table,
+    pub weekwalk_ver2_cup: weekwalk_ver2_cup::WeekwalkVer2CupTable,
+    pub weekwalk_ver2_element: weekwalk_ver2_element::WeekwalkVer2ElementTable,
+    pub weekwalk_ver2_skill: weekwalk_ver2_skill::WeekwalkVer2SkillTable,
+    pub weekwalk_ver2_time: weekwalk_ver2_time::WeekwalkVer2TimeTable,
+    pub explore_map: crate::exploration::MapTable,
 }
 
 impl GameDB {
     pub fn load(data_dir: &str) -> anyhow::Result<Self> {
-        let achievement = achievement::AchievementTable::load(
-            &format!("{}/achievement.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load achievement.json: {}", e))?;
-        let achievement_task = achievement_task::AchievementTaskTable::load(
-            &format!("{}/achievement_task.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load achievement_task.json: {}", e))?;
-        let act139_dispatch_task = act139_dispatch_task::Act139DispatchTaskTable::load(
-            &format!("{}/act139_dispatch_task.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load act139_dispatch_task.json: {}", e))?;
-        let act139_explore_task = act139_explore_task::Act139ExploreTaskTable::load(
-            &format!("{}/act139_explore_task.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load act139_explore_task.json: {}", e))?;
-        let act139_hero_task = act139_hero_task::Act139HeroTaskTable::load(
-            &format!("{}/act139_hero_task.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load act139_hero_task.json: {}", e))?;
-        let act173_global_task = act173_global_task::Act173GlobalTaskTable::load(
-            &format!("{}/act173_global_task.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load act173_global_task.json: {}", e))?;
-        let activity = activity::ActivityTable::load(
-            &format!("{}/activity.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity.json: {}", e))?;
-        let activity1001 = activity1001::Activity1001Table::load(
-            &format!("{}/activity1001.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity1001.json: {}", e))?;
-        let activity1001_ext = activity1001_ext::Activity1001ExtTable::load(
-            &format!("{}/activity1001_ext.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity1001_ext.json: {}", e))?;
-        let activity101 = activity101::Activity101Table::load(
-            &format!("{}/activity101.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity101.json: {}", e))?;
-        let activity101_sp_bonus = activity101_sp_bonus::Activity101SpBonusTable::load(
-            &format!("{}/activity101_sp_bonus.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity101_sp_bonus.json: {}", e))?;
-        let activity104_episode = activity104_episode::Activity104EpisodeTable::load(
-            &format!("{}/activity104_episode.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity104_episode.json: {}", e))?;
-        let activity104_retail = activity104_retail::Activity104RetailTable::load(
-            &format!("{}/activity104_retail.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity104_retail.json: {}", e))?;
-        let activity104_special = activity104_special::Activity104SpecialTable::load(
-            &format!("{}/activity104_special.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity104_special.json: {}", e))?;
-        let activity104_trial = activity104_trial::Activity104TrialTable::load(
-            &format!("{}/activity104_trial.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity104_trial.json: {}", e))?;
-        let activity106_task = activity106_task::Activity106TaskTable::load(
-            &format!("{}/activity106_task.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity106_task.json: {}", e))?;
-        let activity109_task = activity109_task::Activity109TaskTable::load(
-            &format!("{}/activity109_task.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity109_task.json: {}", e))?;
-        let activity112_task = activity112_task::Activity112TaskTable::load(
-            &format!("{}/activity112_task.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity112_task.json: {}", e))?;
-        let activity113_task = activity113_task::Activity113TaskTable::load(
-            &format!("{}/activity113_task.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity113_task.json: {}", e))?;
-        let activity114_task = activity114_task::Activity114TaskTable::load(
-            &format!("{}/activity114_task.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity114_task.json: {}", e))?;
-        let activity116_building = activity116_building::Activity116BuildingTable::load(
-            &format!("{}/activity116_building.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity116_building.json: {}", e))?;
+        let achievement =
+            achievement::AchievementTable::load(&format!("{}/achievement.json", data_dir))
+                .map_err(|e| anyhow::anyhow!("Failed to load achievement.json: {}", e))?;
+        let achievement_task = achievement_task::AchievementTaskTable::load(&format!(
+            "{}/achievement_task.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load achievement_task.json: {}", e))?;
+        let act139_dispatch_task = act139_dispatch_task::Act139DispatchTaskTable::load(&format!(
+            "{}/act139_dispatch_task.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load act139_dispatch_task.json: {}", e))?;
+        let act139_explore_task = act139_explore_task::Act139ExploreTaskTable::load(&format!(
+            "{}/act139_explore_task.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load act139_explore_task.json: {}", e))?;
+        let act139_hero_task = act139_hero_task::Act139HeroTaskTable::load(&format!(
+            "{}/act139_hero_task.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load act139_hero_task.json: {}", e))?;
+        let act173_global_task = act173_global_task::Act173GlobalTaskTable::load(&format!(
+            "{}/act173_global_task.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load act173_global_task.json: {}", e))?;
+        let activity = activity::ActivityTable::load(&format!("{}/activity.json", data_dir))
+            .map_err(|e| anyhow::anyhow!("Failed to load activity.json: {}", e))?;
+        let activity1001 =
+            activity1001::Activity1001Table::load(&format!("{}/activity1001.json", data_dir))
+                .map_err(|e| anyhow::anyhow!("Failed to load activity1001.json: {}", e))?;
+        let activity1001_ext = activity1001_ext::Activity1001ExtTable::load(&format!(
+            "{}/activity1001_ext.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load activity1001_ext.json: {}", e))?;
+        let activity101 =
+            activity101::Activity101Table::load(&format!("{}/activity101.json", data_dir))
+                .map_err(|e| anyhow::anyhow!("Failed to load activity101.json: {}", e))?;
+        let activity101_sp_bonus = activity101_sp_bonus::Activity101SpBonusTable::load(&format!(
+            "{}/activity101_sp_bonus.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load activity101_sp_bonus.json: {}", e))?;
+        let activity104_episode = activity104_episode::Activity104EpisodeTable::load(&format!(
+            "{}/activity104_episode.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load activity104_episode.json: {}", e))?;
+        let activity104_retail = activity104_retail::Activity104RetailTable::load(&format!(
+            "{}/activity104_retail.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load activity104_retail.json: {}", e))?;
+        let activity104_special = activity104_special::Activity104SpecialTable::load(&format!(
+            "{}/activity104_special.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load activity104_special.json: {}", e))?;
+        let activity104_trial = activity104_trial::Activity104TrialTable::load(&format!(
+            "{}/activity104_trial.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load activity104_trial.json: {}", e))?;
+        let activity106_task = activity106_task::Activity106TaskTable::load(&format!(
+            "{}/activity106_task.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load activity106_task.json: {}", e))?;
+        let activity107 =
+            activity107::Activity107Table::load(&format!("{}/activity107.json", data_dir))
+                .map_err(|e| anyhow::anyhow!("Failed to load activity107.json: {}", e))?;
+        let activity109_task = activity109_task::Activity109TaskTable::load(&format!(
+            "{}/activity109_task.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load activity109_task.json: {}", e))?;
+        let activity112_task = activity112_task::Activity112TaskTable::load(&format!(
+            "{}/activity112_task.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load activity112_task.json: {}", e))?;
+        let activity113_task = activity113_task::Activity113TaskTable::load(&format!(
+            "{}/activity113_task.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load activity113_task.json: {}", e))?;
+        let activity114_task = activity114_task::Activity114TaskTable::load(&format!(
+            "{}/activity114_task.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load activity114_task.json: {}", e))?;
+        let activity116_building = activity116_building::Activity116BuildingTable::load(&format!(
+            "{}/activity116_building.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load activity116_building.json: {}", e))?;
         let activity116_episode_sp = activity116_episode_sp::Activity116EpisodeSpTable::load(
-            &format!("{}/activity116_episode_sp.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity116_episode_sp.json: {}", e))?;
-        let activity119_task = activity119_task::Activity119TaskTable::load(
-            &format!("{}/activity119_task.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity119_task.json: {}", e))?;
-        let activity120_task = activity120_task::Activity120TaskTable::load(
-            &format!("{}/activity120_task.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity120_task.json: {}", e))?;
-        let activity122_task = activity122_task::Activity122TaskTable::load(
-            &format!("{}/activity122_task.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity122_task.json: {}", e))?;
-        let activity123_episode = activity123_episode::Activity123EpisodeTable::load(
-            &format!("{}/activity123_episode.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity123_episode.json: {}", e))?;
-        let activity123_retail = activity123_retail::Activity123RetailTable::load(
-            &format!("{}/activity123_retail.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity123_retail.json: {}", e))?;
-        let activity123_stage = activity123_stage::Activity123StageTable::load(
-            &format!("{}/activity123_stage.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity123_stage.json: {}", e))?;
-        let activity125 = activity125::Activity125Table::load(
-            &format!("{}/activity125.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity125.json: {}", e))?;
-        let activity125_link = activity125_link::Activity125LinkTable::load(
-            &format!("{}/activity125_link.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity125_link.json: {}", e))?;
-        let activity125_task = activity125_task::Activity125TaskTable::load(
-            &format!("{}/activity125_task.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity125_task.json: {}", e))?;
-        let activity128_const = activity128_const::Activity128ConstTable::load(
-            &format!("{}/activity128_const.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity128_const.json: {}", e))?;
+            &format!("{}/activity116_episode_sp.json", data_dir),
+        )
+        .map_err(|e| anyhow::anyhow!("Failed to load activity116_episode_sp.json: {}", e))?;
+        let activity119_task = activity119_task::Activity119TaskTable::load(&format!(
+            "{}/activity119_task.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load activity119_task.json: {}", e))?;
+        let activity120_task = activity120_task::Activity120TaskTable::load(&format!(
+            "{}/activity120_task.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load activity120_task.json: {}", e))?;
+        let activity122_task = activity122_task::Activity122TaskTable::load(&format!(
+            "{}/activity122_task.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load activity122_task.json: {}", e))?;
+        let activity123_episode = activity123_episode::Activity123EpisodeTable::load(&format!(
+            "{}/activity123_episode.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load activity123_episode.json: {}", e))?;
+        let activity123_retail = activity123_retail::Activity123RetailTable::load(&format!(
+            "{}/activity123_retail.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load activity123_retail.json: {}", e))?;
+        let activity123_stage = activity123_stage::Activity123StageTable::load(&format!(
+            "{}/activity123_stage.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load activity123_stage.json: {}", e))?;
+        let activity125 =
+            activity125::Activity125Table::load(&format!("{}/activity125.json", data_dir))
+                .map_err(|e| anyhow::anyhow!("Failed to load activity125.json: {}", e))?;
+        let activity125_link = activity125_link::Activity125LinkTable::load(&format!(
+            "{}/activity125_link.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load activity125_link.json: {}", e))?;
+        let activity125_task = activity125_task::Activity125TaskTable::load(&format!(
+            "{}/activity125_task.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load activity125_task.json: {}", e))?;
+        let activity128_const = activity128_const::Activity128ConstTable::load(&format!(
+            "{}/activity128_const.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load activity128_const.json: {}", e))?;
         let activity128_countboss = activity128_countboss::Activity128CountbossTable::load(
-            &format!("{}/activity128_countboss.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity128_countboss.json: {}", e))?;
-        let activity128_episode = activity128_episode::Activity128EpisodeTable::load(
-            &format!("{}/activity128_episode.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity128_episode.json: {}", e))?;
-        let activity128_level = activity128_level::Activity128LevelTable::load(
-            &format!("{}/activity128_level.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity128_level.json: {}", e))?;
-        let activity128_rewards = activity128_rewards::Activity128RewardsTable::load(
-            &format!("{}/activity128_rewards.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity128_rewards.json: {}", e))?;
-        let activity128_task = activity128_task::Activity128TaskTable::load(
-            &format!("{}/activity128_task.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity128_task.json: {}", e))?;
-        let activity130_task = activity130_task::Activity130TaskTable::load(
-            &format!("{}/activity130_task.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity130_task.json: {}", e))?;
-        let activity131_task = activity131_task::Activity131TaskTable::load(
-            &format!("{}/activity131_task.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity131_task.json: {}", e))?;
-        let activity133_task = activity133_task::Activity133TaskTable::load(
-            &format!("{}/activity133_task.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity133_task.json: {}", e))?;
-        let activity134_task = activity134_task::Activity134TaskTable::load(
-            &format!("{}/activity134_task.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity134_task.json: {}", e))?;
-        let activity136 = activity136::Activity136Table::load(
-            &format!("{}/activity136.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity136.json: {}", e))?;
-        let activity142_task = activity142_task::Activity142TaskTable::load(
-            &format!("{}/activity142_task.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity142_task.json: {}", e))?;
-        let activity144_task = activity144_task::Activity144TaskTable::load(
-            &format!("{}/activity144_task.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity144_task.json: {}", e))?;
-        let activity145_task = activity145_task::Activity145TaskTable::load(
-            &format!("{}/activity145_task.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity145_task.json: {}", e))?;
+            &format!("{}/activity128_countboss.json", data_dir),
+        )
+        .map_err(|e| anyhow::anyhow!("Failed to load activity128_countboss.json: {}", e))?;
+        let activity128_episode = activity128_episode::Activity128EpisodeTable::load(&format!(
+            "{}/activity128_episode.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load activity128_episode.json: {}", e))?;
+        let activity128_expand_bond = activity128_expand_bond::Activity128ExpandBondTable::load(
+            &format!("{}/activity128_expand_bond.json", data_dir),
+        )
+        .map_err(|e| anyhow::anyhow!("Failed to load activity128_expand_bond.json: {}", e))?;
+        let activity128_gallery = activity128_gallery::Activity128GalleryTable::load(&format!(
+            "{}/activity128_gallery.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load activity128_gallery.json: {}", e))?;
+        let activity128_level = activity128_level::Activity128LevelTable::load(&format!(
+            "{}/activity128_level.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load activity128_level.json: {}", e))?;
+        let activity128_rewards = activity128_rewards::Activity128RewardsTable::load(&format!(
+            "{}/activity128_rewards.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load activity128_rewards.json: {}", e))?;
+        let activity128_stage = activity128_stage::Activity128StageTable::load(&format!(
+            "{}/activity128_stage.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load activity128_stage.json: {}", e))?;
+        let activity128_task = activity128_task::Activity128TaskTable::load(&format!(
+            "{}/activity128_task.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load activity128_task.json: {}", e))?;
+        let activity130_task = activity130_task::Activity130TaskTable::load(&format!(
+            "{}/activity130_task.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load activity130_task.json: {}", e))?;
+        let activity131_task = activity131_task::Activity131TaskTable::load(&format!(
+            "{}/activity131_task.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load activity131_task.json: {}", e))?;
+        let activity133_task = activity133_task::Activity133TaskTable::load(&format!(
+            "{}/activity133_task.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load activity133_task.json: {}", e))?;
+        let activity134_task = activity134_task::Activity134TaskTable::load(&format!(
+            "{}/activity134_task.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load activity134_task.json: {}", e))?;
+        let activity136 =
+            activity136::Activity136Table::load(&format!("{}/activity136.json", data_dir))
+                .map_err(|e| anyhow::anyhow!("Failed to load activity136.json: {}", e))?;
+        let activity142_task = activity142_task::Activity142TaskTable::load(&format!(
+            "{}/activity142_task.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load activity142_task.json: {}", e))?;
+        let activity144_task = activity144_task::Activity144TaskTable::load(&format!(
+            "{}/activity144_task.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load activity144_task.json: {}", e))?;
+        let activity145_task = activity145_task::Activity145TaskTable::load(&format!(
+            "{}/activity145_task.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load activity145_task.json: {}", e))?;
         let activity145_task_bonus = activity145_task_bonus::Activity145TaskBonusTable::load(
-            &format!("{}/activity145_task_bonus.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity145_task_bonus.json: {}", e))?;
-        let activity146 = activity146::Activity146Table::load(
-            &format!("{}/activity146.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity146.json: {}", e))?;
-        let activity152 = activity152::Activity152Table::load(
-            &format!("{}/activity152.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity152.json: {}", e))?;
-        let activity153 = activity153::Activity153Table::load(
-            &format!("{}/activity153.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity153.json: {}", e))?;
-        let activity154 = activity154::Activity154Table::load(
-            &format!("{}/activity154.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity154.json: {}", e))?;
-        let activity154_options = activity154_options::Activity154OptionsTable::load(
-            &format!("{}/activity154_options.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity154_options.json: {}", e))?;
+            &format!("{}/activity145_task_bonus.json", data_dir),
+        )
+        .map_err(|e| anyhow::anyhow!("Failed to load activity145_task_bonus.json: {}", e))?;
+        let activity146 =
+            activity146::Activity146Table::load(&format!("{}/activity146.json", data_dir))
+                .map_err(|e| anyhow::anyhow!("Failed to load activity146.json: {}", e))?;
+        let activity152 =
+            activity152::Activity152Table::load(&format!("{}/activity152.json", data_dir))
+                .map_err(|e| anyhow::anyhow!("Failed to load activity152.json: {}", e))?;
+        let activity153 =
+            activity153::Activity153Table::load(&format!("{}/activity153.json", data_dir))
+                .map_err(|e| anyhow::anyhow!("Failed to load activity153.json: {}", e))?;
+        let activity154 =
+            activity154::Activity154Table::load(&format!("{}/activity154.json", data_dir))
+                .map_err(|e| anyhow::anyhow!("Failed to load activity154.json: {}", e))?;
+        let activity154_options = activity154_options::Activity154OptionsTable::load(&format!(
+            "{}/activity154_options.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load activity154_options.json: {}", e))?;
         let activity158_challenge = activity158_challenge::Activity158ChallengeTable::load(
-            &format!("{}/activity158_challenge.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity158_challenge.json: {}", e))?;
-        let activity158_const = activity158_const::Activity158ConstTable::load(
-            &format!("{}/activity158_const.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity158_const.json: {}", e))?;
-        let activity158_evaluate = activity158_evaluate::Activity158EvaluateTable::load(
-            &format!("{}/activity158_evaluate.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity158_evaluate.json: {}", e))?;
-        let activity160_mission = activity160_mission::Activity160MissionTable::load(
-            &format!("{}/activity160_mission.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity160_mission.json: {}", e))?;
-        let activity163_task = activity163_task::Activity163TaskTable::load(
-            &format!("{}/activity163_task.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity163_task.json: {}", e))?;
-        let activity164_task = activity164_task::Activity164TaskTable::load(
-            &format!("{}/activity164_task.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity164_task.json: {}", e))?;
-        let activity165_ending = activity165_ending::Activity165EndingTable::load(
-            &format!("{}/activity165_ending.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity165_ending.json: {}", e))?;
-        let activity165_keyword = activity165_keyword::Activity165KeywordTable::load(
-            &format!("{}/activity165_keyword.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity165_keyword.json: {}", e))?;
-        let activity165_reward = activity165_reward::Activity165RewardTable::load(
-            &format!("{}/activity165_reward.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity165_reward.json: {}", e))?;
-        let activity165_step = activity165_step::Activity165StepTable::load(
-            &format!("{}/activity165_step.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity165_step.json: {}", e))?;
-        let activity165_story = activity165_story::Activity165StoryTable::load(
-            &format!("{}/activity165_story.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity165_story.json: {}", e))?;
-        let activity166_base = activity166_base::Activity166BaseTable::load(
-            &format!("{}/activity166_base.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity166_base.json: {}", e))?;
+            &format!("{}/activity158_challenge.json", data_dir),
+        )
+        .map_err(|e| anyhow::anyhow!("Failed to load activity158_challenge.json: {}", e))?;
+        let activity158_const = activity158_const::Activity158ConstTable::load(&format!(
+            "{}/activity158_const.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load activity158_const.json: {}", e))?;
+        let activity158_evaluate = activity158_evaluate::Activity158EvaluateTable::load(&format!(
+            "{}/activity158_evaluate.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load activity158_evaluate.json: {}", e))?;
+        let activity160_mission = activity160_mission::Activity160MissionTable::load(&format!(
+            "{}/activity160_mission.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load activity160_mission.json: {}", e))?;
+        let activity163_task = activity163_task::Activity163TaskTable::load(&format!(
+            "{}/activity163_task.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load activity163_task.json: {}", e))?;
+        let activity164_task = activity164_task::Activity164TaskTable::load(&format!(
+            "{}/activity164_task.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load activity164_task.json: {}", e))?;
+        let activity165_ending = activity165_ending::Activity165EndingTable::load(&format!(
+            "{}/activity165_ending.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load activity165_ending.json: {}", e))?;
+        let activity165_keyword = activity165_keyword::Activity165KeywordTable::load(&format!(
+            "{}/activity165_keyword.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load activity165_keyword.json: {}", e))?;
+        let activity165_reward = activity165_reward::Activity165RewardTable::load(&format!(
+            "{}/activity165_reward.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load activity165_reward.json: {}", e))?;
+        let activity165_step = activity165_step::Activity165StepTable::load(&format!(
+            "{}/activity165_step.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load activity165_step.json: {}", e))?;
+        let activity165_story = activity165_story::Activity165StoryTable::load(&format!(
+            "{}/activity165_story.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load activity165_story.json: {}", e))?;
+        let activity166_base = activity166_base::Activity166BaseTable::load(&format!(
+            "{}/activity166_base.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load activity166_base.json: {}", e))?;
         let activity166_base_level = activity166_base_level::Activity166BaseLevelTable::load(
-            &format!("{}/activity166_base_level.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity166_base_level.json: {}", e))?;
+            &format!("{}/activity166_base_level.json", data_dir),
+        )
+        .map_err(|e| anyhow::anyhow!("Failed to load activity166_base_level.json: {}", e))?;
         let activity166_base_target = activity166_base_target::Activity166BaseTargetTable::load(
-            &format!("{}/activity166_base_target.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity166_base_target.json: {}", e))?;
-        let activity166_const = activity166_const::Activity166ConstTable::load(
-            &format!("{}/activity166_const.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity166_const.json: {}", e))?;
+            &format!("{}/activity166_base_target.json", data_dir),
+        )
+        .map_err(|e| anyhow::anyhow!("Failed to load activity166_base_target.json: {}", e))?;
+        let activity166_const = activity166_const::Activity166ConstTable::load(&format!(
+            "{}/activity166_const.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load activity166_const.json: {}", e))?;
         let activity166_const_global = activity166_const_global::Activity166ConstGlobalTable::load(
-            &format!("{}/activity166_const_global.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity166_const_global.json: {}", e))?;
-        let activity166_info = activity166_info::Activity166InfoTable::load(
-            &format!("{}/activity166_info.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity166_info.json: {}", e))?;
+            &format!("{}/activity166_const_global.json", data_dir),
+        )
+        .map_err(|e| anyhow::anyhow!("Failed to load activity166_const_global.json: {}", e))?;
+        let activity166_info = activity166_info::Activity166InfoTable::load(&format!(
+            "{}/activity166_info.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load activity166_info.json: {}", e))?;
         let activity166_info_analy = activity166_info_analy::Activity166InfoAnalyTable::load(
-            &format!("{}/activity166_info_analy.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity166_info_analy.json: {}", e))?;
+            &format!("{}/activity166_info_analy.json", data_dir),
+        )
+        .map_err(|e| anyhow::anyhow!("Failed to load activity166_info_analy.json: {}", e))?;
         let activity166_info_bonus = activity166_info_bonus::Activity166InfoBonusTable::load(
-            &format!("{}/activity166_info_bonus.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity166_info_bonus.json: {}", e))?;
-        let activity166_score = activity166_score::Activity166ScoreTable::load(
-            &format!("{}/activity166_score.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity166_score.json: {}", e))?;
-        let activity166_talent = activity166_talent::Activity166TalentTable::load(
-            &format!("{}/activity166_talent.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity166_talent.json: {}", e))?;
+            &format!("{}/activity166_info_bonus.json", data_dir),
+        )
+        .map_err(|e| anyhow::anyhow!("Failed to load activity166_info_bonus.json: {}", e))?;
+        let activity166_score = activity166_score::Activity166ScoreTable::load(&format!(
+            "{}/activity166_score.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load activity166_score.json: {}", e))?;
+        let activity166_talent = activity166_talent::Activity166TalentTable::load(&format!(
+            "{}/activity166_talent.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load activity166_talent.json: {}", e))?;
         let activity166_talent_style = activity166_talent_style::Activity166TalentStyleTable::load(
-            &format!("{}/activity166_talent_style.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity166_talent_style.json: {}", e))?;
-        let activity166_teach = activity166_teach::Activity166TeachTable::load(
-            &format!("{}/activity166_teach.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity166_teach.json: {}", e))?;
-        let activity166_train = activity166_train::Activity166TrainTable::load(
-            &format!("{}/activity166_train.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity166_train.json: {}", e))?;
+            &format!("{}/activity166_talent_style.json", data_dir),
+        )
+        .map_err(|e| anyhow::anyhow!("Failed to load activity166_talent_style.json: {}", e))?;
+        let activity166_teach = activity166_teach::Activity166TeachTable::load(&format!(
+            "{}/activity166_teach.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load activity166_teach.json: {}", e))?;
+        let activity166_train = activity166_train::Activity166TrainTable::load(&format!(
+            "{}/activity166_train.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load activity166_train.json: {}", e))?;
         let activity166_word_effect = activity166_word_effect::Activity166WordEffectTable::load(
-            &format!("{}/activity166_word_effect.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity166_word_effect.json: {}", e))?;
-        let activity166_word_effect_pos = activity166_word_effect_pos::Activity166WordEffectPosTable::load(
-            &format!("{}/activity166_word_effect_pos.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity166_word_effect_pos.json: {}", e))?;
-        let activity167_task = activity167_task::Activity167TaskTable::load(
-            &format!("{}/activity167_task.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity167_task.json: {}", e))?;
-        let activity168_task = activity168_task::Activity168TaskTable::load(
-            &format!("{}/activity168_task.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity168_task.json: {}", e))?;
-        let activity169 = activity169::Activity169Table::load(
-            &format!("{}/activity169.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity169.json: {}", e))?;
-        let activity172_task = activity172_task::Activity172TaskTable::load(
-            &format!("{}/activity172_task.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity172_task.json: {}", e))?;
-        let activity173_task = activity173_task::Activity173TaskTable::load(
-            &format!("{}/activity173_task.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity173_task.json: {}", e))?;
-        let activity174_role = activity174_role::Activity174RoleTable::load(
-            &format!("{}/activity174_role.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity174_role.json: {}", e))?;
-        let activity178_task = activity178_task::Activity178TaskTable::load(
-            &format!("{}/activity178_task.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity178_task.json: {}", e))?;
-        let activity179_task = activity179_task::Activity179TaskTable::load(
-            &format!("{}/activity179_task.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity179_task.json: {}", e))?;
-        let activity180_task = activity180_task::Activity180TaskTable::load(
-            &format!("{}/activity180_task.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity180_task.json: {}", e))?;
-        let activity184_task = activity184_task::Activity184TaskTable::load(
-            &format!("{}/activity184_task.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity184_task.json: {}", e))?;
-        let activity185_task = activity185_task::Activity185TaskTable::load(
-            &format!("{}/activity185_task.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity185_task.json: {}", e))?;
-        let activity186_const = activity186_const::Activity186ConstTable::load(
-            &format!("{}/activity186_const.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity186_const.json: {}", e))?;
-        let activity187 = activity187::Activity187Table::load(
-            &format!("{}/activity187.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity187.json: {}", e))?;
-        let activity187_blessing = activity187_blessing::Activity187BlessingTable::load(
-            &format!("{}/activity187_blessing.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity187_blessing.json: {}", e))?;
-        let activity187_const = activity187_const::Activity187ConstTable::load(
-            &format!("{}/activity187_const.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity187_const.json: {}", e))?;
-        let activity188_task = activity188_task::Activity188TaskTable::load(
-            &format!("{}/activity188_task.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity188_task.json: {}", e))?;
-        let activity189 = activity189::Activity189Table::load(
-            &format!("{}/activity189.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity189.json: {}", e))?;
-        let activity189_task = activity189_task::Activity189TaskTable::load(
-            &format!("{}/activity189_task.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity189_task.json: {}", e))?;
-        let activity190_task = activity190_task::Activity190TaskTable::load(
-            &format!("{}/activity190_task.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity190_task.json: {}", e))?;
-        let activity191_role = activity191_role::Activity191RoleTable::load(
-            &format!("{}/activity191_role.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity191_role.json: {}", e))?;
-        let activity192_task = activity192_task::Activity192TaskTable::load(
-            &format!("{}/activity192_task.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity192_task.json: {}", e))?;
-        let activity193_const = activity193_const::Activity193ConstTable::load(
-            &format!("{}/activity193_const.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity193_const.json: {}", e))?;
-        let activity193_dicegoal = activity193_dicegoal::Activity193DicegoalTable::load(
-            &format!("{}/activity193_dicegoal.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity193_dicegoal.json: {}", e))?;
-        let activity193_dicepool = activity193_dicepool::Activity193DicepoolTable::load(
-            &format!("{}/activity193_dicepool.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity193_dicepool.json: {}", e))?;
-        let activity193_enter = activity193_enter::Activity193EnterTable::load(
-            &format!("{}/activity193_enter.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity193_enter.json: {}", e))?;
-        let activity194_task = activity194_task::Activity194TaskTable::load(
-            &format!("{}/activity194_task.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity194_task.json: {}", e))?;
-        let activity196 = activity196::Activity196Table::load(
-            &format!("{}/activity196.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity196.json: {}", e))?;
-        let activity196_const = activity196_const::Activity196ConstTable::load(
-            &format!("{}/activity196_const.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity196_const.json: {}", e))?;
-        let activity197 = activity197::Activity197Table::load(
-            &format!("{}/activity197.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity197.json: {}", e))?;
-        let activity197_pool = activity197_pool::Activity197PoolTable::load(
-            &format!("{}/activity197_pool.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity197_pool.json: {}", e))?;
-        let activity198 = activity198::Activity198Table::load(
-            &format!("{}/activity198.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity198.json: {}", e))?;
-        let activity199 = activity199::Activity199Table::load(
-            &format!("{}/activity199.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity199.json: {}", e))?;
-        let activity203_task = activity203_task::Activity203TaskTable::load(
-            &format!("{}/activity203_task.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity203_task.json: {}", e))?;
-        let activity205_card = activity205_card::Activity205CardTable::load(
-            &format!("{}/activity205_card.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity205_card.json: {}", e))?;
+            &format!("{}/activity166_word_effect.json", data_dir),
+        )
+        .map_err(|e| anyhow::anyhow!("Failed to load activity166_word_effect.json: {}", e))?;
+        let activity166_word_effect_pos =
+            activity166_word_effect_pos::Activity166WordEffectPosTable::load(&format!(
+                "{}/activity166_word_effect_pos.json",
+                data_dir
+            ))
+            .map_err(|e| {
+                anyhow::anyhow!("Failed to load activity166_word_effect_pos.json: {}", e)
+            })?;
+        let activity167_task = activity167_task::Activity167TaskTable::load(&format!(
+            "{}/activity167_task.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load activity167_task.json: {}", e))?;
+        let activity168_task = activity168_task::Activity168TaskTable::load(&format!(
+            "{}/activity168_task.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load activity168_task.json: {}", e))?;
+        let activity169 =
+            activity169::Activity169Table::load(&format!("{}/activity169.json", data_dir))
+                .map_err(|e| anyhow::anyhow!("Failed to load activity169.json: {}", e))?;
+        let activity172_task = activity172_task::Activity172TaskTable::load(&format!(
+            "{}/activity172_task.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load activity172_task.json: {}", e))?;
+        let activity173_task = activity173_task::Activity173TaskTable::load(&format!(
+            "{}/activity173_task.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load activity173_task.json: {}", e))?;
+        let activity174_role = activity174_role::Activity174RoleTable::load(&format!(
+            "{}/activity174_role.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load activity174_role.json: {}", e))?;
+        let activity178_task = activity178_task::Activity178TaskTable::load(&format!(
+            "{}/activity178_task.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load activity178_task.json: {}", e))?;
+        let activity179_task = activity179_task::Activity179TaskTable::load(&format!(
+            "{}/activity179_task.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load activity179_task.json: {}", e))?;
+        let activity180_task = activity180_task::Activity180TaskTable::load(&format!(
+            "{}/activity180_task.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load activity180_task.json: {}", e))?;
+        let activity184_task = activity184_task::Activity184TaskTable::load(&format!(
+            "{}/activity184_task.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load activity184_task.json: {}", e))?;
+        let activity185_task = activity185_task::Activity185TaskTable::load(&format!(
+            "{}/activity185_task.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load activity185_task.json: {}", e))?;
+        let activity186_const = activity186_const::Activity186ConstTable::load(&format!(
+            "{}/activity186_const.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load activity186_const.json: {}", e))?;
+        let activity187 =
+            activity187::Activity187Table::load(&format!("{}/activity187.json", data_dir))
+                .map_err(|e| anyhow::anyhow!("Failed to load activity187.json: {}", e))?;
+        let activity187_blessing = activity187_blessing::Activity187BlessingTable::load(&format!(
+            "{}/activity187_blessing.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load activity187_blessing.json: {}", e))?;
+        let activity187_const = activity187_const::Activity187ConstTable::load(&format!(
+            "{}/activity187_const.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load activity187_const.json: {}", e))?;
+        let activity188_task = activity188_task::Activity188TaskTable::load(&format!(
+            "{}/activity188_task.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load activity188_task.json: {}", e))?;
+        let activity189 =
+            activity189::Activity189Table::load(&format!("{}/activity189.json", data_dir))
+                .map_err(|e| anyhow::anyhow!("Failed to load activity189.json: {}", e))?;
+        let activity189_task = activity189_task::Activity189TaskTable::load(&format!(
+            "{}/activity189_task.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load activity189_task.json: {}", e))?;
+        let activity190_task = activity190_task::Activity190TaskTable::load(&format!(
+            "{}/activity190_task.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load activity190_task.json: {}", e))?;
+        let activity191_role = activity191_role::Activity191RoleTable::load(&format!(
+            "{}/activity191_role.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load activity191_role.json: {}", e))?;
+        let activity192_task = activity192_task::Activity192TaskTable::load(&format!(
+            "{}/activity192_task.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load activity192_task.json: {}", e))?;
+        let activity193_const = activity193_const::Activity193ConstTable::load(&format!(
+            "{}/activity193_const.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load activity193_const.json: {}", e))?;
+        let activity193_dicegoal = activity193_dicegoal::Activity193DicegoalTable::load(&format!(
+            "{}/activity193_dicegoal.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load activity193_dicegoal.json: {}", e))?;
+        let activity193_dicepool = activity193_dicepool::Activity193DicepoolTable::load(&format!(
+            "{}/activity193_dicepool.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load activity193_dicepool.json: {}", e))?;
+        let activity193_enter = activity193_enter::Activity193EnterTable::load(&format!(
+            "{}/activity193_enter.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load activity193_enter.json: {}", e))?;
+        let activity194_task = activity194_task::Activity194TaskTable::load(&format!(
+            "{}/activity194_task.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load activity194_task.json: {}", e))?;
+        let activity196 =
+            activity196::Activity196Table::load(&format!("{}/activity196.json", data_dir))
+                .map_err(|e| anyhow::anyhow!("Failed to load activity196.json: {}", e))?;
+        let activity196_const = activity196_const::Activity196ConstTable::load(&format!(
+            "{}/activity196_const.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load activity196_const.json: {}", e))?;
+        let activity197 =
+            activity197::Activity197Table::load(&format!("{}/activity197.json", data_dir))
+                .map_err(|e| anyhow::anyhow!("Failed to load activity197.json: {}", e))?;
+        let activity197_pool = activity197_pool::Activity197PoolTable::load(&format!(
+            "{}/activity197_pool.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load activity197_pool.json: {}", e))?;
+        let activity198 =
+            activity198::Activity198Table::load(&format!("{}/activity198.json", data_dir))
+                .map_err(|e| anyhow::anyhow!("Failed to load activity198.json: {}", e))?;
+        let activity199 =
+            activity199::Activity199Table::load(&format!("{}/activity199.json", data_dir))
+                .map_err(|e| anyhow::anyhow!("Failed to load activity199.json: {}", e))?;
+        let activity203_task = activity203_task::Activity203TaskTable::load(&format!(
+            "{}/activity203_task.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load activity203_task.json: {}", e))?;
+        let activity205_card = activity205_card::Activity205CardTable::load(&format!(
+            "{}/activity205_card.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load activity205_card.json: {}", e))?;
         let activity205_card_settle = activity205_card_settle::Activity205CardSettleTable::load(
-            &format!("{}/activity205_card_settle.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity205_card_settle.json: {}", e))?;
-        let activity205_const = activity205_const::Activity205ConstTable::load(
-            &format!("{}/activity205_const.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity205_const.json: {}", e))?;
-        let activity205_dicegoal = activity205_dicegoal::Activity205DicegoalTable::load(
-            &format!("{}/activity205_dicegoal.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity205_dicegoal.json: {}", e))?;
-        let activity205_dicepool = activity205_dicepool::Activity205DicepoolTable::load(
-            &format!("{}/activity205_dicepool.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity205_dicepool.json: {}", e))?;
-        let activity205_enter = activity205_enter::Activity205EnterTable::load(
-            &format!("{}/activity205_enter.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity205_enter.json: {}", e))?;
-        let activity206_const = activity206_const::Activity206ConstTable::load(
-            &format!("{}/activity206_const.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity206_const.json: {}", e))?;
-        let activity206_desc = activity206_desc::Activity206DescTable::load(
-            &format!("{}/activity206_desc.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity206_desc.json: {}", e))?;
-        let activity206_dialogue = activity206_dialogue::Activity206DialogueTable::load(
-            &format!("{}/activity206_dialogue.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity206_dialogue.json: {}", e))?;
-        let activity206_reward = activity206_reward::Activity206RewardTable::load(
-            &format!("{}/activity206_reward.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity206_reward.json: {}", e))?;
-        let activity206_reward_direction = activity206_reward_direction::Activity206RewardDirectionTable::load(
-            &format!("{}/activity206_reward_direction.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity206_reward_direction.json: {}", e))?;
+            &format!("{}/activity205_card_settle.json", data_dir),
+        )
+        .map_err(|e| anyhow::anyhow!("Failed to load activity205_card_settle.json: {}", e))?;
+        let activity205_const = activity205_const::Activity205ConstTable::load(&format!(
+            "{}/activity205_const.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load activity205_const.json: {}", e))?;
+        let activity205_dicegoal = activity205_dicegoal::Activity205DicegoalTable::load(&format!(
+            "{}/activity205_dicegoal.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load activity205_dicegoal.json: {}", e))?;
+        let activity205_dicepool = activity205_dicepool::Activity205DicepoolTable::load(&format!(
+            "{}/activity205_dicepool.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load activity205_dicepool.json: {}", e))?;
+        let activity205_enter = activity205_enter::Activity205EnterTable::load(&format!(
+            "{}/activity205_enter.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load activity205_enter.json: {}", e))?;
+        let activity206_const = activity206_const::Activity206ConstTable::load(&format!(
+            "{}/activity206_const.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load activity206_const.json: {}", e))?;
+        let activity206_desc = activity206_desc::Activity206DescTable::load(&format!(
+            "{}/activity206_desc.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load activity206_desc.json: {}", e))?;
+        let activity206_dialogue = activity206_dialogue::Activity206DialogueTable::load(&format!(
+            "{}/activity206_dialogue.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load activity206_dialogue.json: {}", e))?;
+        let activity206_reward = activity206_reward::Activity206RewardTable::load(&format!(
+            "{}/activity206_reward.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load activity206_reward.json: {}", e))?;
+        let activity206_reward_direction =
+            activity206_reward_direction::Activity206RewardDirectionTable::load(&format!(
+                "{}/activity206_reward_direction.json",
+                data_dir
+            ))
+            .map_err(|e| {
+                anyhow::anyhow!("Failed to load activity206_reward_direction.json: {}", e)
+            })?;
         let activity206_reward_group = activity206_reward_group::Activity206RewardGroupTable::load(
-            &format!("{}/activity206_reward_group.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity206_reward_group.json: {}", e))?;
-        let activity208 = activity208::Activity208Table::load(
-            &format!("{}/activity208.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity208.json: {}", e))?;
-        let activity208_bonus = activity208_bonus::Activity208BonusTable::load(
-            &format!("{}/activity208_bonus.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity208_bonus.json: {}", e))?;
-        let activity209_const = activity209_const::Activity209ConstTable::load(
-            &format!("{}/activity209_const.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity209_const.json: {}", e))?;
-        let activity209_task = activity209_task::Activity209TaskTable::load(
-            &format!("{}/activity209_task.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity209_task.json: {}", e))?;
-        let activity210_task = activity210_task::Activity210TaskTable::load(
-            &format!("{}/activity210_task.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity210_task.json: {}", e))?;
-        let activity211_task = activity211_task::Activity211TaskTable::load(
-            &format!("{}/activity211_task.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity211_task.json: {}", e))?;
-        let activity212 = activity212::Activity212Table::load(
-            &format!("{}/activity212.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity212.json: {}", e))?;
-        let activity212_bonus = activity212_bonus::Activity212BonusTable::load(
-            &format!("{}/activity212_bonus.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity212_bonus.json: {}", e))?;
-        let activity212_const = activity212_const::Activity212ConstTable::load(
-            &format!("{}/activity212_const.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity212_const.json: {}", e))?;
-        let activity214_task = activity214_task::Activity214TaskTable::load(
-            &format!("{}/activity214_task.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity214_task.json: {}", e))?;
+            &format!("{}/activity206_reward_group.json", data_dir),
+        )
+        .map_err(|e| anyhow::anyhow!("Failed to load activity206_reward_group.json: {}", e))?;
+        let activity208 =
+            activity208::Activity208Table::load(&format!("{}/activity208.json", data_dir))
+                .map_err(|e| anyhow::anyhow!("Failed to load activity208.json: {}", e))?;
+        let activity208_bonus = activity208_bonus::Activity208BonusTable::load(&format!(
+            "{}/activity208_bonus.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load activity208_bonus.json: {}", e))?;
+        let activity209_const = activity209_const::Activity209ConstTable::load(&format!(
+            "{}/activity209_const.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load activity209_const.json: {}", e))?;
+        let activity209_task = activity209_task::Activity209TaskTable::load(&format!(
+            "{}/activity209_task.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load activity209_task.json: {}", e))?;
+        let activity210_task = activity210_task::Activity210TaskTable::load(&format!(
+            "{}/activity210_task.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load activity210_task.json: {}", e))?;
+        let activity211_task = activity211_task::Activity211TaskTable::load(&format!(
+            "{}/activity211_task.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load activity211_task.json: {}", e))?;
+        let activity212 =
+            activity212::Activity212Table::load(&format!("{}/activity212.json", data_dir))
+                .map_err(|e| anyhow::anyhow!("Failed to load activity212.json: {}", e))?;
+        let activity212_bonus = activity212_bonus::Activity212BonusTable::load(&format!(
+            "{}/activity212_bonus.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load activity212_bonus.json: {}", e))?;
+        let activity212_const = activity212_const::Activity212ConstTable::load(&format!(
+            "{}/activity212_const.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load activity212_const.json: {}", e))?;
+        let activity214_task = activity214_task::Activity214TaskTable::load(&format!(
+            "{}/activity214_task.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load activity214_task.json: {}", e))?;
         let activity216_hero_circle = activity216_hero_circle::Activity216HeroCircleTable::load(
-            &format!("{}/activity216_hero_circle.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity216_hero_circle.json: {}", e))?;
+            &format!("{}/activity216_hero_circle.json", data_dir),
+        )
+        .map_err(|e| anyhow::anyhow!("Failed to load activity216_hero_circle.json: {}", e))?;
         let activity216_once_bonus = activity216_once_bonus::Activity216OnceBonusTable::load(
-            &format!("{}/activity216_once_bonus.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity216_once_bonus.json: {}", e))?;
-        let activity216_only_one_tasks = activity216_only_one_tasks::Activity216OnlyOneTasksTable::load(
-            &format!("{}/activity216_only_one_tasks.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity216_only_one_tasks.json: {}", e))?;
-        let activity216_task = activity216_task::Activity216TaskTable::load(
-            &format!("{}/activity216_task.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity216_task.json: {}", e))?;
-        let activity217_control = activity217_control::Activity217ControlTable::load(
-            &format!("{}/activity217_control.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity217_control.json: {}", e))?;
-        let activity218_control = activity218_control::Activity218ControlTable::load(
-            &format!("{}/activity218_control.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity218_control.json: {}", e))?;
-        let activity218_dailydifficultly = activity218_dailydifficultly::Activity218DailydifficultlyTable::load(
-            &format!("{}/activity218_dailydifficultly.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity218_dailydifficultly.json: {}", e))?;
-        let activity218_milestone_bonus = activity218_milestone_bonus::Activity218MilestoneBonusTable::load(
-            &format!("{}/activity218_milestone_bonus.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity218_milestone_bonus.json: {}", e))?;
-        let activity220_task = activity220_task::Activity220TaskTable::load(
-            &format!("{}/activity220_task.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity220_task.json: {}", e))?;
-        let activity221 = activity221::Activity221Table::load(
-            &format!("{}/activity221.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity221.json: {}", e))?;
-        let activity221_ball = activity221_ball::Activity221BallTable::load(
-            &format!("{}/activity221_ball.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity221_ball.json: {}", e))?;
-        let activity221_game = activity221_game::Activity221GameTable::load(
-            &format!("{}/activity221_game.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity221_game.json: {}", e))?;
-        let activity221_map = activity221_map::Activity221MapTable::load(
-            &format!("{}/activity221_map.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity221_map.json: {}", e))?;
-        let activity221_skill = activity221_skill::Activity221SkillTable::load(
-            &format!("{}/activity221_skill.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity221_skill.json: {}", e))?;
-        let activity223_task = activity223_task::Activity223TaskTable::load(
-            &format!("{}/activity223_task.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity223_task.json: {}", e))?;
-        let activity225_answer = activity225_answer::Activity225AnswerTable::load(
-            &format!("{}/activity225_answer.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity225_answer.json: {}", e))?;
-        let activity225_const = activity225_const::Activity225ConstTable::load(
-            &format!("{}/activity225_const.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity225_const.json: {}", e))?;
-        let activity225_npc = activity225_npc::Activity225NpcTable::load(
-            &format!("{}/activity225_npc.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity225_npc.json: {}", e))?;
-        let activity225_npc_interactive = activity225_npc_interactive::Activity225NpcInteractiveTable::load(
-            &format!("{}/activity225_npc_interactive.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity225_npc_interactive.json: {}", e))?;
-        let activity225_question = activity225_question::Activity225QuestionTable::load(
-            &format!("{}/activity225_question.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity225_question.json: {}", e))?;
-        let activity225_red_envelope_rain = activity225_red_envelope_rain::Activity225RedEnvelopeRainTable::load(
-            &format!("{}/activity225_red_envelope_rain.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity225_red_envelope_rain.json: {}", e))?;
-        let activity225_red_envelope_rain_pool = activity225_red_envelope_rain_pool::Activity225RedEnvelopeRainPoolTable::load(
-            &format!("{}/activity225_red_envelope_rain_pool.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity225_red_envelope_rain_pool.json: {}", e))?;
-        let activity225_rock_paper_scissors = activity225_rock_paper_scissors::Activity225RockPaperScissorsTable::load(
-            &format!("{}/activity225_rock_paper_scissors.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity225_rock_paper_scissors.json: {}", e))?;
+            &format!("{}/activity216_once_bonus.json", data_dir),
+        )
+        .map_err(|e| anyhow::anyhow!("Failed to load activity216_once_bonus.json: {}", e))?;
+        let activity216_only_one_tasks =
+            activity216_only_one_tasks::Activity216OnlyOneTasksTable::load(&format!(
+                "{}/activity216_only_one_tasks.json",
+                data_dir
+            ))
+            .map_err(|e| {
+                anyhow::anyhow!("Failed to load activity216_only_one_tasks.json: {}", e)
+            })?;
+        let activity216_task = activity216_task::Activity216TaskTable::load(&format!(
+            "{}/activity216_task.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load activity216_task.json: {}", e))?;
+        let activity217_control = activity217_control::Activity217ControlTable::load(&format!(
+            "{}/activity217_control.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load activity217_control.json: {}", e))?;
+        let activity218_control = activity218_control::Activity218ControlTable::load(&format!(
+            "{}/activity218_control.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load activity218_control.json: {}", e))?;
+        let activity218_dailydifficultly =
+            activity218_dailydifficultly::Activity218DailydifficultlyTable::load(&format!(
+                "{}/activity218_dailydifficultly.json",
+                data_dir
+            ))
+            .map_err(|e| {
+                anyhow::anyhow!("Failed to load activity218_dailydifficultly.json: {}", e)
+            })?;
+        let activity218_milestone_bonus =
+            activity218_milestone_bonus::Activity218MilestoneBonusTable::load(&format!(
+                "{}/activity218_milestone_bonus.json",
+                data_dir
+            ))
+            .map_err(|e| {
+                anyhow::anyhow!("Failed to load activity218_milestone_bonus.json: {}", e)
+            })?;
+        let activity220_episode = activity220_episode::Activity220EpisodeTable::load(&format!(
+            "{}/activity220_episode.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load activity220_episode.json: {}", e))?;
+        let activity220_task = activity220_task::Activity220TaskTable::load(&format!(
+            "{}/activity220_task.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load activity220_task.json: {}", e))?;
+        let activity221 =
+            activity221::Activity221Table::load(&format!("{}/activity221.json", data_dir))
+                .map_err(|e| anyhow::anyhow!("Failed to load activity221.json: {}", e))?;
+        let activity221_ball = activity221_ball::Activity221BallTable::load(&format!(
+            "{}/activity221_ball.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load activity221_ball.json: {}", e))?;
+        let activity221_game = activity221_game::Activity221GameTable::load(&format!(
+            "{}/activity221_game.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load activity221_game.json: {}", e))?;
+        let activity221_map = activity221_map::Activity221MapTable::load(&format!(
+            "{}/activity221_map.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load activity221_map.json: {}", e))?;
+        let activity221_skill = activity221_skill::Activity221SkillTable::load(&format!(
+            "{}/activity221_skill.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load activity221_skill.json: {}", e))?;
+        let activity223_task = activity223_task::Activity223TaskTable::load(&format!(
+            "{}/activity223_task.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load activity223_task.json: {}", e))?;
+        let activity225_answer = activity225_answer::Activity225AnswerTable::load(&format!(
+            "{}/activity225_answer.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load activity225_answer.json: {}", e))?;
+        let activity225_const = activity225_const::Activity225ConstTable::load(&format!(
+            "{}/activity225_const.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load activity225_const.json: {}", e))?;
+        let activity225_npc = activity225_npc::Activity225NpcTable::load(&format!(
+            "{}/activity225_npc.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load activity225_npc.json: {}", e))?;
+        let activity225_npc_interactive =
+            activity225_npc_interactive::Activity225NpcInteractiveTable::load(&format!(
+                "{}/activity225_npc_interactive.json",
+                data_dir
+            ))
+            .map_err(|e| {
+                anyhow::anyhow!("Failed to load activity225_npc_interactive.json: {}", e)
+            })?;
+        let activity225_question = activity225_question::Activity225QuestionTable::load(&format!(
+            "{}/activity225_question.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load activity225_question.json: {}", e))?;
+        let activity225_red_envelope_rain =
+            activity225_red_envelope_rain::Activity225RedEnvelopeRainTable::load(&format!(
+                "{}/activity225_red_envelope_rain.json",
+                data_dir
+            ))
+            .map_err(|e| {
+                anyhow::anyhow!("Failed to load activity225_red_envelope_rain.json: {}", e)
+            })?;
+        let activity225_red_envelope_rain_pool =
+            activity225_red_envelope_rain_pool::Activity225RedEnvelopeRainPoolTable::load(
+                &format!("{}/activity225_red_envelope_rain_pool.json", data_dir),
+            )
+            .map_err(|e| {
+                anyhow::anyhow!(
+                    "Failed to load activity225_red_envelope_rain_pool.json: {}",
+                    e
+                )
+            })?;
+        let activity225_rock_paper_scissors =
+            activity225_rock_paper_scissors::Activity225RockPaperScissorsTable::load(&format!(
+                "{}/activity225_rock_paper_scissors.json",
+                data_dir
+            ))
+            .map_err(|e| {
+                anyhow::anyhow!("Failed to load activity225_rock_paper_scissors.json: {}", e)
+            })?;
         let activity225_rock_paper_scissors_difficult = activity225_rock_paper_scissors_difficult::Activity225RockPaperScissorsDifficultTable::load(
             &format!("{}/activity225_rock_paper_scissors_difficult.json", data_dir)
         ).map_err(|e| anyhow::anyhow!("Failed to load activity225_rock_paper_scissors_difficult.json: {}", e))?;
-        let activity226_task = activity226_task::Activity226TaskTable::load(
-            &format!("{}/activity226_task.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity226_task.json: {}", e))?;
-        let activity228 = activity228::Activity228Table::load(
-            &format!("{}/activity228.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity228.json: {}", e))?;
-        let activity229_const = activity229_const::Activity229ConstTable::load(
-            &format!("{}/activity229_const.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity229_const.json: {}", e))?;
-        let activity229_episode = activity229_episode::Activity229EpisodeTable::load(
-            &format!("{}/activity229_episode.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity229_episode.json: {}", e))?;
-        let activity229_task = activity229_task::Activity229TaskTable::load(
-            &format!("{}/activity229_task.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity229_task.json: {}", e))?;
-        let activity233_bp = activity233_bp::Activity233BpTable::load(
-            &format!("{}/activity233_bp.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity233_bp.json: {}", e))?;
-        let activity233_lv_bonus = activity233_lv_bonus::Activity233LvBonusTable::load(
-            &format!("{}/activity233_lv_bonus.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity233_lv_bonus.json: {}", e))?;
-        let activity233_task = activity233_task::Activity233TaskTable::load(
-            &format!("{}/activity233_task.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity233_task.json: {}", e))?;
-        let activity236 = activity236::Activity236Table::load(
-            &format!("{}/activity236.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity236.json: {}", e))?;
-        let activity236_control = activity236_control::Activity236ControlTable::load(
-            &format!("{}/activity236_control.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity236_control.json: {}", e))?;
-        let activity239 = activity239::Activity239Table::load(
-            &format!("{}/activity239.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity239.json: {}", e))?;
-        let activity240 = activity240::Activity240Table::load(
-            &format!("{}/activity240.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity240.json: {}", e))?;
-        let activity240_backdate = activity240_backdate::Activity240BackdateTable::load(
-            &format!("{}/activity240_backdate.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity240_backdate.json: {}", e))?;
-        let activity240_task = activity240_task::Activity240TaskTable::load(
-            &format!("{}/activity240_task.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load activity240_task.json: {}", e))?;
-        let actvity186_like = actvity186_like::Actvity186LikeTable::load(
-            &format!("{}/actvity186_like.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load actvity186_like.json: {}", e))?;
-        let actvity186_mini_game = actvity186_mini_game::Actvity186MiniGameTable::load(
-            &format!("{}/actvity186_mini_game.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load actvity186_mini_game.json: {}", e))?;
-        let actvity186_stage = actvity186_stage::Actvity186StageTable::load(
-            &format!("{}/actvity186_stage.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load actvity186_stage.json: {}", e))?;
-        let actvity186_task = actvity186_task::Actvity186TaskTable::load(
-            &format!("{}/actvity186_task.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load actvity186_task.json: {}", e))?;
-        let actvity204_task = actvity204_task::Actvity204TaskTable::load(
-            &format!("{}/actvity204_task.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load actvity204_task.json: {}", e))?;
-        let actvity205_mini_game_reward = actvity205_mini_game_reward::Actvity205MiniGameRewardTable::load(
-            &format!("{}/actvity205_mini_game_reward.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load actvity205_mini_game_reward.json: {}", e))?;
-        let actvity205_stage = actvity205_stage::Actvity205StageTable::load(
-            &format!("{}/actvity205_stage.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load actvity205_stage.json: {}", e))?;
-        let ai_monster_target = ai_monster_target::AiMonsterTargetTable::load(
-            &format!("{}/ai_monster_target.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load ai_monster_target.json: {}", e))?;
-        let antique = antique::AntiqueTable::load(
-            &format!("{}/antique.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load antique.json: {}", e))?;
-        let arcade_attribute = arcade_attribute::ArcadeAttributeTable::load(
-            &format!("{}/arcade_attribute.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load arcade_attribute.json: {}", e))?;
-        let arcade_character = arcade_character::ArcadeCharacterTable::load(
-            &format!("{}/arcade_character.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load arcade_character.json: {}", e))?;
-        let arcade_collection = arcade_collection::ArcadeCollectionTable::load(
-            &format!("{}/arcade_collection.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load arcade_collection.json: {}", e))?;
-        let arcade_const = arcade_const::ArcadeConstTable::load(
-            &format!("{}/arcade_const.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load arcade_const.json: {}", e))?;
-        let arcade_difficulty = arcade_difficulty::ArcadeDifficultyTable::load(
-            &format!("{}/arcade_difficulty.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load arcade_difficulty.json: {}", e))?;
-        let arcade_floor = arcade_floor::ArcadeFloorTable::load(
-            &format!("{}/arcade_floor.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load arcade_floor.json: {}", e))?;
-        let arcade_monster = arcade_monster::ArcadeMonsterTable::load(
-            &format!("{}/arcade_monster.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load arcade_monster.json: {}", e))?;
-        let arcade_reward = arcade_reward::ArcadeRewardTable::load(
-            &format!("{}/arcade_reward.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load arcade_reward.json: {}", e))?;
-        let arcade_talent = arcade_talent::ArcadeTalentTable::load(
-            &format!("{}/arcade_talent.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load arcade_talent.json: {}", e))?;
-        let assassin_task = assassin_task::AssassinTaskTable::load(
-            &format!("{}/assassin_task.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load assassin_task.json: {}", e))?;
-        let autochess_task = autochess_task::AutochessTaskTable::load(
-            &format!("{}/autochess_task.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load autochess_task.json: {}", e))?;
-        let battle = battle::BattleTable::load(
-            &format!("{}/battle.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load battle.json: {}", e))?;
-        let bgm_switch = bgm_switch::BgmSwitchTable::load(
-            &format!("{}/bgm_switch.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load bgm_switch.json: {}", e))?;
-        let block_package = block_package::BlockPackageTable::load(
-            &format!("{}/block_package.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load block_package.json: {}", e))?;
-        let bonus = bonus::BonusTable::load(
-            &format!("{}/bonus.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load bonus.json: {}", e))?;
-        let bp = bp::BpTable::load(
-            &format!("{}/bp.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load bp.json: {}", e))?;
-        let bp_des = bp_des::BpDesTable::load(
-            &format!("{}/bp_des.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load bp_des.json: {}", e))?;
-        let bp_lv_bonus = bp_lv_bonus::BpLvBonusTable::load(
-            &format!("{}/bp_lv_bonus.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load bp_lv_bonus.json: {}", e))?;
-        let bp_task = bp_task::BpTaskTable::load(
-            &format!("{}/bp_task.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load bp_task.json: {}", e))?;
-        let buff_act = buff_act::BuffActTable::load(
-            &format!("{}/buff_act.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load buff_act.json: {}", e))?;
-        let building_bonus = building_bonus::BuildingBonusTable::load(
-            &format!("{}/building_bonus.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load building_bonus.json: {}", e))?;
-        let card_enchant = card_enchant::CardEnchantTable::load(
-            &format!("{}/card_enchant.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load card_enchant.json: {}", e))?;
-        let challenge_task = challenge_task::ChallengeTaskTable::load(
-            &format!("{}/challenge_task.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load challenge_task.json: {}", e))?;
-        let chapter = chapter::ChapterTable::load(
-            &format!("{}/chapter.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load chapter.json: {}", e))?;
-        let chapter_map = chapter_map::ChapterMapTable::load(
-            &format!("{}/chapter_map.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load chapter_map.json: {}", e))?;
-        let chapter_map_element = chapter_map_element::ChapterMapElementTable::load(
-            &format!("{}/chapter_map_element.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load chapter_map_element.json: {}", e))?;
-        let chapter_point_reward = chapter_point_reward::ChapterPointRewardTable::load(
-            &format!("{}/chapter_point_reward.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load chapter_point_reward.json: {}", e))?;
-        let character = character::CharacterTable::load(
-            &format!("{}/character.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load character.json: {}", e))?;
-        let character_cosume = character_cosume::CharacterCosumeTable::load(
-            &format!("{}/character_cosume.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load character_cosume.json: {}", e))?;
-        let character_data = character_data::CharacterDataTable::load(
-            &format!("{}/character_data.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load character_data.json: {}", e))?;
-        let character_destiny = character_destiny::CharacterDestinyTable::load(
-            &format!("{}/character_destiny.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load character_destiny.json: {}", e))?;
+        let activity226_task = activity226_task::Activity226TaskTable::load(&format!(
+            "{}/activity226_task.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load activity226_task.json: {}", e))?;
+        let activity228 =
+            activity228::Activity228Table::load(&format!("{}/activity228.json", data_dir))
+                .map_err(|e| anyhow::anyhow!("Failed to load activity228.json: {}", e))?;
+        let activity229_const = activity229_const::Activity229ConstTable::load(&format!(
+            "{}/activity229_const.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load activity229_const.json: {}", e))?;
+        let activity229_episode = activity229_episode::Activity229EpisodeTable::load(&format!(
+            "{}/activity229_episode.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load activity229_episode.json: {}", e))?;
+        let activity229_skill = activity229_skill::Activity229SkillTable::load(&format!(
+            "{}/activity229_skill.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load activity229_skill.json: {}", e))?;
+        let activity229_task = activity229_task::Activity229TaskTable::load(&format!(
+            "{}/activity229_task.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load activity229_task.json: {}", e))?;
+        let activity233_bp =
+            activity233_bp::Activity233BpTable::load(&format!("{}/activity233_bp.json", data_dir))
+                .map_err(|e| anyhow::anyhow!("Failed to load activity233_bp.json: {}", e))?;
+        let activity233_lv_bonus = activity233_lv_bonus::Activity233LvBonusTable::load(&format!(
+            "{}/activity233_lv_bonus.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load activity233_lv_bonus.json: {}", e))?;
+        let activity233_task = activity233_task::Activity233TaskTable::load(&format!(
+            "{}/activity233_task.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load activity233_task.json: {}", e))?;
+        let activity236 =
+            activity236::Activity236Table::load(&format!("{}/activity236.json", data_dir))
+                .map_err(|e| anyhow::anyhow!("Failed to load activity236.json: {}", e))?;
+        let activity236_control = activity236_control::Activity236ControlTable::load(&format!(
+            "{}/activity236_control.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load activity236_control.json: {}", e))?;
+        let activity239 =
+            activity239::Activity239Table::load(&format!("{}/activity239.json", data_dir))
+                .map_err(|e| anyhow::anyhow!("Failed to load activity239.json: {}", e))?;
+        let activity240 =
+            activity240::Activity240Table::load(&format!("{}/activity240.json", data_dir))
+                .map_err(|e| anyhow::anyhow!("Failed to load activity240.json: {}", e))?;
+        let activity240_backdate = activity240_backdate::Activity240BackdateTable::load(&format!(
+            "{}/activity240_backdate.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load activity240_backdate.json: {}", e))?;
+        let activity240_task = activity240_task::Activity240TaskTable::load(&format!(
+            "{}/activity240_task.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load activity240_task.json: {}", e))?;
+        let activity243_const =
+            activity243_const::Activity243ConstTable::load(&format!("{}/243_const.json", data_dir))
+                .map_err(|e| anyhow::anyhow!("Failed to load 243_const.json: {}", e))?;
+        let activity243_episode = activity243_episode::Activity243EpisodeTable::load(&format!(
+            "{}/243_episode.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load 243_episode.json: {}", e))?;
+        let actvity186_like = actvity186_like::Actvity186LikeTable::load(&format!(
+            "{}/actvity186_like.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load actvity186_like.json: {}", e))?;
+        let actvity186_mini_game = actvity186_mini_game::Actvity186MiniGameTable::load(&format!(
+            "{}/actvity186_mini_game.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load actvity186_mini_game.json: {}", e))?;
+        let actvity186_stage = actvity186_stage::Actvity186StageTable::load(&format!(
+            "{}/actvity186_stage.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load actvity186_stage.json: {}", e))?;
+        let actvity186_task = actvity186_task::Actvity186TaskTable::load(&format!(
+            "{}/actvity186_task.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load actvity186_task.json: {}", e))?;
+        let actvity204_task = actvity204_task::Actvity204TaskTable::load(&format!(
+            "{}/actvity204_task.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load actvity204_task.json: {}", e))?;
+        let actvity205_mini_game_reward =
+            actvity205_mini_game_reward::Actvity205MiniGameRewardTable::load(&format!(
+                "{}/actvity205_mini_game_reward.json",
+                data_dir
+            ))
+            .map_err(|e| {
+                anyhow::anyhow!("Failed to load actvity205_mini_game_reward.json: {}", e)
+            })?;
+        let actvity205_stage = actvity205_stage::Actvity205StageTable::load(&format!(
+            "{}/actvity205_stage.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load actvity205_stage.json: {}", e))?;
+        let ai_monster_target = ai_monster_target::AiMonsterTargetTable::load(&format!(
+            "{}/ai_monster_target.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load ai_monster_target.json: {}", e))?;
+        let antique = antique::AntiqueTable::load(&format!("{}/antique.json", data_dir))
+            .map_err(|e| anyhow::anyhow!("Failed to load antique.json: {}", e))?;
+        let arcade_attribute = arcade_attribute::ArcadeAttributeTable::load(&format!(
+            "{}/arcade_attribute.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load arcade_attribute.json: {}", e))?;
+        let arcade_character = arcade_character::ArcadeCharacterTable::load(&format!(
+            "{}/arcade_character.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load arcade_character.json: {}", e))?;
+        let arcade_collection = arcade_collection::ArcadeCollectionTable::load(&format!(
+            "{}/arcade_collection.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load arcade_collection.json: {}", e))?;
+        let arcade_const =
+            arcade_const::ArcadeConstTable::load(&format!("{}/arcade_const.json", data_dir))
+                .map_err(|e| anyhow::anyhow!("Failed to load arcade_const.json: {}", e))?;
+        let arcade_difficulty = arcade_difficulty::ArcadeDifficultyTable::load(&format!(
+            "{}/arcade_difficulty.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load arcade_difficulty.json: {}", e))?;
+        let arcade_floor =
+            arcade_floor::ArcadeFloorTable::load(&format!("{}/arcade_floor.json", data_dir))
+                .map_err(|e| anyhow::anyhow!("Failed to load arcade_floor.json: {}", e))?;
+        let arcade_monster =
+            arcade_monster::ArcadeMonsterTable::load(&format!("{}/arcade_monster.json", data_dir))
+                .map_err(|e| anyhow::anyhow!("Failed to load arcade_monster.json: {}", e))?;
+        let arcade_reward =
+            arcade_reward::ArcadeRewardTable::load(&format!("{}/arcade_reward.json", data_dir))
+                .map_err(|e| anyhow::anyhow!("Failed to load arcade_reward.json: {}", e))?;
+        let arcade_talent =
+            arcade_talent::ArcadeTalentTable::load(&format!("{}/arcade_talent.json", data_dir))
+                .map_err(|e| anyhow::anyhow!("Failed to load arcade_talent.json: {}", e))?;
+        let assassin_task =
+            assassin_task::AssassinTaskTable::load(&format!("{}/assassin_task.json", data_dir))
+                .map_err(|e| anyhow::anyhow!("Failed to load assassin_task.json: {}", e))?;
+        let autochess_task =
+            autochess_task::AutochessTaskTable::load(&format!("{}/autochess_task.json", data_dir))
+                .map_err(|e| anyhow::anyhow!("Failed to load autochess_task.json: {}", e))?;
+        let battle = battle::BattleTable::load(&format!("{}/battle.json", data_dir))
+            .map_err(|e| anyhow::anyhow!("Failed to load battle.json: {}", e))?;
+        let bgm_switch = bgm_switch::BgmSwitchTable::load(&format!("{}/bgm_switch.json", data_dir))
+            .map_err(|e| anyhow::anyhow!("Failed to load bgm_switch.json: {}", e))?;
+        let block_package =
+            block_package::BlockPackageTable::load(&format!("{}/block_package.json", data_dir))
+                .map_err(|e| anyhow::anyhow!("Failed to load block_package.json: {}", e))?;
+        let bonus = bonus::BonusTable::load(&format!("{}/bonus.json", data_dir))
+            .map_err(|e| anyhow::anyhow!("Failed to load bonus.json: {}", e))?;
+        let bp = bp::BpTable::load(&format!("{}/bp.json", data_dir))
+            .map_err(|e| anyhow::anyhow!("Failed to load bp.json: {}", e))?;
+        let bp_des = bp_des::BpDesTable::load(&format!("{}/bp_des.json", data_dir))
+            .map_err(|e| anyhow::anyhow!("Failed to load bp_des.json: {}", e))?;
+        let bp_lv_bonus =
+            bp_lv_bonus::BpLvBonusTable::load(&format!("{}/bp_lv_bonus.json", data_dir))
+                .map_err(|e| anyhow::anyhow!("Failed to load bp_lv_bonus.json: {}", e))?;
+        let bp_task = bp_task::BpTaskTable::load(&format!("{}/bp_task.json", data_dir))
+            .map_err(|e| anyhow::anyhow!("Failed to load bp_task.json: {}", e))?;
+        let buff_act = buff_act::BuffActTable::load(&format!("{}/buff_act.json", data_dir))
+            .map_err(|e| anyhow::anyhow!("Failed to load buff_act.json: {}", e))?;
+        let building_bonus =
+            building_bonus::BuildingBonusTable::load(&format!("{}/building_bonus.json", data_dir))
+                .map_err(|e| anyhow::anyhow!("Failed to load building_bonus.json: {}", e))?;
+        let card_enchant =
+            card_enchant::CardEnchantTable::load(&format!("{}/card_enchant.json", data_dir))
+                .map_err(|e| anyhow::anyhow!("Failed to load card_enchant.json: {}", e))?;
+        let challenge_task =
+            challenge_task::ChallengeTaskTable::load(&format!("{}/challenge_task.json", data_dir))
+                .map_err(|e| anyhow::anyhow!("Failed to load challenge_task.json: {}", e))?;
+        let chapter = chapter::ChapterTable::load(&format!("{}/chapter.json", data_dir))
+            .map_err(|e| anyhow::anyhow!("Failed to load chapter.json: {}", e))?;
+        let chapter_map =
+            chapter_map::ChapterMapTable::load(&format!("{}/chapter_map.json", data_dir))
+                .map_err(|e| anyhow::anyhow!("Failed to load chapter_map.json: {}", e))?;
+        let chapter_map_element = chapter_map_element::ChapterMapElementTable::load(&format!(
+            "{}/chapter_map_element.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load chapter_map_element.json: {}", e))?;
+        let chapter_point_reward = chapter_point_reward::ChapterPointRewardTable::load(&format!(
+            "{}/chapter_point_reward.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load chapter_point_reward.json: {}", e))?;
+        let character = character::CharacterTable::load(&format!("{}/character.json", data_dir))
+            .map_err(|e| anyhow::anyhow!("Failed to load character.json: {}", e))?;
+        let character_cosume = character_cosume::CharacterCosumeTable::load(&format!(
+            "{}/character_cosume.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load character_cosume.json: {}", e))?;
+        let character_data =
+            character_data::CharacterDataTable::load(&format!("{}/character_data.json", data_dir))
+                .map_err(|e| anyhow::anyhow!("Failed to load character_data.json: {}", e))?;
+        let character_destiny = character_destiny::CharacterDestinyTable::load(&format!(
+            "{}/character_destiny.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load character_destiny.json: {}", e))?;
         let character_destiny_facets = character_destiny_facets::CharacterDestinyFacetsTable::load(
-            &format!("{}/character_destiny_facets.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load character_destiny_facets.json: {}", e))?;
-        let character_destiny_facets_consume = character_destiny_facets_consume::CharacterDestinyFacetsConsumeTable::load(
-            &format!("{}/character_destiny_facets_consume.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load character_destiny_facets_consume.json: {}", e))?;
+            &format!("{}/character_destiny_facets.json", data_dir),
+        )
+        .map_err(|e| anyhow::anyhow!("Failed to load character_destiny_facets.json: {}", e))?;
+        let character_destiny_facets_consume =
+            character_destiny_facets_consume::CharacterDestinyFacetsConsumeTable::load(&format!(
+                "{}/character_destiny_facets_consume.json",
+                data_dir
+            ))
+            .map_err(|e| {
+                anyhow::anyhow!(
+                    "Failed to load character_destiny_facets_consume.json: {}",
+                    e
+                )
+            })?;
         let character_destiny_slots = character_destiny_slots::CharacterDestinySlotsTable::load(
-            &format!("{}/character_destiny_slots.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load character_destiny_slots.json: {}", e))?;
-        let character_level = character_level::CharacterLevelTable::load(
-            &format!("{}/character_level.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load character_level.json: {}", e))?;
-        let character_rank = character_rank::CharacterRankTable::load(
-            &format!("{}/character_rank.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load character_rank.json: {}", e))?;
+            &format!("{}/character_destiny_slots.json", data_dir),
+        )
+        .map_err(|e| anyhow::anyhow!("Failed to load character_destiny_slots.json: {}", e))?;
+        let character_level = character_level::CharacterLevelTable::load(&format!(
+            "{}/character_level.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load character_level.json: {}", e))?;
+        let character_rank =
+            character_rank::CharacterRankTable::load(&format!("{}/character_rank.json", data_dir))
+                .map_err(|e| anyhow::anyhow!("Failed to load character_rank.json: {}", e))?;
         let character_rank_replace = character_rank_replace::CharacterRankReplaceTable::load(
-            &format!("{}/character_rank_replace.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load character_rank_replace.json: {}", e))?;
-        let character_talent = character_talent::CharacterTalentTable::load(
-            &format!("{}/character_talent.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load character_talent.json: {}", e))?;
-        let character_voice = character_voice::CharacterVoiceTable::load(
-            &format!("{}/character_voice.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load character_voice.json: {}", e))?;
-        let cloth_level = cloth_level::ClothLevelTable::load(
-            &format!("{}/cloth_level.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load cloth_level.json: {}", e))?;
-        let condition = condition::ConditionTable::load(
-            &format!("{}/condition.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load condition.json: {}", e))?;
-        let r#const = r#const::ConstTable::load(
-            &format!("{}/const.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load const.json: {}", e))?;
-        let copost_bonus = copost_bonus::CopostBonusTable::load(
-            &format!("{}/copost_bonus.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load copost_bonus.json: {}", e))?;
-        let copost_const = copost_const::CopostConstTable::load(
-            &format!("{}/copost_const.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load copost_const.json: {}", e))?;
-        let copost_event = copost_event::CopostEventTable::load(
-            &format!("{}/copost_event.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load copost_event.json: {}", e))?;
+            &format!("{}/character_rank_replace.json", data_dir),
+        )
+        .map_err(|e| anyhow::anyhow!("Failed to load character_rank_replace.json: {}", e))?;
+        let character_talent = character_talent::CharacterTalentTable::load(&format!(
+            "{}/character_talent.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load character_talent.json: {}", e))?;
+        let character_voice = character_voice::CharacterVoiceTable::load(&format!(
+            "{}/character_voice.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load character_voice.json: {}", e))?;
+        let cloth_level =
+            cloth_level::ClothLevelTable::load(&format!("{}/cloth_level.json", data_dir))
+                .map_err(|e| anyhow::anyhow!("Failed to load cloth_level.json: {}", e))?;
+        let condition = condition::ConditionTable::load(&format!("{}/condition.json", data_dir))
+            .map_err(|e| anyhow::anyhow!("Failed to load condition.json: {}", e))?;
+        let r#const = r#const::ConstTable::load(&format!("{}/const.json", data_dir))
+            .map_err(|e| anyhow::anyhow!("Failed to load const.json: {}", e))?;
+        let copost_bonus =
+            copost_bonus::CopostBonusTable::load(&format!("{}/copost_bonus.json", data_dir))
+                .map_err(|e| anyhow::anyhow!("Failed to load copost_bonus.json: {}", e))?;
+        let copost_const =
+            copost_const::CopostConstTable::load(&format!("{}/copost_const.json", data_dir))
+                .map_err(|e| anyhow::anyhow!("Failed to load copost_const.json: {}", e))?;
+        let copost_event =
+            copost_event::CopostEventTable::load(&format!("{}/copost_event.json", data_dir))
+                .map_err(|e| anyhow::anyhow!("Failed to load copost_event.json: {}", e))?;
         let copost_password_paper = copost_password_paper::CopostPasswordPaperTable::load(
-            &format!("{}/copost_password_paper.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load copost_password_paper.json: {}", e))?;
-        let copost_version_task = copost_version_task::CopostVersionTaskTable::load(
-            &format!("{}/copost_version_task.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load copost_version_task.json: {}", e))?;
-        let critter = critter::CritterTable::load(
-            &format!("{}/critter.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load critter.json: {}", e))?;
-        let currency = currency::CurrencyTable::load(
-            &format!("{}/currency.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load currency.json: {}", e))?;
+            &format!("{}/copost_password_paper.json", data_dir),
+        )
+        .map_err(|e| anyhow::anyhow!("Failed to load copost_password_paper.json: {}", e))?;
+        let copost_version_task = copost_version_task::CopostVersionTaskTable::load(&format!(
+            "{}/copost_version_task.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load copost_version_task.json: {}", e))?;
+        let critter = critter::CritterTable::load(&format!("{}/critter.json", data_dir))
+            .map_err(|e| anyhow::anyhow!("Failed to load critter.json: {}", e))?;
+        let currency = currency::CurrencyTable::load(&format!("{}/currency.json", data_dir))
+            .map_err(|e| anyhow::anyhow!("Failed to load currency.json: {}", e))?;
         let destiny_facets_ex_level = destiny_facets_ex_level::DestinyFacetsExLevelTable::load(
-            &format!("{}/destiny_facets_ex_level.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load destiny_facets_ex_level.json: {}", e))?;
-        let dialog = dialog::DialogTable::load(
-            &format!("{}/dialog.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load dialog.json: {}", e))?;
-        let dice_card = dice_card::DiceCardTable::load(
-            &format!("{}/dice_card.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load dice_card.json: {}", e))?;
-        let dice_character = dice_character::DiceCharacterTable::load(
-            &format!("{}/dice_character.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load dice_character.json: {}", e))?;
-        let dice_level = dice_level::DiceLevelTable::load(
-            &format!("{}/dice_level.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load dice_level.json: {}", e))?;
-        let dice_relic = dice_relic::DiceRelicTable::load(
-            &format!("{}/dice_relic.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load dice_relic.json: {}", e))?;
-        let episode = episode::EpisodeTable::load(
-            &format!("{}/episode.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load episode.json: {}", e))?;
-        let equip = equip::EquipTable::load(
-            &format!("{}/equip.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load equip.json: {}", e))?;
-        let equip_break_attr = equip_break_attr::EquipBreakAttrTable::load(
-            &format!("{}/equip_break_attr.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load equip_break_attr.json: {}", e))?;
-        let equip_break_cost = equip_break_cost::EquipBreakCostTable::load(
-            &format!("{}/equip_break_cost.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load equip_break_cost.json: {}", e))?;
-        let equip_const = equip_const::EquipConstTable::load(
-            &format!("{}/equip_const.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load equip_const.json: {}", e))?;
-        let equip_skill = equip_skill::EquipSkillTable::load(
-            &format!("{}/equip_skill.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load equip_skill.json: {}", e))?;
-        let equip_strengthen = equip_strengthen::EquipStrengthenTable::load(
-            &format!("{}/equip_strengthen.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load equip_strengthen.json: {}", e))?;
+            &format!("{}/destiny_facets_ex_level.json", data_dir),
+        )
+        .map_err(|e| anyhow::anyhow!("Failed to load destiny_facets_ex_level.json: {}", e))?;
+        let dialog = dialog::DialogTable::load(&format!("{}/dialog.json", data_dir))
+            .map_err(|e| anyhow::anyhow!("Failed to load dialog.json: {}", e))?;
+        let dice_card = dice_card::DiceCardTable::load(&format!("{}/dice_card.json", data_dir))
+            .map_err(|e| anyhow::anyhow!("Failed to load dice_card.json: {}", e))?;
+        let dice_character =
+            dice_character::DiceCharacterTable::load(&format!("{}/dice_character.json", data_dir))
+                .map_err(|e| anyhow::anyhow!("Failed to load dice_character.json: {}", e))?;
+        let dice_level = dice_level::DiceLevelTable::load(&format!("{}/dice_level.json", data_dir))
+            .map_err(|e| anyhow::anyhow!("Failed to load dice_level.json: {}", e))?;
+        let dice_relic = dice_relic::DiceRelicTable::load(&format!("{}/dice_relic.json", data_dir))
+            .map_err(|e| anyhow::anyhow!("Failed to load dice_relic.json: {}", e))?;
+        let episode = episode::EpisodeTable::load(&format!("{}/episode.json", data_dir))
+            .map_err(|e| anyhow::anyhow!("Failed to load episode.json: {}", e))?;
+        let equip = equip::EquipTable::load(&format!("{}/equip.json", data_dir))
+            .map_err(|e| anyhow::anyhow!("Failed to load equip.json: {}", e))?;
+        let equip_break_attr = equip_break_attr::EquipBreakAttrTable::load(&format!(
+            "{}/equip_break_attr.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load equip_break_attr.json: {}", e))?;
+        let equip_break_cost = equip_break_cost::EquipBreakCostTable::load(&format!(
+            "{}/equip_break_cost.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load equip_break_cost.json: {}", e))?;
+        let equip_const =
+            equip_const::EquipConstTable::load(&format!("{}/equip_const.json", data_dir))
+                .map_err(|e| anyhow::anyhow!("Failed to load equip_const.json: {}", e))?;
+        let equip_skill =
+            equip_skill::EquipSkillTable::load(&format!("{}/equip_skill.json", data_dir))
+                .map_err(|e| anyhow::anyhow!("Failed to load equip_skill.json: {}", e))?;
+        let equip_strengthen = equip_strengthen::EquipStrengthenTable::load(&format!(
+            "{}/equip_strengthen.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load equip_strengthen.json: {}", e))?;
         let equip_strengthen_cost = equip_strengthen_cost::EquipStrengthenCostTable::load(
-            &format!("{}/equip_strengthen_cost.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load equip_strengthen_cost.json: {}", e))?;
-        let fairy_land_element = fairy_land_element::FairyLandElementTable::load(
-            &format!("{}/fairy_land_element.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load fairy_land_element.json: {}", e))?;
-        let fairyland_puzzle = fairyland_puzzle::FairylandPuzzleTable::load(
-            &format!("{}/fairyland_puzzle.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load fairyland_puzzle.json: {}", e))?;
+            &format!("{}/equip_strengthen_cost.json", data_dir),
+        )
+        .map_err(|e| anyhow::anyhow!("Failed to load equip_strengthen_cost.json: {}", e))?;
+        let explore_chest =
+            explore_chest::ExploreChestTable::load(&format!("{}/explore_chest.json", data_dir))
+                .map_err(|e| anyhow::anyhow!("Failed to load explore_chest.json: {}", e))?;
+        let explore_item =
+            explore_item::ExploreItemTable::load(&format!("{}/explore_item.json", data_dir))
+                .map_err(|e| anyhow::anyhow!("Failed to load explore_item.json: {}", e))?;
+        let explore_scene =
+            explore_scene::ExploreSceneTable::load(&format!("{}/explore_scene.json", data_dir))
+                .map_err(|e| anyhow::anyhow!("Failed to load explore_scene.json: {}", e))?;
+        let fairy_land_element = fairy_land_element::FairyLandElementTable::load(&format!(
+            "{}/fairy_land_element.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load fairy_land_element.json: {}", e))?;
+        let fairyland_puzzle = fairyland_puzzle::FairylandPuzzleTable::load(&format!(
+            "{}/fairyland_puzzle.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load fairyland_puzzle.json: {}", e))?;
         let fairyland_puzzle_talk = fairyland_puzzle_talk::FairylandPuzzleTalkTable::load(
-            &format!("{}/fairyland_puzzle_talk.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load fairyland_puzzle_talk.json: {}", e))?;
-        let fight_asfd_const = fight_asfd_const::FightAsfdConstTable::load(
-            &format!("{}/fight_asfd_const.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load fight_asfd_const.json: {}", e))?;
-        let fight_card_choice = fight_card_choice::FightCardChoiceTable::load(
-            &format!("{}/fight_card_choice.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load fight_card_choice.json: {}", e))?;
-        let fight_const = fight_const::FightConstTable::load(
-            &format!("{}/fight_const.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load fight_const.json: {}", e))?;
-        let fight_device = fight_device::FightDeviceTable::load(
-            &format!("{}/fight_device.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load fight_device.json: {}", e))?;
-        let fight_dnsz = fight_dnsz::FightDnszTable::load(
-            &format!("{}/fight_dnsz.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load fight_dnsz.json: {}", e))?;
-        let fight_effect = fight_effect::FightEffectTable::load(
-            &format!("{}/fight_effect.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load fight_effect.json: {}", e))?;
-        let fight_effect_group = fight_effect_group::FightEffectGroupTable::load(
-            &format!("{}/fight_effect_group.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load fight_effect_group.json: {}", e))?;
-        let fight_eziozhuangbei = fight_eziozhuangbei::FightEziozhuangbeiTable::load(
-            &format!("{}/fight_eziozhuangbei.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load fight_eziozhuangbei.json: {}", e))?;
+            &format!("{}/fairyland_puzzle_talk.json", data_dir),
+        )
+        .map_err(|e| anyhow::anyhow!("Failed to load fairyland_puzzle_talk.json: {}", e))?;
+        let fight_asfd_const = fight_asfd_const::FightAsfdConstTable::load(&format!(
+            "{}/fight_asfd_const.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load fight_asfd_const.json: {}", e))?;
+        let fight_card_choice = fight_card_choice::FightCardChoiceTable::load(&format!(
+            "{}/fight_card_choice.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load fight_card_choice.json: {}", e))?;
+        let fight_const =
+            fight_const::FightConstTable::load(&format!("{}/fight_const.json", data_dir))
+                .map_err(|e| anyhow::anyhow!("Failed to load fight_const.json: {}", e))?;
+        let fight_device =
+            fight_device::FightDeviceTable::load(&format!("{}/fight_device.json", data_dir))
+                .map_err(|e| anyhow::anyhow!("Failed to load fight_device.json: {}", e))?;
+        let fight_dnsz = fight_dnsz::FightDnszTable::load(&format!("{}/fight_dnsz.json", data_dir))
+            .map_err(|e| anyhow::anyhow!("Failed to load fight_dnsz.json: {}", e))?;
+        let fight_effect =
+            fight_effect::FightEffectTable::load(&format!("{}/fight_effect.json", data_dir))
+                .map_err(|e| anyhow::anyhow!("Failed to load fight_effect.json: {}", e))?;
+        let fight_effect_group = fight_effect_group::FightEffectGroupTable::load(&format!(
+            "{}/fight_effect_group.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load fight_effect_group.json: {}", e))?;
+        let fight_eziozhuangbei = fight_eziozhuangbei::FightEziozhuangbeiTable::load(&format!(
+            "{}/fight_eziozhuangbei.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load fight_eziozhuangbei.json: {}", e))?;
         let fight_eziozhuangbei_icon = fight_eziozhuangbei_icon::FightEziozhuangbeiIconTable::load(
-            &format!("{}/fight_eziozhuangbei_icon.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load fight_eziozhuangbei_icon.json: {}", e))?;
-        let fight_jgz_const = fight_jgz_const::FightJgzConstTable::load(
-            &format!("{}/fight_jgz_const.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load fight_jgz_const.json: {}", e))?;
-        let fight_prompt = fight_prompt::FightPromptTable::load(
-            &format!("{}/fight_prompt.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load fight_prompt.json: {}", e))?;
-        let formula = formula::FormulaTable::load(
-            &format!("{}/formula.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load formula.json: {}", e))?;
-        let friendless = friendless::FriendlessTable::load(
-            &format!("{}/friendless.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load friendless.json: {}", e))?;
-        let guide = guide::GuideTable::load(
-            &format!("{}/guide.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load guide.json: {}", e))?;
-        let guide_step = guide_step::GuideStepTable::load(
-            &format!("{}/guide_step.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load guide_step.json: {}", e))?;
+            &format!("{}/fight_eziozhuangbei_icon.json", data_dir),
+        )
+        .map_err(|e| anyhow::anyhow!("Failed to load fight_eziozhuangbei_icon.json: {}", e))?;
+        let fight_jgz_const = fight_jgz_const::FightJgzConstTable::load(&format!(
+            "{}/fight_jgz_const.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load fight_jgz_const.json: {}", e))?;
+        let fight_prompt =
+            fight_prompt::FightPromptTable::load(&format!("{}/fight_prompt.json", data_dir))
+                .map_err(|e| anyhow::anyhow!("Failed to load fight_prompt.json: {}", e))?;
+        let fight_task = fight_task::FightTaskTable::load(&format!("{}/fight_task.json", data_dir))
+            .map_err(|e| anyhow::anyhow!("Failed to load fight_task.json: {}", e))?;
+        let formula = formula::FormulaTable::load(&format!("{}/formula.json", data_dir))
+            .map_err(|e| anyhow::anyhow!("Failed to load formula.json: {}", e))?;
+        let friendless =
+            friendless::FriendlessTable::load(&format!("{}/friendless.json", data_dir))
+                .map_err(|e| anyhow::anyhow!("Failed to load friendless.json: {}", e))?;
+        let guide = guide::GuideTable::load(&format!("{}/guide.json", data_dir))
+            .map_err(|e| anyhow::anyhow!("Failed to load guide.json: {}", e))?;
+        let guide_step = guide_step::GuideStepTable::load(&format!("{}/guide_step.json", data_dir))
+            .map_err(|e| anyhow::anyhow!("Failed to load guide_step.json: {}", e))?;
         let handbook_character_age = handbook_character_age::HandbookCharacterAgeTable::load(
-            &format!("{}/handbook_character_age.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load handbook_character_age.json: {}", e))?;
+            &format!("{}/handbook_character_age.json", data_dir),
+        )
+        .map_err(|e| anyhow::anyhow!("Failed to load handbook_character_age.json: {}", e))?;
         let hero3124_skill_talent = hero3124_skill_talent::Hero3124SkillTalentTable::load(
-            &format!("{}/hero3124_skill_talent.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load hero3124_skill_talent.json: {}", e))?;
-        let hero_invitation = hero_invitation::HeroInvitationTable::load(
-            &format!("{}/hero_invitation.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load hero_invitation.json: {}", e))?;
-        let hero_story = hero_story::HeroStoryTable::load(
-            &format!("{}/hero_story.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load hero_story.json: {}", e))?;
-        let hero_story_plot = hero_story_plot::HeroStoryPlotTable::load(
-            &format!("{}/hero_story_plot.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load hero_story_plot.json: {}", e))?;
-        let hero_story_plot_group = hero_story_plot_group::HeroStoryPlotGroupTable::load(
-            &format!("{}/hero_story_plot_group.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load hero_story_plot_group.json: {}", e))?;
-        let hero_story_task = hero_story_task::HeroStoryTaskTable::load(
-            &format!("{}/hero_story_task.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load hero_story_task.json: {}", e))?;
-        let hero_trial = hero_trial::HeroTrialTable::load(
-            &format!("{}/hero_trial.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load hero_trial.json: {}", e))?;
-        let hero_upgrade = hero_upgrade::HeroUpgradeTable::load(
-            &format!("{}/hero_upgrade.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load hero_upgrade.json: {}", e))?;
+            &format!("{}/hero3124_skill_talent.json", data_dir),
+        )
+        .map_err(|e| anyhow::anyhow!("Failed to load hero3124_skill_talent.json: {}", e))?;
+        let hero_invitation = hero_invitation::HeroInvitationTable::load(&format!(
+            "{}/hero_invitation.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load hero_invitation.json: {}", e))?;
+        let hero_story = hero_story::HeroStoryTable::load(&format!("{}/hero_story.json", data_dir))
+            .map_err(|e| anyhow::anyhow!("Failed to load hero_story.json: {}", e))?;
+        let hero_story_plot = hero_story_plot::HeroStoryPlotTable::load(&format!(
+            "{}/hero_story_plot.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load hero_story_plot.json: {}", e))?;
+        let hero_story_plot_group = hero_story_plot_group::HeroStoryPlotGroupTable::load(&format!(
+            "{}/hero_story_plot_group.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load hero_story_plot_group.json: {}", e))?;
+        let hero_story_task = hero_story_task::HeroStoryTaskTable::load(&format!(
+            "{}/hero_story_task.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load hero_story_task.json: {}", e))?;
+        let hero_trial = hero_trial::HeroTrialTable::load(&format!("{}/hero_trial.json", data_dir))
+            .map_err(|e| anyhow::anyhow!("Failed to load hero_trial.json: {}", e))?;
+        let hero_upgrade =
+            hero_upgrade::HeroUpgradeTable::load(&format!("{}/hero_upgrade.json", data_dir))
+                .map_err(|e| anyhow::anyhow!("Failed to load hero_upgrade.json: {}", e))?;
         let hero_upgrade_breaklevel = hero_upgrade_breaklevel::HeroUpgradeBreaklevelTable::load(
-            &format!("{}/hero_upgrade_breaklevel.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load hero_upgrade_breaklevel.json: {}", e))?;
-        let hero_upgrade_options = hero_upgrade_options::HeroUpgradeOptionsTable::load(
-            &format!("{}/hero_upgrade_options.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load hero_upgrade_options.json: {}", e))?;
-        let insight_item = insight_item::InsightItemTable::load(
-            &format!("{}/insight_item.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load insight_item.json: {}", e))?;
-        let instruction_level = instruction_level::InstructionLevelTable::load(
-            &format!("{}/instruction_level.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load instruction_level.json: {}", e))?;
-        let instruction_topic = instruction_topic::InstructionTopicTable::load(
-            &format!("{}/instruction_topic.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load instruction_topic.json: {}", e))?;
-        let investigate_clue = investigate_clue::InvestigateClueTable::load(
-            &format!("{}/investigate_clue.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load investigate_clue.json: {}", e))?;
-        let item = item::ItemTable::load(
-            &format!("{}/item.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load item.json: {}", e))?;
-        let language_en = language_en::LanguageEnTable::load(
-            &format!("{}/language_en.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load language_en.json: {}", e))?;
-        let magic_circle = magic_circle::MagicCircleTable::load(
-            &format!("{}/magic_circle.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load magic_circle.json: {}", e))?;
-        let manufacture_building = manufacture_building::ManufactureBuildingTable::load(
-            &format!("{}/manufacture_building.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load manufacture_building.json: {}", e))?;
-        let manufacture_building_level = manufacture_building_level::ManufactureBuildingLevelTable::load(
-            &format!("{}/manufacture_building_level.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load manufacture_building_level.json: {}", e))?;
-        let manufacture_building_trade_level = manufacture_building_trade_level::ManufactureBuildingTradeLevelTable::load(
-            &format!("{}/manufacture_building_trade_level.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load manufacture_building_trade_level.json: {}", e))?;
-        let manufacture_const = manufacture_const::ManufactureConstTable::load(
-            &format!("{}/manufacture_const.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load manufacture_const.json: {}", e))?;
-        let manufacture_item = manufacture_item::ManufactureItemTable::load(
-            &format!("{}/manufacture_item.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load manufacture_item.json: {}", e))?;
-        let monster = monster::MonsterTable::load(
-            &format!("{}/monster.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load monster.json: {}", e))?;
-        let monster_group = monster_group::MonsterGroupTable::load(
-            &format!("{}/monster_group.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load monster_group.json: {}", e))?;
-        let monster_instance = monster_instance::MonsterInstanceTable::load(
-            &format!("{}/monster_instance.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load monster_instance.json: {}", e))?;
-        let monster_job = monster_job::MonsterJobTable::load(
-            &format!("{}/monster_job.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load monster_job.json: {}", e))?;
-        let monster_level = monster_level::MonsterLevelTable::load(
-            &format!("{}/monster_level.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load monster_level.json: {}", e))?;
+            &format!("{}/hero_upgrade_breaklevel.json", data_dir),
+        )
+        .map_err(|e| anyhow::anyhow!("Failed to load hero_upgrade_breaklevel.json: {}", e))?;
+        let hero_upgrade_options = hero_upgrade_options::HeroUpgradeOptionsTable::load(&format!(
+            "{}/hero_upgrade_options.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load hero_upgrade_options.json: {}", e))?;
+        let insight_item =
+            insight_item::InsightItemTable::load(&format!("{}/insight_item.json", data_dir))
+                .map_err(|e| anyhow::anyhow!("Failed to load insight_item.json: {}", e))?;
+        let instruction_level = instruction_level::InstructionLevelTable::load(&format!(
+            "{}/instruction_level.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load instruction_level.json: {}", e))?;
+        let instruction_topic = instruction_topic::InstructionTopicTable::load(&format!(
+            "{}/instruction_topic.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load instruction_topic.json: {}", e))?;
+        let investigate_clue = investigate_clue::InvestigateClueTable::load(&format!(
+            "{}/investigate_clue.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load investigate_clue.json: {}", e))?;
+        let item = item::ItemTable::load(&format!("{}/item.json", data_dir))
+            .map_err(|e| anyhow::anyhow!("Failed to load item.json: {}", e))?;
+        let language_en =
+            language_en::LanguageEnTable::load(&format!("{}/language_en.json", data_dir))
+                .map_err(|e| anyhow::anyhow!("Failed to load language_en.json: {}", e))?;
+        let magic_circle =
+            magic_circle::MagicCircleTable::load(&format!("{}/magic_circle.json", data_dir))
+                .map_err(|e| anyhow::anyhow!("Failed to load magic_circle.json: {}", e))?;
+        let magic_wqsz = magic_wqsz::MagicWqszTable::load(&format!("{}/magic_wqsz.json", data_dir))
+            .map_err(|e| anyhow::anyhow!("Failed to load magic_wqsz.json: {}", e))?;
+        let manufacture_building = manufacture_building::ManufactureBuildingTable::load(&format!(
+            "{}/manufacture_building.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load manufacture_building.json: {}", e))?;
+        let manufacture_building_level =
+            manufacture_building_level::ManufactureBuildingLevelTable::load(&format!(
+                "{}/manufacture_building_level.json",
+                data_dir
+            ))
+            .map_err(|e| {
+                anyhow::anyhow!("Failed to load manufacture_building_level.json: {}", e)
+            })?;
+        let manufacture_building_trade_level =
+            manufacture_building_trade_level::ManufactureBuildingTradeLevelTable::load(&format!(
+                "{}/manufacture_building_trade_level.json",
+                data_dir
+            ))
+            .map_err(|e| {
+                anyhow::anyhow!(
+                    "Failed to load manufacture_building_trade_level.json: {}",
+                    e
+                )
+            })?;
+        let manufacture_const = manufacture_const::ManufactureConstTable::load(&format!(
+            "{}/manufacture_const.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load manufacture_const.json: {}", e))?;
+        let manufacture_item = manufacture_item::ManufactureItemTable::load(&format!(
+            "{}/manufacture_item.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load manufacture_item.json: {}", e))?;
+        let milestone = milestone::MilestoneTable::load(&format!("{}/milestone.json", data_dir))
+            .map_err(|e| anyhow::anyhow!("Failed to load milestone.json: {}", e))?;
+        let milestone_bonus = milestone_bonus::MilestoneBonusTable::load(&format!(
+            "{}/milestone_bonus.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load milestone_bonus.json: {}", e))?;
+        let monster = monster::MonsterTable::load(&format!("{}/monster.json", data_dir))
+            .map_err(|e| anyhow::anyhow!("Failed to load monster.json: {}", e))?;
+        let monster_group =
+            monster_group::MonsterGroupTable::load(&format!("{}/monster_group.json", data_dir))
+                .map_err(|e| anyhow::anyhow!("Failed to load monster_group.json: {}", e))?;
+        let monster_instance = monster_instance::MonsterInstanceTable::load(&format!(
+            "{}/monster_instance.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load monster_instance.json: {}", e))?;
+        let monster_job =
+            monster_job::MonsterJobTable::load(&format!("{}/monster_job.json", data_dir))
+                .map_err(|e| anyhow::anyhow!("Failed to load monster_job.json: {}", e))?;
+        let monster_level =
+            monster_level::MonsterLevelTable::load(&format!("{}/monster_level.json", data_dir))
+                .map_err(|e| anyhow::anyhow!("Failed to load monster_level.json: {}", e))?;
         let monster_skill_template = monster_skill_template::MonsterSkillTemplateTable::load(
-            &format!("{}/monster_skill_template.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load monster_skill_template.json: {}", e))?;
-        let monster_sub = monster_sub::MonsterSubTable::load(
-            &format!("{}/monster_sub.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load monster_sub.json: {}", e))?;
-        let monster_template = monster_template::MonsterTemplateTable::load(
-            &format!("{}/monster_template.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load monster_template.json: {}", e))?;
-        let month_card = month_card::MonthCardTable::load(
-            &format!("{}/month_card.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load month_card.json: {}", e))?;
-        let month_card_added = month_card_added::MonthCardAddedTable::load(
-            &format!("{}/month_card_added.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load month_card_added.json: {}", e))?;
-        let myth_activity_task = myth_activity_task::MythActivityTaskTable::load(
-            &format!("{}/myth_activity_task.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load myth_activity_task.json: {}", e))?;
-        let odyssey_element = odyssey_element::OdysseyElementTable::load(
-            &format!("{}/odyssey_element.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load odyssey_element.json: {}", e))?;
-        let odyssey_level = odyssey_level::OdysseyLevelTable::load(
-            &format!("{}/odyssey_level.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load odyssey_level.json: {}", e))?;
-        let odyssey_map = odyssey_map::OdysseyMapTable::load(
-            &format!("{}/odyssey_map.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load odyssey_map.json: {}", e))?;
-        let odyssey_talent = odyssey_talent::OdysseyTalentTable::load(
-            &format!("{}/odyssey_talent.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load odyssey_talent.json: {}", e))?;
-        let odyssey_task = odyssey_task::OdysseyTaskTable::load(
-            &format!("{}/odyssey_task.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load odyssey_task.json: {}", e))?;
-        let open = open::OpenTable::load(
-            &format!("{}/open.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load open.json: {}", e))?;
-        let player_bg = player_bg::PlayerBgTable::load(
-            &format!("{}/player_bg.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load player_bg.json: {}", e))?;
-        let player_level = player_level::PlayerLevelTable::load(
-            &format!("{}/player_level.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load player_level.json: {}", e))?;
-        let player_newspaper = player_newspaper::PlayerNewspaperTable::load(
-            &format!("{}/player_newspaper.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load player_newspaper.json: {}", e))?;
-        let playercard = playercard::PlayercardTable::load(
-            &format!("{}/playercard.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load playercard.json: {}", e))?;
-        let playercard_badge = playercard_badge::PlayercardBadgeTable::load(
-            &format!("{}/playercard_badge.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load playercard_badge.json: {}", e))?;
-        let power_item = power_item::PowerItemTable::load(
-            &format!("{}/power_item.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load power_item.json: {}", e))?;
-        let production_line = production_line::ProductionLineTable::load(
-            &format!("{}/production_line.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load production_line.json: {}", e))?;
+            &format!("{}/monster_skill_template.json", data_dir),
+        )
+        .map_err(|e| anyhow::anyhow!("Failed to load monster_skill_template.json: {}", e))?;
+        let monster_sub =
+            monster_sub::MonsterSubTable::load(&format!("{}/monster_sub.json", data_dir))
+                .map_err(|e| anyhow::anyhow!("Failed to load monster_sub.json: {}", e))?;
+        let monster_template = monster_template::MonsterTemplateTable::load(&format!(
+            "{}/monster_template.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load monster_template.json: {}", e))?;
+        let month_card = month_card::MonthCardTable::load(&format!("{}/month_card.json", data_dir))
+            .map_err(|e| anyhow::anyhow!("Failed to load month_card.json: {}", e))?;
+        let month_card_added = month_card_added::MonthCardAddedTable::load(&format!(
+            "{}/month_card_added.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load month_card_added.json: {}", e))?;
+        let myth_activity_task = myth_activity_task::MythActivityTaskTable::load(&format!(
+            "{}/myth_activity_task.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load myth_activity_task.json: {}", e))?;
+        let odyssey_element = odyssey_element::OdysseyElementTable::load(&format!(
+            "{}/odyssey_element.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load odyssey_element.json: {}", e))?;
+        let odyssey_level =
+            odyssey_level::OdysseyLevelTable::load(&format!("{}/odyssey_level.json", data_dir))
+                .map_err(|e| anyhow::anyhow!("Failed to load odyssey_level.json: {}", e))?;
+        let odyssey_map =
+            odyssey_map::OdysseyMapTable::load(&format!("{}/odyssey_map.json", data_dir))
+                .map_err(|e| anyhow::anyhow!("Failed to load odyssey_map.json: {}", e))?;
+        let odyssey_talent =
+            odyssey_talent::OdysseyTalentTable::load(&format!("{}/odyssey_talent.json", data_dir))
+                .map_err(|e| anyhow::anyhow!("Failed to load odyssey_talent.json: {}", e))?;
+        let odyssey_task =
+            odyssey_task::OdysseyTaskTable::load(&format!("{}/odyssey_task.json", data_dir))
+                .map_err(|e| anyhow::anyhow!("Failed to load odyssey_task.json: {}", e))?;
+        let open = open::OpenTable::load(&format!("{}/open.json", data_dir))
+            .map_err(|e| anyhow::anyhow!("Failed to load open.json: {}", e))?;
+        let player_bg = player_bg::PlayerBgTable::load(&format!("{}/player_bg.json", data_dir))
+            .map_err(|e| anyhow::anyhow!("Failed to load player_bg.json: {}", e))?;
+        let player_level =
+            player_level::PlayerLevelTable::load(&format!("{}/player_level.json", data_dir))
+                .map_err(|e| anyhow::anyhow!("Failed to load player_level.json: {}", e))?;
+        let player_newspaper = player_newspaper::PlayerNewspaperTable::load(&format!(
+            "{}/player_newspaper.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load player_newspaper.json: {}", e))?;
+        let playercard =
+            playercard::PlayercardTable::load(&format!("{}/playercard.json", data_dir))
+                .map_err(|e| anyhow::anyhow!("Failed to load playercard.json: {}", e))?;
+        let playercard_badge = playercard_badge::PlayercardBadgeTable::load(&format!(
+            "{}/playercard_badge.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load playercard_badge.json: {}", e))?;
+        let power_item = power_item::PowerItemTable::load(&format!("{}/power_item.json", data_dir))
+            .map_err(|e| anyhow::anyhow!("Failed to load power_item.json: {}", e))?;
+        let production_line = production_line::ProductionLineTable::load(&format!(
+            "{}/production_line.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load production_line.json: {}", e))?;
         let production_line_level = production_line_level::ProductionLineLevelTable::load(
-            &format!("{}/production_line_level.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load production_line_level.json: {}", e))?;
-        let push_box_task = push_box_task::PushBoxTaskTable::load(
-            &format!("{}/push_box_task.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load push_box_task.json: {}", e))?;
-        let reddot = reddot::ReddotTable::load(
-            &format!("{}/reddot.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load reddot.json: {}", e))?;
+            &format!("{}/production_line_level.json", data_dir),
+        )
+        .map_err(|e| anyhow::anyhow!("Failed to load production_line_level.json: {}", e))?;
+        let push_box_task =
+            push_box_task::PushBoxTaskTable::load(&format!("{}/push_box_task.json", data_dir))
+                .map_err(|e| anyhow::anyhow!("Failed to load push_box_task.json: {}", e))?;
+        let racing_gift =
+            racing_gift::RacingGiftTable::load(&format!("{}/racing_gift.json", data_dir))
+                .map_err(|e| anyhow::anyhow!("Failed to load racing_gift.json: {}", e))?;
+        let racing_racer =
+            racing_racer::RacingRacerTable::load(&format!("{}/racing_racer.json", data_dir))
+                .map_err(|e| anyhow::anyhow!("Failed to load racing_racer.json: {}", e))?;
+        let racing_reward =
+            racing_reward::RacingRewardTable::load(&format!("{}/racing_reward.json", data_dir))
+                .map_err(|e| anyhow::anyhow!("Failed to load racing_reward.json: {}", e))?;
+        let reddot = reddot::ReddotTable::load(&format!("{}/reddot.json", data_dir))
+            .map_err(|e| anyhow::anyhow!("Failed to load reddot.json: {}", e))?;
         let resistances_attribute = resistances_attribute::ResistancesAttributeTable::load(
-            &format!("{}/resistances_attribute.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load resistances_attribute.json: {}", e))?;
-        let resistances_const = resistances_const::ResistancesConstTable::load(
-            &format!("{}/resistances_const.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load resistances_const.json: {}", e))?;
-        let reward = reward::RewardTable::load(
-            &format!("{}/reward.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load reward.json: {}", e))?;
-        let reward_group = reward_group::RewardGroupTable::load(
-            &format!("{}/reward_group.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load reward_group.json: {}", e))?;
-        let role_activity_task = role_activity_task::RoleActivityTaskTable::load(
-            &format!("{}/role_activity_task.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load role_activity_task.json: {}", e))?;
-        let room_block_color = room_block_color::RoomBlockColorTable::load(
-            &format!("{}/room_block_color.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load room_block_color.json: {}", e))?;
-        let room_building = room_building::RoomBuildingTable::load(
-            &format!("{}/room_building.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load room_building.json: {}", e))?;
-        let room_character_dialog_select = room_character_dialog_select::RoomCharacterDialogSelectTable::load(
-            &format!("{}/room_character_dialog_select.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load room_character_dialog_select.json: {}", e))?;
-        let room_character_interaction = room_character_interaction::RoomCharacterInteractionTable::load(
-            &format!("{}/room_character_interaction.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load room_character_interaction.json: {}", e))?;
-        let room_level = room_level::RoomLevelTable::load(
-            &format!("{}/room_level.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load room_level.json: {}", e))?;
-        let room_order_const = room_order_const::RoomOrderConstTable::load(
-            &format!("{}/room_order_const.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load room_order_const.json: {}", e))?;
-        let room_order_quality = room_order_quality::RoomOrderQualityTable::load(
-            &format!("{}/room_order_quality.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load room_order_quality.json: {}", e))?;
-        let room_order_refresh = room_order_refresh::RoomOrderRefreshTable::load(
-            &format!("{}/room_order_refresh.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load room_order_refresh.json: {}", e))?;
-        let room_skin = room_skin::RoomSkinTable::load(
-            &format!("{}/room_skin.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load room_skin.json: {}", e))?;
-        let room_theme = room_theme::RoomThemeTable::load(
-            &format!("{}/room_theme.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load room_theme.json: {}", e))?;
-        let rouge2_active_skill = rouge2_active_skill::Rouge2ActiveSkillTable::load(
-            &format!("{}/rouge2_active_skill.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load rouge2_active_skill.json: {}", e))?;
-        let rouge2_buff = rouge2_buff::Rouge2BuffTable::load(
-            &format!("{}/rouge2_buff.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load rouge2_buff.json: {}", e))?;
-        let rouge2_career = rouge2_career::Rouge2CareerTable::load(
-            &format!("{}/rouge2_career.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load rouge2_career.json: {}", e))?;
-        let rouge2_material = rouge2_material::Rouge2MaterialTable::load(
-            &format!("{}/rouge2_material.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load rouge2_material.json: {}", e))?;
-        let rouge2_outside_const = rouge2_outside_const::Rouge2OutsideConstTable::load(
-            &format!("{}/rouge2_outside_const.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load rouge2_outside_const.json: {}", e))?;
-        let rouge2_relics = rouge2_relics::Rouge2RelicsTable::load(
-            &format!("{}/rouge2_relics.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load rouge2_relics.json: {}", e))?;
-        let rouge2_reward = rouge2_reward::Rouge2RewardTable::load(
-            &format!("{}/rouge2_reward.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load rouge2_reward.json: {}", e))?;
-        let rule = rule::RuleTable::load(
-            &format!("{}/rule.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load rule.json: {}", e))?;
+            &format!("{}/resistances_attribute.json", data_dir),
+        )
+        .map_err(|e| anyhow::anyhow!("Failed to load resistances_attribute.json: {}", e))?;
+        let resistances_const = resistances_const::ResistancesConstTable::load(&format!(
+            "{}/resistances_const.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load resistances_const.json: {}", e))?;
+        let reward = reward::RewardTable::load(&format!("{}/reward.json", data_dir))
+            .map_err(|e| anyhow::anyhow!("Failed to load reward.json: {}", e))?;
+        let reward_group =
+            reward_group::RewardGroupTable::load(&format!("{}/reward_group.json", data_dir))
+                .map_err(|e| anyhow::anyhow!("Failed to load reward_group.json: {}", e))?;
+        let rogue_collection = rogue_collection::RogueCollectionTable::load(&format!(
+            "{}/rogue_collection.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load rogue_collection.json: {}", e))?;
+        let rogue_collection_backpack =
+            rogue_collection_backpack::RogueCollectionBackpackTable::load(&format!(
+                "{}/rogue_collection_backpack.json",
+                data_dir
+            ))
+            .map_err(|e| anyhow::anyhow!("Failed to load rogue_collection_backpack.json: {}", e))?;
+        let role_activity_task = role_activity_task::RoleActivityTaskTable::load(&format!(
+            "{}/role_activity_task.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load role_activity_task.json: {}", e))?;
+        let room_block_color = room_block_color::RoomBlockColorTable::load(&format!(
+            "{}/room_block_color.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load room_block_color.json: {}", e))?;
+        let room_building =
+            room_building::RoomBuildingTable::load(&format!("{}/room_building.json", data_dir))
+                .map_err(|e| anyhow::anyhow!("Failed to load room_building.json: {}", e))?;
+        let room_character_dialog_select =
+            room_character_dialog_select::RoomCharacterDialogSelectTable::load(&format!(
+                "{}/room_character_dialog_select.json",
+                data_dir
+            ))
+            .map_err(|e| {
+                anyhow::anyhow!("Failed to load room_character_dialog_select.json: {}", e)
+            })?;
+        let room_character_interaction =
+            room_character_interaction::RoomCharacterInteractionTable::load(&format!(
+                "{}/room_character_interaction.json",
+                data_dir
+            ))
+            .map_err(|e| {
+                anyhow::anyhow!("Failed to load room_character_interaction.json: {}", e)
+            })?;
+        let room_level = room_level::RoomLevelTable::load(&format!("{}/room_level.json", data_dir))
+            .map_err(|e| anyhow::anyhow!("Failed to load room_level.json: {}", e))?;
+        let room_order_const = room_order_const::RoomOrderConstTable::load(&format!(
+            "{}/room_order_const.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load room_order_const.json: {}", e))?;
+        let room_order_quality = room_order_quality::RoomOrderQualityTable::load(&format!(
+            "{}/room_order_quality.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load room_order_quality.json: {}", e))?;
+        let room_order_refresh = room_order_refresh::RoomOrderRefreshTable::load(&format!(
+            "{}/room_order_refresh.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load room_order_refresh.json: {}", e))?;
+        let room_skin = room_skin::RoomSkinTable::load(&format!("{}/room_skin.json", data_dir))
+            .map_err(|e| anyhow::anyhow!("Failed to load room_skin.json: {}", e))?;
+        let room_theme = room_theme::RoomThemeTable::load(&format!("{}/room_theme.json", data_dir))
+            .map_err(|e| anyhow::anyhow!("Failed to load room_theme.json: {}", e))?;
+        let rouge2_active_skill = rouge2_active_skill::Rouge2ActiveSkillTable::load(&format!(
+            "{}/rouge2_active_skill.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load rouge2_active_skill.json: {}", e))?;
+        let rouge2_attribute = rouge2_attribute::Rouge2AttributeTable::load(&format!(
+            "{}/rouge2_attribute.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load rouge2_attribute.json: {}", e))?;
+        let rouge2_buff =
+            rouge2_buff::Rouge2BuffTable::load(&format!("{}/rouge2_buff.json", data_dir))
+                .map_err(|e| anyhow::anyhow!("Failed to load rouge2_buff.json: {}", e))?;
+        let rouge2_career =
+            rouge2_career::Rouge2CareerTable::load(&format!("{}/rouge2_career.json", data_dir))
+                .map_err(|e| anyhow::anyhow!("Failed to load rouge2_career.json: {}", e))?;
+        let rouge2_difficulty = rouge2_difficulty::Rouge2DifficultyTable::load(&format!(
+            "{}/rouge2_difficulty.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load rouge2_difficulty.json: {}", e))?;
+        let rouge2_formula =
+            rouge2_formula::Rouge2FormulaTable::load(&format!("{}/rouge2_formula.json", data_dir))
+                .map_err(|e| anyhow::anyhow!("Failed to load rouge2_formula.json: {}", e))?;
+        let rouge2_genius =
+            rouge2_genius::Rouge2GeniusTable::load(&format!("{}/rouge2_genius.json", data_dir))
+                .map_err(|e| anyhow::anyhow!("Failed to load rouge2_genius.json: {}", e))?;
+        let rouge2_genius_type = rouge2_genius_type::Rouge2GeniusTypeTable::load(&format!(
+            "{}/rouge2_genius_type.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load rouge2_genius_type.json: {}", e))?;
+        let rouge2_material = rouge2_material::Rouge2MaterialTable::load(&format!(
+            "{}/rouge2_material.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load rouge2_material.json: {}", e))?;
+        let rouge2_outside_const = rouge2_outside_const::Rouge2OutsideConstTable::load(&format!(
+            "{}/rouge2_outside_const.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load rouge2_outside_const.json: {}", e))?;
+        let rouge2_relics =
+            rouge2_relics::Rouge2RelicsTable::load(&format!("{}/rouge2_relics.json", data_dir))
+                .map_err(|e| anyhow::anyhow!("Failed to load rouge2_relics.json: {}", e))?;
+        let rouge2_reward =
+            rouge2_reward::Rouge2RewardTable::load(&format!("{}/rouge2_reward.json", data_dir))
+                .map_err(|e| anyhow::anyhow!("Failed to load rouge2_reward.json: {}", e))?;
+        let rouge2_shop_date = rouge2_shop_date::Rouge2ShopDateTable::load(&format!(
+            "{}/rouge2_shop_date.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load rouge2_shop_date.json: {}", e))?;
+        let rouge2_system =
+            rouge2_system::Rouge2SystemTable::load(&format!("{}/rouge2_system.json", data_dir))
+                .map_err(|e| anyhow::anyhow!("Failed to load rouge2_system.json: {}", e))?;
+        let rouge_active_skill = rouge_active_skill::RougeActiveSkillTable::load(&format!(
+            "{}/rouge_active_skill.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load rouge_active_skill.json: {}", e))?;
+        let rouge_attr = rouge_attr::RougeAttrTable::load(&format!("{}/rouge_attr.json", data_dir))
+            .map_err(|e| anyhow::anyhow!("Failed to load rouge_attr.json: {}", e))?;
+        let rouge_badge =
+            rouge_badge::RougeBadgeTable::load(&format!("{}/rouge_badge.json", data_dir))
+                .map_err(|e| anyhow::anyhow!("Failed to load rouge_badge.json: {}", e))?;
+        let rouge_choice =
+            rouge_choice::RougeChoiceTable::load(&format!("{}/rouge_choice.json", data_dir))
+                .map_err(|e| anyhow::anyhow!("Failed to load rouge_choice.json: {}", e))?;
+        let rouge_choice_event = rouge_choice_event::RougeChoiceEventTable::load(&format!(
+            "{}/rouge_choice_event.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load rouge_choice_event.json: {}", e))?;
+        let rouge_collection_trammels =
+            rouge_collection_trammels::RougeCollectionTrammelsTable::load(&format!(
+                "{}/rouge_collection_trammels.json",
+                data_dir
+            ))
+            .map_err(|e| anyhow::anyhow!("Failed to load rouge_collection_trammels.json: {}", e))?;
+        let rouge_collection_unlock = rouge_collection_unlock::RougeCollectionUnlockTable::load(
+            &format!("{}/rouge_collection_unlock.json", data_dir),
+        )
+        .map_err(|e| anyhow::anyhow!("Failed to load rouge_collection_unlock.json: {}", e))?;
+        let rouge_const =
+            rouge_const::RougeConstTable::load(&format!("{}/rouge_const.json", data_dir))
+                .map_err(|e| anyhow::anyhow!("Failed to load rouge_const.json: {}", e))?;
+        let rouge_desc = rouge_desc::RougeDescTable::load(&format!("{}/rouge_desc.json", data_dir))
+            .map_err(|e| anyhow::anyhow!("Failed to load rouge_desc.json: {}", e))?;
+        let rouge_difficulty = rouge_difficulty::RougeDifficultyTable::load(&format!(
+            "{}/rouge_difficulty.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load rouge_difficulty.json: {}", e))?;
+        let rouge_displace =
+            rouge_displace::RougeDisplaceTable::load(&format!("{}/rouge_displace.json", data_dir))
+                .map_err(|e| anyhow::anyhow!("Failed to load rouge_displace.json: {}", e))?;
+        let rouge_dlc3_const = rouge_dlc3_const::RougeDlc3ConstTable::load(&format!(
+            "{}/rouge_dlc3_const.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load rouge_dlc3_const.json: {}", e))?;
+        let rouge_dlc_const = rouge_dlc_const::RougeDlcConstTable::load(&format!(
+            "{}/rouge_dlc_const.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load rouge_dlc_const.json: {}", e))?;
+        let rouge_drop = rouge_drop::RougeDropTable::load(&format!("{}/rouge_drop.json", data_dir))
+            .map_err(|e| anyhow::anyhow!("Failed to load rouge_drop.json: {}", e))?;
+        let rouge_drop_group = rouge_drop_group::RougeDropGroupTable::load(&format!(
+            "{}/rouge_drop_group.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load rouge_drop_group.json: {}", e))?;
+        let rouge_effect =
+            rouge_effect::RougeEffectTable::load(&format!("{}/rouge_effect.json", data_dir))
+                .map_err(|e| anyhow::anyhow!("Failed to load rouge_effect.json: {}", e))?;
+        let rouge_enchant =
+            rouge_enchant::RougeEnchantTable::load(&format!("{}/rouge_enchant.json", data_dir))
+                .map_err(|e| anyhow::anyhow!("Failed to load rouge_enchant.json: {}", e))?;
+        let rouge_ending =
+            rouge_ending::RougeEndingTable::load(&format!("{}/rouge_ending.json", data_dir))
+                .map_err(|e| anyhow::anyhow!("Failed to load rouge_ending.json: {}", e))?;
+        let rouge_entrust =
+            rouge_entrust::RougeEntrustTable::load(&format!("{}/rouge_entrust.json", data_dir))
+                .map_err(|e| anyhow::anyhow!("Failed to load rouge_entrust.json: {}", e))?;
+        let rouge_entrust_desc = rouge_entrust_desc::RougeEntrustDescTable::load(&format!(
+            "{}/rouge_entrust_desc.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load rouge_entrust_desc.json: {}", e))?;
+        let rouge_episode_rule = rouge_episode_rule::RougeEpisodeRuleTable::load(&format!(
+            "{}/rouge_episode_rule.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load rouge_episode_rule.json: {}", e))?;
+        let rouge_event =
+            rouge_event::RougeEventTable::load(&format!("{}/rouge_event.json", data_dir))
+                .map_err(|e| anyhow::anyhow!("Failed to load rouge_event.json: {}", e))?;
+        let rouge_event_type = rouge_event_type::RougeEventTypeTable::load(&format!(
+            "{}/rouge_event_type.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load rouge_event_type.json: {}", e))?;
+        let rouge_extra_desc = rouge_extra_desc::RougeExtraDescTable::load(&format!(
+            "{}/rouge_extra_desc.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load rouge_extra_desc.json: {}", e))?;
+        let rouge_fight_event = rouge_fight_event::RougeFightEventTable::load(&format!(
+            "{}/rouge_fight_event.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load rouge_fight_event.json: {}", e))?;
+        let rouge_genius =
+            rouge_genius::RougeGeniusTable::load(&format!("{}/rouge_genius.json", data_dir))
+                .map_err(|e| anyhow::anyhow!("Failed to load rouge_genius.json: {}", e))?;
+        let rouge_genius_branch = rouge_genius_branch::RougeGeniusBranchTable::load(&format!(
+            "{}/rouge_genius_branch.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load rouge_genius_branch.json: {}", e))?;
+        let rouge_genius_branchlight = rouge_genius_branchlight::RougeGeniusBranchlightTable::load(
+            &format!("{}/rouge_genius_branchlight.json", data_dir),
+        )
+        .map_err(|e| anyhow::anyhow!("Failed to load rouge_genius_branchlight.json: {}", e))?;
+        let rouge_genius_overview = rouge_genius_overview::RougeGeniusOverviewTable::load(
+            &format!("{}/rouge_genius_overview.json", data_dir),
+        )
+        .map_err(|e| anyhow::anyhow!("Failed to load rouge_genius_overview.json: {}", e))?;
+        let rouge_goods =
+            rouge_goods::RougeGoodsTable::load(&format!("{}/rouge_goods.json", data_dir))
+                .map_err(|e| anyhow::anyhow!("Failed to load rouge_goods.json: {}", e))?;
+        let rouge_illustration_list = rouge_illustration_list::RougeIllustrationListTable::load(
+            &format!("{}/rouge_illustration_list.json", data_dir),
+        )
+        .map_err(|e| anyhow::anyhow!("Failed to load rouge_illustration_list.json: {}", e))?;
+        let rouge_interactive = rouge_interactive::RougeInteractiveTable::load(&format!(
+            "{}/rouge_interactive.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load rouge_interactive.json: {}", e))?;
+        let rouge_item_static_desc = rouge_item_static_desc::RougeItemStaticDescTable::load(
+            &format!("{}/rouge_item_static_desc.json", data_dir),
+        )
+        .map_err(|e| anyhow::anyhow!("Failed to load rouge_item_static_desc.json: {}", e))?;
+        let rouge_last_reward = rouge_last_reward::RougeLastRewardTable::load(&format!(
+            "{}/rouge_last_reward.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load rouge_last_reward.json: {}", e))?;
+        let rouge_layer =
+            rouge_layer::RougeLayerTable::load(&format!("{}/rouge_layer.json", data_dir))
+                .map_err(|e| anyhow::anyhow!("Failed to load rouge_layer.json: {}", e))?;
+        let rouge_layer_difficulty = rouge_layer_difficulty::RougeLayerDifficultyTable::load(
+            &format!("{}/rouge_layer_difficulty.json", data_dir),
+        )
+        .map_err(|e| anyhow::anyhow!("Failed to load rouge_layer_difficulty.json: {}", e))?;
+        let rouge_layer_rule = rouge_layer_rule::RougeLayerRuleTable::load(&format!(
+            "{}/rouge_layer_rule.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load rouge_layer_rule.json: {}", e))?;
+        let rouge_level =
+            rouge_level::RougeLevelTable::load(&format!("{}/rouge_level.json", data_dir))
+                .map_err(|e| anyhow::anyhow!("Failed to load rouge_level.json: {}", e))?;
+        let rouge_limit =
+            rouge_limit::RougeLimitTable::load(&format!("{}/rouge_limit.json", data_dir))
+                .map_err(|e| anyhow::anyhow!("Failed to load rouge_limit.json: {}", e))?;
+        let rouge_limit_buff = rouge_limit_buff::RougeLimitBuffTable::load(&format!(
+            "{}/rouge_limit_buff.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load rouge_limit_buff.json: {}", e))?;
+        let rouge_limit_group = rouge_limit_group::RougeLimitGroupTable::load(&format!(
+            "{}/rouge_limit_group.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load rouge_limit_group.json: {}", e))?;
+        let rouge_limit_unlock = rouge_limit_unlock::RougeLimitUnlockTable::load(&format!(
+            "{}/rouge_limit_unlock.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load rouge_limit_unlock.json: {}", e))?;
+        let rouge_map_choice = rouge_map_choice::RougeMapChoiceTable::load(&format!(
+            "{}/rouge_map_choice.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load rouge_map_choice.json: {}", e))?;
+        let rouge_map_rule =
+            rouge_map_rule::RougeMapRuleTable::load(&format!("{}/rouge_map_rule.json", data_dir))
+                .map_err(|e| anyhow::anyhow!("Failed to load rouge_map_rule.json: {}", e))?;
+        let rouge_map_skill = rouge_map_skill::RougeMapSkillTable::load(&format!(
+            "{}/rouge_map_skill.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load rouge_map_skill.json: {}", e))?;
+        let rouge_middle_layer = rouge_middle_layer::RougeMiddleLayerTable::load(&format!(
+            "{}/rouge_middle_layer.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load rouge_middle_layer.json: {}", e))?;
+        let rouge_monster_rule = rouge_monster_rule::RougeMonsterRuleTable::load(&format!(
+            "{}/rouge_monster_rule.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load rouge_monster_rule.json: {}", e))?;
+        let rouge_open = rouge_open::RougeOpenTable::load(&format!("{}/rouge_open.json", data_dir))
+            .map_err(|e| anyhow::anyhow!("Failed to load rouge_open.json: {}", e))?;
+        let rouge_outside_const = rouge_outside_const::RougeOutsideConstTable::load(&format!(
+            "{}/rouge_outside_const.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load rouge_outside_const.json: {}", e))?;
+        let rouge_path_select = rouge_path_select::RougePathSelectTable::load(&format!(
+            "{}/rouge_path_select.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load rouge_path_select.json: {}", e))?;
+        let rouge_piece =
+            rouge_piece::RougePieceTable::load(&format!("{}/rouge_piece.json", data_dir))
+                .map_err(|e| anyhow::anyhow!("Failed to load rouge_piece.json: {}", e))?;
+        let rouge_piece_position = rouge_piece_position::RougePiecePositionTable::load(&format!(
+            "{}/rouge_piece_position.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load rouge_piece_position.json: {}", e))?;
+        let rouge_piece_select = rouge_piece_select::RougePieceSelectTable::load(&format!(
+            "{}/rouge_piece_select.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load rouge_piece_select.json: {}", e))?;
+        let rouge_piece_talk = rouge_piece_talk::RougePieceTalkTable::load(&format!(
+            "{}/rouge_piece_talk.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load rouge_piece_talk.json: {}", e))?;
+        let rouge_quality =
+            rouge_quality::RougeQualityTable::load(&format!("{}/rouge_quality.json", data_dir))
+                .map_err(|e| anyhow::anyhow!("Failed to load rouge_quality.json: {}", e))?;
+        let rouge_random_event = rouge_random_event::RougeRandomEventTable::load(&format!(
+            "{}/rouge_random_event.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load rouge_random_event.json: {}", e))?;
+        let rouge_repair_shop = rouge_repair_shop::RougeRepairShopTable::load(&format!(
+            "{}/rouge_repair_shop.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load rouge_repair_shop.json: {}", e))?;
+        let rouge_repair_shop_price = rouge_repair_shop_price::RougeRepairShopPriceTable::load(
+            &format!("{}/rouge_repair_shop_price.json", data_dir),
+        )
+        .map_err(|e| anyhow::anyhow!("Failed to load rouge_repair_shop_price.json: {}", e))?;
+        let rouge_result =
+            rouge_result::RougeResultTable::load(&format!("{}/rouge_result.json", data_dir))
+                .map_err(|e| anyhow::anyhow!("Failed to load rouge_result.json: {}", e))?;
+        let rouge_reward =
+            rouge_reward::RougeRewardTable::load(&format!("{}/rouge_reward.json", data_dir))
+                .map_err(|e| anyhow::anyhow!("Failed to load rouge_reward.json: {}", e))?;
+        let rouge_reward_stage = rouge_reward_stage::RougeRewardStageTable::load(&format!(
+            "{}/rouge_reward_stage.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load rouge_reward_stage.json: {}", e))?;
+        let rouge_risk = rouge_risk::RougeRiskTable::load(&format!("{}/rouge_risk.json", data_dir))
+            .map_err(|e| anyhow::anyhow!("Failed to load rouge_risk.json: {}", e))?;
+        let rouge_season =
+            rouge_season::RougeSeasonTable::load(&format!("{}/rouge_season.json", data_dir))
+                .map_err(|e| anyhow::anyhow!("Failed to load rouge_season.json: {}", e))?;
+        let rouge_shop_event = rouge_shop_event::RougeShopEventTable::load(&format!(
+            "{}/rouge_shop_event.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load rouge_shop_event.json: {}", e))?;
+        let rouge_short_voice = rouge_short_voice::RougeShortVoiceTable::load(&format!(
+            "{}/rouge_short_voice.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load rouge_short_voice.json: {}", e))?;
+        let rouge_short_voice_group = rouge_short_voice_group::RougeShortVoiceGroupTable::load(
+            &format!("{}/rouge_short_voice_group.json", data_dir),
+        )
+        .map_err(|e| anyhow::anyhow!("Failed to load rouge_short_voice_group.json: {}", e))?;
+        let rouge_spcollection_desc = rouge_spcollection_desc::RougeSpcollectionDescTable::load(
+            &format!("{}/rouge_spcollection_desc.json", data_dir),
+        )
+        .map_err(|e| anyhow::anyhow!("Failed to load rouge_spcollection_desc.json: {}", e))?;
+        let rouge_speaker =
+            rouge_speaker::RougeSpeakerTable::load(&format!("{}/rouge_speaker.json", data_dir))
+                .map_err(|e| anyhow::anyhow!("Failed to load rouge_speaker.json: {}", e))?;
+        let rouge_special_trigger = rouge_special_trigger::RougeSpecialTriggerTable::load(
+            &format!("{}/rouge_special_trigger.json", data_dir),
+        )
+        .map_err(|e| anyhow::anyhow!("Failed to load rouge_special_trigger.json: {}", e))?;
+        let rouge_story_list = rouge_story_list::RougeStoryListTable::load(&format!(
+            "{}/rouge_story_list.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load rouge_story_list.json: {}", e))?;
+        let rouge_style =
+            rouge_style::RougeStyleTable::load(&format!("{}/rouge_style.json", data_dir))
+                .map_err(|e| anyhow::anyhow!("Failed to load rouge_style.json: {}", e))?;
+        let rouge_style_talent = rouge_style_talent::RougeStyleTalentTable::load(&format!(
+            "{}/rouge_style_talent.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load rouge_style_talent.json: {}", e))?;
+        let rouge_surprise_attack = rouge_surprise_attack::RougeSurpriseAttackTable::load(
+            &format!("{}/rouge_surprise_attack.json", data_dir),
+        )
+        .map_err(|e| anyhow::anyhow!("Failed to load rouge_surprise_attack.json: {}", e))?;
+        let rouge_synthesis = rouge_synthesis::RougeSynthesisTable::load(&format!(
+            "{}/rouge_synthesis.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load rouge_synthesis.json: {}", e))?;
+        let rouge_tag = rouge_tag::RougeTagTable::load(&format!("{}/rouge_tag.json", data_dir))
+            .map_err(|e| anyhow::anyhow!("Failed to load rouge_tag.json: {}", e))?;
+        let rouge_talent =
+            rouge_talent::RougeTalentTable::load(&format!("{}/rouge_talent.json", data_dir))
+                .map_err(|e| anyhow::anyhow!("Failed to load rouge_talent.json: {}", e))?;
+        let rouge_talent_branch = rouge_talent_branch::RougeTalentBranchTable::load(&format!(
+            "{}/rouge_talent_branch.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load rouge_talent_branch.json: {}", e))?;
+        let rouge_talk = rouge_talk::RougeTalkTable::load(&format!("{}/rouge_talk.json", data_dir))
+            .map_err(|e| anyhow::anyhow!("Failed to load rouge_talk.json: {}", e))?;
+        let rouge_unlock_desc = rouge_unlock_desc::RougeUnlockDescTable::load(&format!(
+            "{}/rouge_unlock_desc.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load rouge_unlock_desc.json: {}", e))?;
+        let rouge_unlock_skills = rouge_unlock_skills::RougeUnlockSkillsTable::load(&format!(
+            "{}/rouge_unlock_skills.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load rouge_unlock_skills.json: {}", e))?;
+        let rouge_write_desc = rouge_write_desc::RougeWriteDescTable::load(&format!(
+            "{}/rouge_write_desc.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load rouge_write_desc.json: {}", e))?;
+        let rule = rule::RuleTable::load(&format!("{}/rule.json", data_dir))
+            .map_err(|e| anyhow::anyhow!("Failed to load rule.json: {}", e))?;
         let same_currency_exchange = same_currency_exchange::SameCurrencyExchangeTable::load(
-            &format!("{}/same_currency_exchange.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load same_currency_exchange.json: {}", e))?;
-        let scene_switch = scene_switch::SceneSwitchTable::load(
-            &format!("{}/scene_switch.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load scene_switch.json: {}", e))?;
-        let scene_ui = scene_ui::SceneUiTable::load(
-            &format!("{}/scene_ui.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load scene_ui.json: {}", e))?;
-        let sign_in_addup_bonus = sign_in_addup_bonus::SignInAddupBonusTable::load(
-            &format!("{}/sign_in_addup_bonus.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load sign_in_addup_bonus.json: {}", e))?;
-        let sign_in_bonus = sign_in_bonus::SignInBonusTable::load(
-            &format!("{}/sign_in_bonus.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load sign_in_bonus.json: {}", e))?;
+            &format!("{}/same_currency_exchange.json", data_dir),
+        )
+        .map_err(|e| anyhow::anyhow!("Failed to load same_currency_exchange.json: {}", e))?;
+        let scene_switch =
+            scene_switch::SceneSwitchTable::load(&format!("{}/scene_switch.json", data_dir))
+                .map_err(|e| anyhow::anyhow!("Failed to load scene_switch.json: {}", e))?;
+        let scene_ui = scene_ui::SceneUiTable::load(&format!("{}/scene_ui.json", data_dir))
+            .map_err(|e| anyhow::anyhow!("Failed to load scene_ui.json: {}", e))?;
+        let sign_in_addup_bonus = sign_in_addup_bonus::SignInAddupBonusTable::load(&format!(
+            "{}/sign_in_addup_bonus.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load sign_in_addup_bonus.json: {}", e))?;
+        let sign_in_bonus =
+            sign_in_bonus::SignInBonusTable::load(&format!("{}/sign_in_bonus.json", data_dir))
+                .map_err(|e| anyhow::anyhow!("Failed to load sign_in_bonus.json: {}", e))?;
         let sign_in_lifetime_bonus = sign_in_lifetime_bonus::SignInLifetimeBonusTable::load(
-            &format!("{}/sign_in_lifetime_bonus.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load sign_in_lifetime_bonus.json: {}", e))?;
-        let skill = skill::SkillTable::load(
-            &format!("{}/skill.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load skill.json: {}", e))?;
-        let skill_behavior = skill_behavior::SkillBehaviorTable::load(
-            &format!("{}/skill_behavior.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load skill_behavior.json: {}", e))?;
+            &format!("{}/sign_in_lifetime_bonus.json", data_dir),
+        )
+        .map_err(|e| anyhow::anyhow!("Failed to load sign_in_lifetime_bonus.json: {}", e))?;
+        let skill = skill::SkillTable::load(&format!("{}/skill.json", data_dir))
+            .map_err(|e| anyhow::anyhow!("Failed to load skill.json: {}", e))?;
+        let skill_behavior =
+            skill_behavior::SkillBehaviorTable::load(&format!("{}/skill_behavior.json", data_dir))
+                .map_err(|e| anyhow::anyhow!("Failed to load skill_behavior.json: {}", e))?;
         let skill_behavior_condition = skill_behavior_condition::SkillBehaviorConditionTable::load(
-            &format!("{}/skill_behavior_condition.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load skill_behavior_condition.json: {}", e))?;
-        let skill_buff = skill_buff::SkillBuffTable::load(
-            &format!("{}/skill_buff.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load skill_buff.json: {}", e))?;
-        let skill_bufftype = skill_bufftype::SkillBufftypeTable::load(
-            &format!("{}/skill_bufftype.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load skill_bufftype.json: {}", e))?;
-        let skill_effect = skill_effect::SkillEffectTable::load(
-            &format!("{}/skill_effect.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load skill_effect.json: {}", e))?;
-        let skill_ex_level = skill_ex_level::SkillExLevelTable::load(
-            &format!("{}/skill_ex_level.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load skill_ex_level.json: {}", e))?;
-        let skill_next = skill_next::SkillNextTable::load(
-            &format!("{}/skill_next.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load skill_next.json: {}", e))?;
-        let skill_passive_level = skill_passive_level::SkillPassiveLevelTable::load(
-            &format!("{}/skill_passive_level.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load skill_passive_level.json: {}", e))?;
-        let skin = skin::SkinTable::load(
-            &format!("{}/skin.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load skin.json: {}", e))?;
-        let store = store::StoreTable::load(
-            &format!("{}/store.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load store.json: {}", e))?;
-        let store_charge_goods = store_charge_goods::StoreChargeGoodsTable::load(
-            &format!("{}/store_charge_goods.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load store_charge_goods.json: {}", e))?;
+            &format!("{}/skill_behavior_condition.json", data_dir),
+        )
+        .map_err(|e| anyhow::anyhow!("Failed to load skill_behavior_condition.json: {}", e))?;
+        let skill_buff = skill_buff::SkillBuffTable::load(&format!("{}/skill_buff.json", data_dir))
+            .map_err(|e| anyhow::anyhow!("Failed to load skill_buff.json: {}", e))?;
+        let skill_bufftype =
+            skill_bufftype::SkillBufftypeTable::load(&format!("{}/skill_bufftype.json", data_dir))
+                .map_err(|e| anyhow::anyhow!("Failed to load skill_bufftype.json: {}", e))?;
+        let skill_effect =
+            skill_effect::SkillEffectTable::load(&format!("{}/skill_effect.json", data_dir))
+                .map_err(|e| anyhow::anyhow!("Failed to load skill_effect.json: {}", e))?;
+        let skill_energy =
+            skill_energy::SkillEnergyTable::load(&format!("{}/skill_energy.json", data_dir))
+                .map_err(|e| anyhow::anyhow!("Failed to load skill_energy.json: {}", e))?;
+        let skill_ex_level =
+            skill_ex_level::SkillExLevelTable::load(&format!("{}/skill_ex_level.json", data_dir))
+                .map_err(|e| anyhow::anyhow!("Failed to load skill_ex_level.json: {}", e))?;
+        let skill_next = skill_next::SkillNextTable::load(&format!("{}/skill_next.json", data_dir))
+            .map_err(|e| anyhow::anyhow!("Failed to load skill_next.json: {}", e))?;
+        let skill_passive_level = skill_passive_level::SkillPassiveLevelTable::load(&format!(
+            "{}/skill_passive_level.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load skill_passive_level.json: {}", e))?;
+        let skill_target_type_define = skill_target_type_define::SkillTargetTypeDefineTable::load(
+            &format!("{}/skill_target_type_define.json", data_dir),
+        )
+        .map_err(|e| anyhow::anyhow!("Failed to load skill_target_type_define.json: {}", e))?;
+        let skin = skin::SkinTable::load(&format!("{}/skin.json", data_dir))
+            .map_err(|e| anyhow::anyhow!("Failed to load skin.json: {}", e))?;
+        let store = store::StoreTable::load(&format!("{}/store.json", data_dir))
+            .map_err(|e| anyhow::anyhow!("Failed to load store.json: {}", e))?;
+        let store_charge_goods = store_charge_goods::StoreChargeGoodsTable::load(&format!(
+            "{}/store_charge_goods.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load store_charge_goods.json: {}", e))?;
         let store_charge_optional = store_charge_optional::StoreChargeOptionalTable::load(
-            &format!("{}/store_charge_optional.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load store_charge_optional.json: {}", e))?;
-        let store_goods = store_goods::StoreGoodsTable::load(
-            &format!("{}/store_goods.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load store_goods.json: {}", e))?;
-        let store_recommend = store_recommend::StoreRecommendTable::load(
-            &format!("{}/store_recommend.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load store_recommend.json: {}", e))?;
-        let summon = summon::SummonTable::load(
-            &format!("{}/summon.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load summon.json: {}", e))?;
-        let summon_pool = summon_pool::SummonPoolTable::load(
-            &format!("{}/summon_pool.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load summon_pool.json: {}", e))?;
-        let summon_pool_package = summon_pool_package::SummonPoolPackageTable::load(
-            &format!("{}/summon_pool_package.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load summon_pool_package.json: {}", e))?;
-        let summoned = summoned::SummonedTable::load(
-            &format!("{}/summoned.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load summoned.json: {}", e))?;
+            &format!("{}/store_charge_optional.json", data_dir),
+        )
+        .map_err(|e| anyhow::anyhow!("Failed to load store_charge_optional.json: {}", e))?;
+        let store_goods =
+            store_goods::StoreGoodsTable::load(&format!("{}/store_goods.json", data_dir))
+                .map_err(|e| anyhow::anyhow!("Failed to load store_goods.json: {}", e))?;
+        let store_recommend = store_recommend::StoreRecommendTable::load(&format!(
+            "{}/store_recommend.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load store_recommend.json: {}", e))?;
+        let summon = summon::SummonTable::load(&format!("{}/summon.json", data_dir))
+            .map_err(|e| anyhow::anyhow!("Failed to load summon.json: {}", e))?;
+        let summon_pool =
+            summon_pool::SummonPoolTable::load(&format!("{}/summon_pool.json", data_dir))
+                .map_err(|e| anyhow::anyhow!("Failed to load summon_pool.json: {}", e))?;
+        let summon_pool_package = summon_pool_package::SummonPoolPackageTable::load(&format!(
+            "{}/summon_pool_package.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load summon_pool_package.json: {}", e))?;
+        let summoned = summoned::SummonedTable::load(&format!("{}/summoned.json", data_dir))
+            .map_err(|e| anyhow::anyhow!("Failed to load summoned.json: {}", e))?;
         let survival_hardness_mod = survival_hardness_mod::SurvivalHardnessModTable::load(
-            &format!("{}/survival_hardness_mod.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load survival_hardness_mod.json: {}", e))?;
-        let survival_reward_shop = survival_reward_shop::SurvivalRewardShopTable::load(
-            &format!("{}/survival_reward_shop.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load survival_reward_shop.json: {}", e))?;
-        let survival_role = survival_role::SurvivalRoleTable::load(
-            &format!("{}/survival_role.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load survival_role.json: {}", e))?;
-        let talent_cube_attr = talent_cube_attr::TalentCubeAttrTable::load(
-            &format!("{}/talent_cube_attr.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load talent_cube_attr.json: {}", e))?;
-        let talent_mould = talent_mould::TalentMouldTable::load(
-            &format!("{}/talent_mould.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load talent_mould.json: {}", e))?;
-        let talent_scheme = talent_scheme::TalentSchemeTable::load(
-            &format!("{}/talent_scheme.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load talent_scheme.json: {}", e))?;
-        let talent_style = talent_style::TalentStyleTable::load(
-            &format!("{}/talent_style.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load talent_style.json: {}", e))?;
-        let talent_style_cost = talent_style_cost::TalentStyleCostTable::load(
-            &format!("{}/talent_style_cost.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load talent_style_cost.json: {}", e))?;
-        let task_achievement = task_achievement::TaskAchievementTable::load(
-            &format!("{}/task_achievement.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load task_achievement.json: {}", e))?;
-        let task_activity_bonus = task_activity_bonus::TaskActivityBonusTable::load(
-            &format!("{}/task_activity_bonus.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load task_activity_bonus.json: {}", e))?;
-        let task_activity_show = task_activity_show::TaskActivityShowTable::load(
-            &format!("{}/task_activity_show.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load task_activity_show.json: {}", e))?;
-        let task_daily = task_daily::TaskDailyTable::load(
-            &format!("{}/task_daily.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load task_daily.json: {}", e))?;
-        let task_guide = task_guide::TaskGuideTable::load(
-            &format!("{}/task_guide.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load task_guide.json: {}", e))?;
-        let task_room = task_room::TaskRoomTable::load(
-            &format!("{}/task_room.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load task_room.json: {}", e))?;
-        let task_season = task_season::TaskSeasonTable::load(
-            &format!("{}/task_season.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load task_season.json: {}", e))?;
-        let task_type = task_type::TaskTypeTable::load(
-            &format!("{}/task_type.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load task_type.json: {}", e))?;
-        let task_weekly = task_weekly::TaskWeeklyTable::load(
-            &format!("{}/task_weekly.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load task_weekly.json: {}", e))?;
-        let task_weekwalk = task_weekwalk::TaskWeekwalkTable::load(
-            &format!("{}/task_weekwalk.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load task_weekwalk.json: {}", e))?;
-        let teaching = teaching::TeachingTable::load(
-            &format!("{}/teaching.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load teaching.json: {}", e))?;
-        let teaching_card = teaching_card::TeachingCardTable::load(
-            &format!("{}/teaching_card.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load teaching_card.json: {}", e))?;
-        let teaching_episode = teaching_episode::TeachingEpisodeTable::load(
-            &format!("{}/teaching_episode.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load teaching_episode.json: {}", e))?;
-        let teaching_summon = teaching_summon::TeachingSummonTable::load(
-            &format!("{}/teaching_summon.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load teaching_summon.json: {}", e))?;
-        let test_server_task = test_server_task::TestServerTaskTable::load(
-            &format!("{}/test_server_task.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load test_server_task.json: {}", e))?;
-        let toughnessskill = toughnessskill::ToughnessskillTable::load(
-            &format!("{}/toughnessskill.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load toughnessskill.json: {}", e))?;
+            &format!("{}/survival_hardness_mod.json", data_dir),
+        )
+        .map_err(|e| anyhow::anyhow!("Failed to load survival_hardness_mod.json: {}", e))?;
+        let survival_reward_shop = survival_reward_shop::SurvivalRewardShopTable::load(&format!(
+            "{}/survival_reward_shop.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load survival_reward_shop.json: {}", e))?;
+        let survival_role =
+            survival_role::SurvivalRoleTable::load(&format!("{}/survival_role.json", data_dir))
+                .map_err(|e| anyhow::anyhow!("Failed to load survival_role.json: {}", e))?;
+        let talent_cube_attr = talent_cube_attr::TalentCubeAttrTable::load(&format!(
+            "{}/talent_cube_attr.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load talent_cube_attr.json: {}", e))?;
+        let talent_mould =
+            talent_mould::TalentMouldTable::load(&format!("{}/talent_mould.json", data_dir))
+                .map_err(|e| anyhow::anyhow!("Failed to load talent_mould.json: {}", e))?;
+        let talent_scheme =
+            talent_scheme::TalentSchemeTable::load(&format!("{}/talent_scheme.json", data_dir))
+                .map_err(|e| anyhow::anyhow!("Failed to load talent_scheme.json: {}", e))?;
+        let talent_style =
+            talent_style::TalentStyleTable::load(&format!("{}/talent_style.json", data_dir))
+                .map_err(|e| anyhow::anyhow!("Failed to load talent_style.json: {}", e))?;
+        let talent_style_cost = talent_style_cost::TalentStyleCostTable::load(&format!(
+            "{}/talent_style_cost.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load talent_style_cost.json: {}", e))?;
+        let task_achievement = task_achievement::TaskAchievementTable::load(&format!(
+            "{}/task_achievement.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load task_achievement.json: {}", e))?;
+        let task_activity_bonus = task_activity_bonus::TaskActivityBonusTable::load(&format!(
+            "{}/task_activity_bonus.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load task_activity_bonus.json: {}", e))?;
+        let task_activity_show = task_activity_show::TaskActivityShowTable::load(&format!(
+            "{}/task_activity_show.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load task_activity_show.json: {}", e))?;
+        let task_daily = task_daily::TaskDailyTable::load(&format!("{}/task_daily.json", data_dir))
+            .map_err(|e| anyhow::anyhow!("Failed to load task_daily.json: {}", e))?;
+        let task_explore =
+            task_explore::TaskExploreTable::load(&format!("{}/task_explore.json", data_dir))
+                .map_err(|e| anyhow::anyhow!("Failed to load task_explore.json: {}", e))?;
+        let task_guide = task_guide::TaskGuideTable::load(&format!("{}/task_guide.json", data_dir))
+            .map_err(|e| anyhow::anyhow!("Failed to load task_guide.json: {}", e))?;
+        let task_room = task_room::TaskRoomTable::load(&format!("{}/task_room.json", data_dir))
+            .map_err(|e| anyhow::anyhow!("Failed to load task_room.json: {}", e))?;
+        let task_season =
+            task_season::TaskSeasonTable::load(&format!("{}/task_season.json", data_dir))
+                .map_err(|e| anyhow::anyhow!("Failed to load task_season.json: {}", e))?;
+        let task_type = task_type::TaskTypeTable::load(&format!("{}/task_type.json", data_dir))
+            .map_err(|e| anyhow::anyhow!("Failed to load task_type.json: {}", e))?;
+        let task_weekly =
+            task_weekly::TaskWeeklyTable::load(&format!("{}/task_weekly.json", data_dir))
+                .map_err(|e| anyhow::anyhow!("Failed to load task_weekly.json: {}", e))?;
+        let task_weekwalk =
+            task_weekwalk::TaskWeekwalkTable::load(&format!("{}/task_weekwalk.json", data_dir))
+                .map_err(|e| anyhow::anyhow!("Failed to load task_weekwalk.json: {}", e))?;
+        let task_weekwalk_ver2 = task_weekwalk_ver2::TaskWeekwalkVer2Table::load(
+            &format!("{}/task_weekwalk_ver2.json",data_dir))?;
+        let teaching = teaching::TeachingTable::load(&format!("{}/teaching.json", data_dir))
+            .map_err(|e| anyhow::anyhow!("Failed to load teaching.json: {}", e))?;
+        let teaching_card =
+            teaching_card::TeachingCardTable::load(&format!("{}/teaching_card.json", data_dir))
+                .map_err(|e| anyhow::anyhow!("Failed to load teaching_card.json: {}", e))?;
+        let teaching_episode = teaching_episode::TeachingEpisodeTable::load(&format!(
+            "{}/teaching_episode.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load teaching_episode.json: {}", e))?;
+        let teaching_summon = teaching_summon::TeachingSummonTable::load(&format!(
+            "{}/teaching_summon.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load teaching_summon.json: {}", e))?;
+        let test_server_task = test_server_task::TestServerTaskTable::load(&format!(
+            "{}/test_server_task.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load test_server_task.json: {}", e))?;
+        let toughnessskill =
+            toughnessskill::ToughnessskillTable::load(&format!("{}/toughnessskill.json", data_dir))
+                .map_err(|e| anyhow::anyhow!("Failed to load toughnessskill.json: {}", e))?;
         let tower_assist_attribute = tower_assist_attribute::TowerAssistAttributeTable::load(
-            &format!("{}/tower_assist_attribute.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load tower_assist_attribute.json: {}", e))?;
-        let tower_assist_boss = tower_assist_boss::TowerAssistBossTable::load(
-            &format!("{}/tower_assist_boss.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load tower_assist_boss.json: {}", e))?;
+            &format!("{}/tower_assist_attribute.json", data_dir),
+        )
+        .map_err(|e| anyhow::anyhow!("Failed to load tower_assist_attribute.json: {}", e))?;
+        let tower_assist_boss = tower_assist_boss::TowerAssistBossTable::load(&format!(
+            "{}/tower_assist_boss.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load tower_assist_boss.json: {}", e))?;
         let tower_assist_boss_change = tower_assist_boss_change::TowerAssistBossChangeTable::load(
-            &format!("{}/tower_assist_boss_change.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load tower_assist_boss_change.json: {}", e))?;
-        let tower_assist_develop = tower_assist_develop::TowerAssistDevelopTable::load(
-            &format!("{}/tower_assist_develop.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load tower_assist_develop.json: {}", e))?;
-        let tower_assist_talent = tower_assist_talent::TowerAssistTalentTable::load(
-            &format!("{}/tower_assist_talent.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load tower_assist_talent.json: {}", e))?;
-        let tower_boss = tower_boss::TowerBossTable::load(
-            &format!("{}/tower_boss.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load tower_boss.json: {}", e))?;
-        let tower_boss_episode = tower_boss_episode::TowerBossEpisodeTable::load(
-            &format!("{}/tower_boss_episode.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load tower_boss_episode.json: {}", e))?;
-        let tower_boss_teach = tower_boss_teach::TowerBossTeachTable::load(
-            &format!("{}/tower_boss_teach.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load tower_boss_teach.json: {}", e))?;
-        let tower_boss_time = tower_boss_time::TowerBossTimeTable::load(
-            &format!("{}/tower_boss_time.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load tower_boss_time.json: {}", e))?;
-        let tower_compose_boss_lv = tower_compose_boss_lv::TowerComposeBossLvTable::load(
-            &format!("{}/tower_compose_boss_lv.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load tower_compose_boss_lv.json: {}", e))?;
-        let tower_compose_const = tower_compose_const::TowerComposeConstTable::load(
-            &format!("{}/tower_compose_const.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load tower_compose_const.json: {}", e))?;
-        let tower_compose_extra = tower_compose_extra::TowerComposeExtraTable::load(
-            &format!("{}/tower_compose_extra.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load tower_compose_extra.json: {}", e))?;
-        let tower_compose_point_level = tower_compose_point_level::TowerComposePointLevelTable::load(
-            &format!("{}/tower_compose_point_level.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load tower_compose_point_level.json: {}", e))?;
-        let tower_compose_point_round = tower_compose_point_round::TowerComposePointRoundTable::load(
-            &format!("{}/tower_compose_point_round.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load tower_compose_point_round.json: {}", e))?;
+            &format!("{}/tower_assist_boss_change.json", data_dir),
+        )
+        .map_err(|e| anyhow::anyhow!("Failed to load tower_assist_boss_change.json: {}", e))?;
+        let tower_assist_develop = tower_assist_develop::TowerAssistDevelopTable::load(&format!(
+            "{}/tower_assist_develop.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load tower_assist_develop.json: {}", e))?;
+        let tower_assist_talent = tower_assist_talent::TowerAssistTalentTable::load(&format!(
+            "{}/tower_assist_talent.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load tower_assist_talent.json: {}", e))?;
+        let tower_boss = tower_boss::TowerBossTable::load(&format!("{}/tower_boss.json", data_dir))
+            .map_err(|e| anyhow::anyhow!("Failed to load tower_boss.json: {}", e))?;
+        let tower_boss_episode = tower_boss_episode::TowerBossEpisodeTable::load(&format!(
+            "{}/tower_boss_episode.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load tower_boss_episode.json: {}", e))?;
+        let tower_boss_teach = tower_boss_teach::TowerBossTeachTable::load(&format!(
+            "{}/tower_boss_teach.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load tower_boss_teach.json: {}", e))?;
+        let tower_boss_time = tower_boss_time::TowerBossTimeTable::load(&format!(
+            "{}/tower_boss_time.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load tower_boss_time.json: {}", e))?;
         let tower_compose_episode = tower_compose_episode::TowerComposeEpisodeTable::load(
-            &format!("{}/tower_compose_episode.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load tower_compose_episode.json: {}", e))?;
-        let tower_compose_mod = tower_compose_mod::TowerComposeModTable::load(
-            &format!("{}/tower_compose_mod.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load tower_compose_mod.json: {}", e))?;
+            &format!("{}/tower_compose_episode.json", data_dir),
+        )
+        .map_err(|e| anyhow::anyhow!("Failed to load tower_compose_episode.json: {}", e))?;
+        let tower_compose_mod = tower_compose_mod::TowerComposeModTable::load(&format!(
+            "{}/tower_compose_mod.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load tower_compose_mod.json: {}", e))?;
         let tower_compose_research = tower_compose_research::TowerComposeResearchTable::load(
-            &format!("{}/tower_compose_research.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load tower_compose_research.json: {}", e))?;
+            &format!("{}/tower_compose_research.json", data_dir),
+        )
+        .map_err(|e| anyhow::anyhow!("Failed to load tower_compose_research.json: {}", e))?;
         let tower_compose_support = tower_compose_support::TowerComposeSupportTable::load(
-            &format!("{}/tower_compose_support.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load tower_compose_support.json: {}", e))?;
-        let tower_compose_task = tower_compose_task::TowerComposeTaskTable::load(
-            &format!("{}/tower_compose_task.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load tower_compose_task.json: {}", e))?;
-        let tower_compose_theme = tower_compose_theme::TowerComposeThemeTable::load(
-            &format!("{}/tower_compose_theme.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load tower_compose_theme.json: {}", e))?;
-        let tower_const = tower_const::TowerConstTable::load(
-            &format!("{}/tower_const.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load tower_const.json: {}", e))?;
-        let tower_hero_trial = tower_hero_trial::TowerHeroTrialTable::load(
-            &format!("{}/tower_hero_trial.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load tower_hero_trial.json: {}", e))?;
+            &format!("{}/tower_compose_support.json", data_dir),
+        )
+        .map_err(|e| anyhow::anyhow!("Failed to load tower_compose_support.json: {}", e))?;
+        let tower_compose_theme = tower_compose_theme::TowerComposeThemeTable::load(&format!(
+            "{}/tower_compose_theme.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load tower_compose_theme.json: {}", e))?;
+        let tower_const =
+            tower_const::TowerConstTable::load(&format!("{}/tower_const.json", data_dir))
+                .map_err(|e| anyhow::anyhow!("Failed to load tower_const.json: {}", e))?;
+        let tower_hero_trial = tower_hero_trial::TowerHeroTrialTable::load(&format!(
+            "{}/tower_hero_trial.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load tower_hero_trial.json: {}", e))?;
         let tower_limited_episode = tower_limited_episode::TowerLimitedEpisodeTable::load(
-            &format!("{}/tower_limited_episode.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load tower_limited_episode.json: {}", e))?;
-        let tower_limited_time = tower_limited_time::TowerLimitedTimeTable::load(
-            &format!("{}/tower_limited_time.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load tower_limited_time.json: {}", e))?;
-        let tower_mop_up = tower_mop_up::TowerMopUpTable::load(
-            &format!("{}/tower_mop_up.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load tower_mop_up.json: {}", e))?;
+            &format!("{}/tower_limited_episode.json", data_dir),
+        )
+        .map_err(|e| anyhow::anyhow!("Failed to load tower_limited_episode.json: {}", e))?;
+        let tower_limited_time = tower_limited_time::TowerLimitedTimeTable::load(&format!(
+            "{}/tower_limited_time.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load tower_limited_time.json: {}", e))?;
+        let tower_mop_up =
+            tower_mop_up::TowerMopUpTable::load(&format!("{}/tower_mop_up.json", data_dir))
+                .map_err(|e| anyhow::anyhow!("Failed to load tower_mop_up.json: {}", e))?;
         let tower_permanent_episode = tower_permanent_episode::TowerPermanentEpisodeTable::load(
-            &format!("{}/tower_permanent_episode.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load tower_permanent_episode.json: {}", e))?;
-        let tower_permanent_time = tower_permanent_time::TowerPermanentTimeTable::load(
-            &format!("{}/tower_permanent_time.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load tower_permanent_time.json: {}", e))?;
-        let tower_score_to_star = tower_score_to_star::TowerScoreToStarTable::load(
-            &format!("{}/tower_score_to_star.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load tower_score_to_star.json: {}", e))?;
-        let tower_talent_plan = tower_talent_plan::TowerTalentPlanTable::load(
-            &format!("{}/tower_talent_plan.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load tower_talent_plan.json: {}", e))?;
-        let tower_task = tower_task::TowerTaskTable::load(
-            &format!("{}/tower_task.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load tower_task.json: {}", e))?;
-        let trade_level = trade_level::TradeLevelTable::load(
-            &format!("{}/trade_level.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load trade_level.json: {}", e))?;
-        let trade_level_unlock = trade_level_unlock::TradeLevelUnlockTable::load(
-            &format!("{}/trade_level_unlock.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load trade_level_unlock.json: {}", e))?;
-        let trade_support_bonus = trade_support_bonus::TradeSupportBonusTable::load(
-            &format!("{}/trade_support_bonus.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load trade_support_bonus.json: {}", e))?;
-        let trade_task = trade_task::TradeTaskTable::load(
-            &format!("{}/trade_task.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load trade_task.json: {}", e))?;
-        let trigger = trigger::TriggerTable::load(
-            &format!("{}/trigger.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load trigger.json: {}", e))?;
-        let trigger_action = trigger_action::TriggerActionTable::load(
-            &format!("{}/trigger_action.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load trigger_action.json: {}", e))?;
-        let turnback = turnback::TurnbackTable::load(
-            &format!("{}/turnback.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load turnback.json: {}", e))?;
-        let turnback_daily_bonus = turnback_daily_bonus::TurnbackDailyBonusTable::load(
-            &format!("{}/turnback_daily_bonus.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load turnback_daily_bonus.json: {}", e))?;
-        let turnback_drop = turnback_drop::TurnbackDropTable::load(
-            &format!("{}/turnback_drop.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load turnback_drop.json: {}", e))?;
-        let turnback_sign_in = turnback_sign_in::TurnbackSignInTable::load(
-            &format!("{}/turnback_sign_in.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load turnback_sign_in.json: {}", e))?;
-        let turnback_task = turnback_task::TurnbackTaskTable::load(
-            &format!("{}/turnback_task.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load turnback_task.json: {}", e))?;
-        let turnback_task_bonus = turnback_task_bonus::TurnbackTaskBonusTable::load(
-            &format!("{}/turnback_task_bonus.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load turnback_task_bonus.json: {}", e))?;
-        let udimo = udimo::UdimoTable::load(
-            &format!("{}/udimo.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load udimo.json: {}", e))?;
-        let udimo_background = udimo_background::UdimoBackgroundTable::load(
-            &format!("{}/udimo_background.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load udimo_background.json: {}", e))?;
-        let udimo_decoration = udimo_decoration::UdimoDecorationTable::load(
-            &format!("{}/udimo_decoration.json", data_dir)
-        ).map_err(|e| anyhow::anyhow!("Failed to load udimo_decoration.json: {}", e))?;
+            &format!("{}/tower_permanent_episode.json", data_dir),
+        )
+        .map_err(|e| anyhow::anyhow!("Failed to load tower_permanent_episode.json: {}", e))?;
+        let tower_permanent_time = tower_permanent_time::TowerPermanentTimeTable::load(&format!(
+            "{}/tower_permanent_time.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load tower_permanent_time.json: {}", e))?;
+        let tower_score_to_star = tower_score_to_star::TowerScoreToStarTable::load(&format!(
+            "{}/tower_score_to_star.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load tower_score_to_star.json: {}", e))?;
+        let tower_talent_plan = tower_talent_plan::TowerTalentPlanTable::load(&format!(
+            "{}/tower_talent_plan.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load tower_talent_plan.json: {}", e))?;
+        let tower_task = tower_task::TowerTaskTable::load(&format!("{}/tower_task.json", data_dir))
+            .map_err(|e| anyhow::anyhow!("Failed to load tower_task.json: {}", e))?;
+        let trade_level =
+            trade_level::TradeLevelTable::load(&format!("{}/trade_level.json", data_dir))
+                .map_err(|e| anyhow::anyhow!("Failed to load trade_level.json: {}", e))?;
+        let trade_level_unlock = trade_level_unlock::TradeLevelUnlockTable::load(&format!(
+            "{}/trade_level_unlock.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load trade_level_unlock.json: {}", e))?;
+        let trade_support_bonus = trade_support_bonus::TradeSupportBonusTable::load(&format!(
+            "{}/trade_support_bonus.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load trade_support_bonus.json: {}", e))?;
+        let trade_task = trade_task::TradeTaskTable::load(&format!("{}/trade_task.json", data_dir))
+            .map_err(|e| anyhow::anyhow!("Failed to load trade_task.json: {}", e))?;
+        let trigger = trigger::TriggerTable::load(&format!("{}/trigger.json", data_dir))
+            .map_err(|e| anyhow::anyhow!("Failed to load trigger.json: {}", e))?;
+        let trigger_action =
+            trigger_action::TriggerActionTable::load(&format!("{}/trigger_action.json", data_dir))
+                .map_err(|e| anyhow::anyhow!("Failed to load trigger_action.json: {}", e))?;
+        let turnback = turnback::TurnbackTable::load(&format!("{}/turnback.json", data_dir))
+            .map_err(|e| anyhow::anyhow!("Failed to load turnback.json: {}", e))?;
+        let turnback_daily_bonus = turnback_daily_bonus::TurnbackDailyBonusTable::load(&format!(
+            "{}/turnback_daily_bonus.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load turnback_daily_bonus.json: {}", e))?;
+        let turnback_drop =
+            turnback_drop::TurnbackDropTable::load(&format!("{}/turnback_drop.json", data_dir))
+                .map_err(|e| anyhow::anyhow!("Failed to load turnback_drop.json: {}", e))?;
+        let turnback_return_range = turnback_return_range::TurnbackReturnRangeTable::load(
+            &format!("{}/turnback_return_range.json", data_dir),
+        )
+        .map_err(|e| anyhow::anyhow!("Failed to load turnback_return_range.json: {}", e))?;
+        let turnback_return_reward = turnback_return_reward::TurnbackReturnRewardTable::load(
+            &format!("{}/turnback_return_reward.json", data_dir),
+        )
+        .map_err(|e| anyhow::anyhow!("Failed to load turnback_return_reward.json: {}", e))?;
+        let turnback_sign_in = turnback_sign_in::TurnbackSignInTable::load(&format!(
+            "{}/turnback_sign_in.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load turnback_sign_in.json: {}", e))?;
+        let turnback_task =
+            turnback_task::TurnbackTaskTable::load(&format!("{}/turnback_task.json", data_dir))
+                .map_err(|e| anyhow::anyhow!("Failed to load turnback_task.json: {}", e))?;
+        let turnback_task_bonus = turnback_task_bonus::TurnbackTaskBonusTable::load(&format!(
+            "{}/turnback_task_bonus.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load turnback_task_bonus.json: {}", e))?;
+        let udimo = udimo::UdimoTable::load(&format!("{}/udimo.json", data_dir))
+            .map_err(|e| anyhow::anyhow!("Failed to load udimo.json: {}", e))?;
+        let udimo_background = udimo_background::UdimoBackgroundTable::load(&format!(
+            "{}/udimo_background.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load udimo_background.json: {}", e))?;
+        let udimo_decoration = udimo_decoration::UdimoDecorationTable::load(&format!(
+            "{}/udimo_decoration.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load udimo_decoration.json: {}", e))?;
+        let weekwalk = weekwalk::WeekwalkTable::load(&format!("{}/weekwalk.json", data_dir))
+            .map_err(|e| anyhow::anyhow!("Failed to load weekwalk.json: {}", e))?;
+        let weekwalk_dialog = weekwalk_dialog::WeekwalkDialogTable::load(&format!(
+            "{}/weekwalk_dialog.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load weekwalk_dialog.json: {}", e))?;
+        let weekwalk_element = weekwalk_element::WeekwalkElementTable::load(&format!(
+            "{}/weekwalk_element.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load weekwalk_element.json: {}", e))?;
+        let weekwalk_scene =
+            weekwalk_scene::WeekwalkSceneTable::load(&format!("{}/weekwalk_scene.json", data_dir))
+                .map_err(|e| anyhow::anyhow!("Failed to load weekwalk_scene.json: {}", e))?;
+        let weekwalk_type =
+            weekwalk_type::WeekwalkTypeTable::load(&format!("{}/weekwalk_type.json", data_dir))
+                .map_err(|e| anyhow::anyhow!("Failed to load weekwalk_type.json: {}", e))?;
+        let weekwalk_ver2 =
+            weekwalk_ver2::WeekwalkVer2Table::load(&format!("{}/weekwalk_ver2.json", data_dir))
+                .map_err(|e| anyhow::anyhow!("Failed to load weekwalk_ver2.json: {}", e))?;
+        let weekwalk_ver2_cup = weekwalk_ver2_cup::WeekwalkVer2CupTable::load(&format!(
+            "{}/weekwalk_ver2_cup.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load weekwalk_ver2_cup.json: {}", e))?;
+        let weekwalk_ver2_element = weekwalk_ver2_element::WeekwalkVer2ElementTable::load(
+            &format!("{}/weekwalk_ver2_element.json", data_dir),
+        )
+        .map_err(|e| anyhow::anyhow!("Failed to load weekwalk_ver2_element.json: {}", e))?;
+        let weekwalk_ver2_skill = weekwalk_ver2_skill::WeekwalkVer2SkillTable::load(&format!(
+            "{}/weekwalk_ver2_skill.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load weekwalk_ver2_skill.json: {}", e))?;
+        let weekwalk_ver2_time = weekwalk_ver2_time::WeekwalkVer2TimeTable::load(&format!(
+            "{}/weekwalk_ver2_time.json",
+            data_dir
+        ))
+        .map_err(|e| anyhow::anyhow!("Failed to load weekwalk_ver2_time.json: {}", e))?;
 
+        let explore_map = crate::exploration::MapTable::load(data_dir, &explore_scene)?;
         Ok(Self {
             achievement,
             achievement_task,
@@ -2161,6 +3368,7 @@ impl GameDB {
             activity104_special,
             activity104_trial,
             activity106_task,
+            activity107,
             activity109_task,
             activity112_task,
             activity113_task,
@@ -2179,8 +3387,11 @@ impl GameDB {
             activity128_const,
             activity128_countboss,
             activity128_episode,
+            activity128_expand_bond,
+            activity128_gallery,
             activity128_level,
             activity128_rewards,
+            activity128_stage,
             activity128_task,
             activity130_task,
             activity131_task,
@@ -2285,6 +3496,7 @@ impl GameDB {
             activity218_control,
             activity218_dailydifficultly,
             activity218_milestone_bonus,
+            activity220_episode,
             activity220_task,
             activity221,
             activity221_ball,
@@ -2305,6 +3517,7 @@ impl GameDB {
             activity228,
             activity229_const,
             activity229_episode,
+            activity229_skill,
             activity229_task,
             activity233_bp,
             activity233_lv_bonus,
@@ -2315,6 +3528,8 @@ impl GameDB {
             activity240,
             activity240_backdate,
             activity240_task,
+            activity243_const,
+            activity243_episode,
             actvity186_like,
             actvity186_mini_game,
             actvity186_stage,
@@ -2387,6 +3602,9 @@ impl GameDB {
             equip_skill,
             equip_strengthen,
             equip_strengthen_cost,
+            explore_chest,
+            explore_item,
+            explore_scene,
             fairy_land_element,
             fairyland_puzzle,
             fairyland_puzzle_talk,
@@ -2401,6 +3619,7 @@ impl GameDB {
             fight_eziozhuangbei_icon,
             fight_jgz_const,
             fight_prompt,
+            fight_task,
             formula,
             friendless,
             guide,
@@ -2423,11 +3642,14 @@ impl GameDB {
             item,
             language_en,
             magic_circle,
+            magic_wqsz,
             manufacture_building,
             manufacture_building_level,
             manufacture_building_trade_level,
             manufacture_const,
             manufacture_item,
+            milestone,
+            milestone_bonus,
             monster,
             monster_group,
             monster_instance,
@@ -2454,11 +3676,16 @@ impl GameDB {
             production_line,
             production_line_level,
             push_box_task,
+            racing_gift,
+            racing_racer,
+            racing_reward,
             reddot,
             resistances_attribute,
             resistances_const,
             reward,
             reward_group,
+            rogue_collection,
+            rogue_collection_backpack,
             role_activity_task,
             room_block_color,
             room_building,
@@ -2471,12 +3698,100 @@ impl GameDB {
             room_skin,
             room_theme,
             rouge2_active_skill,
+            rouge2_attribute,
             rouge2_buff,
             rouge2_career,
+            rouge2_difficulty,
+            rouge2_formula,
+            rouge2_genius,
+            rouge2_genius_type,
             rouge2_material,
             rouge2_outside_const,
             rouge2_relics,
             rouge2_reward,
+            rouge2_shop_date,
+            rouge2_system,
+            rouge_active_skill,
+            rouge_attr,
+            rouge_badge,
+            rouge_choice,
+            rouge_choice_event,
+            rouge_collection_trammels,
+            rouge_collection_unlock,
+            rouge_const,
+            rouge_desc,
+            rouge_difficulty,
+            rouge_displace,
+            rouge_dlc3_const,
+            rouge_dlc_const,
+            rouge_drop,
+            rouge_drop_group,
+            rouge_effect,
+            rouge_enchant,
+            rouge_ending,
+            rouge_entrust,
+            rouge_entrust_desc,
+            rouge_episode_rule,
+            rouge_event,
+            rouge_event_type,
+            rouge_extra_desc,
+            rouge_fight_event,
+            rouge_genius,
+            rouge_genius_branch,
+            rouge_genius_branchlight,
+            rouge_genius_overview,
+            rouge_goods,
+            rouge_illustration_list,
+            rouge_interactive,
+            rouge_item_static_desc,
+            rouge_last_reward,
+            rouge_layer,
+            rouge_layer_difficulty,
+            rouge_layer_rule,
+            rouge_level,
+            rouge_limit,
+            rouge_limit_buff,
+            rouge_limit_group,
+            rouge_limit_unlock,
+            rouge_map_choice,
+            rouge_map_rule,
+            rouge_map_skill,
+            rouge_middle_layer,
+            rouge_monster_rule,
+            rouge_open,
+            rouge_outside_const,
+            rouge_path_select,
+            rouge_piece,
+            rouge_piece_position,
+            rouge_piece_select,
+            rouge_piece_talk,
+            rouge_quality,
+            rouge_random_event,
+            rouge_repair_shop,
+            rouge_repair_shop_price,
+            rouge_result,
+            rouge_reward,
+            rouge_reward_stage,
+            rouge_risk,
+            rouge_season,
+            rouge_shop_event,
+            rouge_short_voice,
+            rouge_short_voice_group,
+            rouge_spcollection_desc,
+            rouge_speaker,
+            rouge_special_trigger,
+            rouge_story_list,
+            rouge_style,
+            rouge_style_talent,
+            rouge_surprise_attack,
+            rouge_synthesis,
+            rouge_tag,
+            rouge_talent,
+            rouge_talent_branch,
+            rouge_talk,
+            rouge_unlock_desc,
+            rouge_unlock_skills,
+            rouge_write_desc,
             rule,
             same_currency_exchange,
             scene_switch,
@@ -2490,9 +3805,11 @@ impl GameDB {
             skill_buff,
             skill_bufftype,
             skill_effect,
+            skill_energy,
             skill_ex_level,
             skill_next,
             skill_passive_level,
+            skill_target_type_define,
             skin,
             store,
             store_charge_goods,
@@ -2515,12 +3832,14 @@ impl GameDB {
             task_activity_bonus,
             task_activity_show,
             task_daily,
+            task_explore,
             task_guide,
             task_room,
             task_season,
             task_type,
             task_weekly,
             task_weekwalk,
+            task_weekwalk_ver2,
             teaching,
             teaching_card,
             teaching_episode,
@@ -2536,16 +3855,10 @@ impl GameDB {
             tower_boss_episode,
             tower_boss_teach,
             tower_boss_time,
-            tower_compose_boss_lv,
-            tower_compose_const,
-            tower_compose_extra,
-            tower_compose_point_level,
-            tower_compose_point_round,
             tower_compose_episode,
             tower_compose_mod,
             tower_compose_research,
             tower_compose_support,
-            tower_compose_task,
             tower_compose_theme,
             tower_const,
             tower_hero_trial,
@@ -2566,20 +3879,31 @@ impl GameDB {
             turnback,
             turnback_daily_bonus,
             turnback_drop,
+            turnback_return_range,
+            turnback_return_reward,
             turnback_sign_in,
             turnback_task,
             turnback_task_bonus,
             udimo,
             udimo_background,
             udimo_decoration,
+            weekwalk,
+            weekwalk_dialog,
+            weekwalk_element,
+            weekwalk_scene,
+            weekwalk_type,
+            weekwalk_ver2,
+            weekwalk_ver2_cup,
+            weekwalk_ver2_element,
+            weekwalk_ver2_skill,
+            weekwalk_ver2_time,
+            explore_map,
         })
     }
 
     pub fn global() -> &'static GameDB {
         static DB: OnceLock<GameDB> = OnceLock::new();
-        DB.get_or_init(|| {
-            Self::load("data").expect("Failed to load game database")
-        })
+        DB.get_or_init(|| Self::load("data").expect("Failed to load game database"))
     }
 }
 
@@ -2591,19 +3915,24 @@ pub fn init(data_dir: &str) -> anyhow::Result<()> {
         return Ok(());
     }
 
-    let _guard = GAME_DATA_INIT.lock().unwrap_or_else(|error| error.into_inner());
+    let _guard = GAME_DATA_INIT
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
     if GAME_DATA.get().is_some() {
         return Ok(());
     }
 
     let db = GameDB::load(data_dir)?;
-    GAME_DATA.set(db)
+    GAME_DATA
+        .set(db)
         .map_err(|_| anyhow::anyhow!("Game data already initialized"))
 }
 
 #[inline]
 pub fn get() -> &'static GameDB {
-    GAME_DATA.get().expect("Game data not initialized. Call init() first.")
+    GAME_DATA
+        .get()
+        .expect("Game data not initialized. Call init() first.")
 }
 
 #[inline]

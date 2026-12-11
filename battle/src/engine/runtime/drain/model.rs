@@ -2,6 +2,7 @@ use super::*;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DrainError {
+    AiPreparation(String),
     Command(RuleExecutionError),
     Skill(SkillOpError),
     MissingBuffActOp(i32),
@@ -9,6 +10,7 @@ pub enum DrainError {
         opcode: Option<i32>,
         type_name: String,
     },
+    BuffActRule(crate::engine::skill::buff_act::BuffActRuleError),
     MissingAssistBoss,
     InvalidAssistBossSkill(i32),
     InsufficientAssistBossPower(i32),
@@ -25,7 +27,16 @@ pub enum DrainError {
     OperationLimitExceeded,
     RecursionLimitExceeded,
     MissingActiveSkillContext,
+    MissingRoundEndPaymentFrame,
+    MissingDelegatedPaymentCast,
     MissingReactionSide(i64),
+    MissingCardStateTeam(i64),
+}
+
+impl From<crate::engine::skill::buff_act::BuffActRuleError> for DrainError {
+    fn from(value: crate::engine::skill::buff_act::BuffActRuleError) -> Self {
+        Self::BuffActRule(value)
+    }
 }
 
 pub(super) fn required_buff_act_definition(
@@ -196,16 +207,24 @@ pub(super) fn queued_defeated_owner_card_cleanup(
     })
 }
 
-pub(super) fn queued_defeated_entity_halo_cleanup(
+pub(super) struct DefeatedEntityCleanup {
+    pub(super) halo: Option<QueuedOp>,
+    pub(super) array: Vec<QueuedOp>,
+}
+
+impl DefeatedEntityCleanup {
+    pub(super) fn around(self, death: QueuedOp) -> impl Iterator<Item = QueuedOp> {
+        self.halo.into_iter().chain([death]).chain(self.array)
+    }
+}
+
+pub(super) fn queued_defeated_entity_cleanup(
     managers: &BattleManagers,
     death: crate::engine::manager::hp::DeathTransition,
     parent_path: &[usize],
-) -> Option<QueuedOp> {
-    let commands = managers
-        .buff
-        .defeated_entity_halo_cleanup(death.target_uid, &managers.hp);
-    (!commands.is_empty()).then(|| QueuedOp {
-        op: RuleOp::Command(crate::engine::skill::rule::output::BattleCommand::BuffBatch(commands)),
+) -> DefeatedEntityCleanup {
+    let queued = |op| QueuedOp {
+        op,
         trigger: SkillOpTrigger::Event(BattleEvent::EntityDied(
             crate::engine::event::payload::EntityDiedEvent {
                 source_uid: death.source_uid,
@@ -220,7 +239,16 @@ pub(super) fn queued_defeated_entity_halo_cleanup(
         frame_owner: Some(FrameOwner::RoundPhase(RoundPhase::EntityBuffCleanup)),
         subscriber: None,
         caster_frame: None,
-    })
+    };
+    let commands = managers.buff.defeated_entity_halo_cleanup(death.target_uid, &managers.hp);
+    let halo = (!commands.is_empty()).then(|| queued(RuleOp::Command(
+        crate::engine::skill::rule::output::BattleCommand::BuffBatch(commands)
+    )));
+    let array = crate::engine::mechanic::array_lifetime::caster_defeated(managers, death.target_uid)
+        .into_iter()
+        .map(queued)
+        .collect();
+    DefeatedEntityCleanup { halo, array }
 }
 
 pub(super) fn queued_death_settlement(

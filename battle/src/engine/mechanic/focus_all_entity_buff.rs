@@ -58,20 +58,26 @@ pub(crate) fn execute(
 
     let mut candidates = Vec::new();
     let mut remaining = capacity - current;
-    for owner_uid in command.candidate_uids.iter().copied()
+    for owner_uid in command
+        .candidate_uids
+        .iter()
+        .copied()
         .filter(|uid| *uid != command.source_uid)
     {
-        for buff in managers.buff.active_for(owner_uid)
-            .filter(|buff| buff.buff_id == Some(command.buff_id))
+        for (buff_uid, amount) in managers
+            .buff
+            .effective_buff_instances(owner_uid, command.buff_id)
         {
-            let Some(buff_uid) = buff.uid else { continue };
-            let amount = buff.layer.unwrap_or_default().max(buff.count.unwrap_or_default()).max(1);
             let transfer = amount.min(remaining);
             candidates.push((owner_uid, buff_uid, amount, transfer));
             remaining -= transfer;
-            if remaining == 0 { break; }
+            if remaining == 0 {
+                break;
+            }
         }
-        if remaining == 0 { break; }
+        if remaining == 0 {
+            break;
+        }
     }
     if candidates.is_empty() {
         return Ok(None);
@@ -85,41 +91,44 @@ pub(crate) fn execute(
         for (owner_uid, buff_uid, amount, transfer) in &candidates {
             if transfer == amount {
                 changes.push(next.execute_buff(BuffCommand::Remove(BuffRemove {
-                    origin: command.origin, target_uid: *owner_uid,
+                    origin: command.origin,
+                    target_uid: *owner_uid,
                     selector: BuffRemoveSelector::Uid(*buff_uid),
                 }))?);
             } else {
                 changes.push(next.execute_buff(BuffCommand::Consume(BuffConsume {
-                    origin: command.origin, target_uid: *owner_uid,
-                    selector: BuffSelector::Uid(*buff_uid), amount: *transfer,
+                    origin: command.origin,
+                    target_uid: *owner_uid,
+                    selector: BuffSelector::Uid(*buff_uid),
+                    amount: *transfer,
                     depleted: DepletedBuff::Remove,
                 }))?);
             }
             for _ in 0..*transfer {
-            let reservation =
-                next.plan_buff(BuffCommand::ReserveChildUids(BuffChildUidReservation {
+                let reservation =
+                    next.plan_buff(BuffCommand::ReserveChildUids(BuffChildUidReservation {
+                        origin: command.origin,
+                        target_uid: command.target_uid,
+                        count: 1,
+                    }))?;
+                let planned_uids = reservation
+                    .planned_reservation_uids()
+                    .ok_or(FocusAllEntityBuffError::InvalidCommand)?;
+                let [reservation_uid] = planned_uids.as_slice() else {
+                    return Err(FocusAllEntityBuffError::InvalidCommand);
+                };
+                reservation_uids.push(*reservation_uid);
+                next.commit_buff(reservation);
+                let plan = next.plan_buff(BuffCommand::Accumulate(BuffGrant {
                     origin: command.origin,
+                    source_uid: command.source_uid,
                     target_uid: command.target_uid,
-                    count: 1,
+                    buff_id: command.buff_id,
+                    amount: None,
+                    occurrences: 1,
+                    child_uid_reservations: 0,
                 }))?;
-            let planned_uids = reservation
-                .planned_reservation_uids()
-                .ok_or(FocusAllEntityBuffError::InvalidCommand)?;
-            let [reservation_uid] = planned_uids.as_slice() else {
-                return Err(FocusAllEntityBuffError::InvalidCommand);
-            };
-            reservation_uids.push(*reservation_uid);
-            next.commit_buff(reservation);
-            let plan = next.plan_buff(BuffCommand::Accumulate(BuffGrant {
-                origin: command.origin,
-                source_uid: command.source_uid,
-                target_uid: command.target_uid,
-                buff_id: command.buff_id,
-                amount: None,
-                occurrences: 1,
-                child_uid_reservations: 0,
-            }))?;
-            changes.push(next.commit_buff(plan));
+                changes.push(next.commit_buff(plan));
             }
         }
         Ok::<_, FocusAllEntityBuffError>((changes, reservation_uids))
@@ -135,8 +144,6 @@ pub(crate) fn execute(
         .join("#");
     let donors = candidates
         .iter()
-        // The client animation deletes the donor's visual buff by UID. Do not
-        // send partially consumed donors there; their remaining layers stay visible.
         .filter(|(_, _, amount, transfer)| amount == transfer)
         .map(|(owner_uid, buff_uid, _, _)| format!("{owner_uid}:{buff_uid}"))
         .collect::<Vec<_>>()
@@ -341,30 +348,104 @@ mod tests {
     }
 
     #[test]
-    fn multi_layer_donor_transfers_layers_and_preserves_partial_remainder_at_capacity() {
+    fn multi_layer_donor_transfers_all_layers_without_reconnect() {
+        let mut managers = managers();
+        managers
+            .execute_buff(BuffCommand::Accumulate(BuffGrant {
+                origin: ORIGIN,
+                source_uid: -3,
+                target_uid: -1,
+                buff_id: 303901411,
+                amount: None,
+                occurrences: 1,
+                child_uid_reservations: 0,
+            }))
+            .unwrap();
+        assert_eq!(managers.buff.buff_id_amount(-1, 303901411), 2);
+
+        let result = execute(
+            &mut managers,
+            FocusAllEntityBuffCommand {
+                origin: ORIGIN,
+                source_uid: -3,
+                target_uid: -3,
+                buff_id: 303901411,
+                candidate_uids: vec![-1, -2],
+            },
+        )
+        .unwrap()
+        .unwrap();
+
+        assert_eq!(managers.buff.buff_id_amount(-1, 303901411), 0);
+        assert_eq!(managers.buff.buff_id_amount(-2, 303901411), 0);
+        assert_eq!(managers.buff.buff_id_amount(-3, 303901411), 4);
+        let (reserved, donors) = result
+            .marker
+            .reserve_str
+            .as_ref()
+            .unwrap()
+            .split_once(',')
+            .unwrap();
+        assert_eq!(reserved.split('#').count(), 3);
+        assert_eq!(donors, "-1:1039|-2:1040");
+    }
+
+    #[test]
+    fn multi_layer_donor_keeps_remainder_at_capacity() {
         let mut managers = managers();
         for _ in 0..2 {
-            managers.execute_buff(BuffCommand::Accumulate(BuffGrant {
-                origin: ORIGIN, source_uid: -3, target_uid: -1, buff_id: 303901411,
-                amount: None, occurrences: 1, child_uid_reservations: 0,
-            })).unwrap();
+            managers
+                .execute_buff(BuffCommand::Accumulate(BuffGrant {
+                    origin: ORIGIN,
+                    source_uid: -3,
+                    target_uid: -1,
+                    buff_id: 303901411,
+                    amount: None,
+                    occurrences: 1,
+                    child_uid_reservations: 0,
+                }))
+                .unwrap();
         }
         for _ in 0..9 {
-            managers.execute_buff(BuffCommand::Accumulate(BuffGrant {
-                origin: ORIGIN, source_uid: -3, target_uid: -3, buff_id: 303901411,
-                amount: None, occurrences: 1, child_uid_reservations: 0,
-            })).unwrap();
+            managers
+                .execute_buff(BuffCommand::Accumulate(BuffGrant {
+                    origin: ORIGIN,
+                    source_uid: -3,
+                    target_uid: -3,
+                    buff_id: 303901411,
+                    amount: None,
+                    occurrences: 1,
+                    child_uid_reservations: 0,
+                }))
+                .unwrap();
         }
-        assert_eq!(managers.buff.buff_id_amount(-1, 303901411), 3);
-        assert_eq!(managers.buff.buff_id_amount(-3, 303901411), 10);
-        let changes = execute(&mut managers, FocusAllEntityBuffCommand {
-            origin: ORIGIN, source_uid: -3, target_uid: -3, buff_id: 303901411,
-            candidate_uids: vec![-1, -2],
-        }).unwrap().unwrap();
+        let result = execute(
+            &mut managers,
+            FocusAllEntityBuffCommand {
+                origin: ORIGIN,
+                source_uid: -3,
+                target_uid: -3,
+                buff_id: 303901411,
+                candidate_uids: vec![-1, -2],
+            },
+        )
+        .unwrap()
+        .unwrap();
         assert_eq!(managers.buff.buff_id_amount(-1, 303901411), 1);
         assert_eq!(managers.buff.buff_id_amount(-2, 303901411), 1);
         assert_eq!(managers.buff.buff_id_amount(-3, 303901411), 12);
-        assert!(!changes.marker.reserve_str.unwrap().contains("-1:1039"));
+        let (reserved, donors) = result
+            .marker
+            .reserve_str
+            .as_ref()
+            .unwrap()
+            .split_once(',')
+            .unwrap();
+        assert_eq!(reserved.split('#').count(), 2);
+        assert!(
+            donors.is_empty(),
+            "a partially consumed donor must remain visible"
+        );
+        assert_eq!(result.buffs[0].change.refreshed[0].after.layer, Some(1));
     }
-
 }

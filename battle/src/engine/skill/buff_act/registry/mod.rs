@@ -25,11 +25,16 @@ pub struct RuntimeContext<'a> {
     pub determinism: &'a mut RoundDeterminism,
     pub subscriber: &'a BuffActSubscriber,
     pub event: Option<&'a BattleEvent>,
+    pub(crate) poison_cache: Option<&'a mut super::damage_over_time::PoisonCalculationCache>,
 }
 
 pub type RuntimeHandler = for<'a> fn(&mut RuntimeContext<'a>) -> Option<Vec<RuleOp>>;
 pub type ScopedRuntimeHandler =
     for<'a> fn(&mut RuntimeContext<'a>) -> Option<Vec<super::BuffActRuleOp>>;
+pub type FallibleScopedRuntimeHandler =
+    for<'a> fn(
+        &mut RuntimeContext<'a>,
+    ) -> Result<Vec<super::BuffActRuleOp>, super::BuffActRuleError>;
 pub type TransactionHandler = fn(&BattleManagers, &BattleEvent) -> Vec<(ActiveBuffFeature, RuleOp)>;
 
 pub struct SetupContext<'a> {
@@ -107,9 +112,11 @@ pub enum BuffActKind {
     AddPassiveSkillByLayer,
     AddSplitEmitterNum,
     AddSpTempCard,
+    AddSupportCard,
     AddToBuffEntity,
     AddToBuffEntity2,
     AddBuffAfterAttack,
+    AddBuffToSelf,
     AddToAttacker,
     AddToAttackTargets,
     AddToTarget,
@@ -123,12 +130,12 @@ pub enum BuffActKind {
     AttrSkillMultiple,
     AttrSkillSingle,
     AssassinateCreateAdditionalDamage,
+    AttrAsHalo,
     AttrByHeatScale,
     AttrFromEntity,
     AttrFromEntityNoLayer,
     AttrOnlyCalDamageAttack,
     AttrOnlyCalDamageAttackBigSkill,
-    UltimateAttr,
     AttrOnlyCalDamageBeAttacked,
     AttrOnlyCalDamageBeAttackedType,
     AttrOnlyCalDamageInExtra,
@@ -154,10 +161,11 @@ pub enum BuffActKind {
     SkillNoUseActPoint,
     BanLostLife,
     Bullet,
+    LockBulletCountDecr,
     Burn,
-    BurnRealHurtFix,
     ImmunityBurn,
     LockBurn,
+    BurnRealHurtFix,
     CardLimitAdd,
     CardLevelAdd,
     CardNotCalSize,
@@ -168,10 +176,8 @@ pub enum BuffActKind {
     ChangeRemoveBuffUseSkillParam,
     ContractCastChannel,
     NoneCastChannel,
-    ConsumeBuffAddBuffContinueChannel,
     ConsumeCurBuffAndAuraAddBuff,
-    ChangeEmitterSkill,
-    EmitterChangeDmgType,
+    ConsumeBuffAddBuffContinueChannel,
     ConsumeBuffContinueChannel,
     ControlTeamInjuryCountRound,
     CountContinueChannel,
@@ -180,6 +186,15 @@ pub enum BuffActKind {
     CreateHeroTempCards,
     AddTempEnchantCard,
     CreateTempSkill3Card,
+    AddSelfSkill3Card,
+    ConsumeBuffAddSelfSkill3Card,
+    RandomBuffByCasterDamage,
+    ColdSaturdayHurt,
+    ColdSaturdayPro,
+    SovereignCardGeneration,
+    SovereignCardUnlock,
+    SovereignCardCharge,
+    GuardBreakReward,
     CreateMaxHpAdditionalDamageAndRemove,
     CritRateAlter2,
     CritRateAlterByOtherBuff,
@@ -203,14 +218,14 @@ pub enum BuffActKind {
     Disarm,
     Dizzy,
     EmitterCardAllocateChange,
+    ChangeEmitterCardEnergyLimit,
     EmitterCareerChange,
+    ChangeEmitterSkill,
+    EmitterChangeDmgType,
     EmitterDamageUp,
-    EmitterExtraDamage,
-    TeamPerPowerAddBuff,
-    ToothFairyFantasy,
-    EmitterAttackNumLimitFixDamage,
-    RecordReplaceWqMagicCircle,
     EmitterEnergyAddBuff,
+    EmitterExtraDamage,
+    EmitterAttackNumLimitFixDamage,
     EmitterFixSubTargetsDamageReduceRate,
     EmitterNumChange,
     EmitterRendTarget,
@@ -219,12 +234,13 @@ pub enum BuffActKind {
     EzioBigSkill,
     EachChangeAttr,
     EachChangeAttrOneWay,
+    EachChangeAttrOneWayAfterAdd,
     ExPointAddByHit,
-    ExPointFix,
+    ExPointAdd,
     ExPointDel,
+    ExPointFix,
     ExPointCardMove,
     ExPointCantAdd,
-    PowerUnobtainable,
     ExSkillPointChange,
     ExPointMaxAdd,
     SpExPointMaxAdd,
@@ -236,6 +252,11 @@ pub enum BuffActKind {
     FixAttrTeamEnergyAndBuff,
     FixElectricUpgrade,
     FixedHurt,
+    FoundationCounter,
+    HedoneFixAttr,
+    HedoneHurtCounter,
+    HedoneCard,
+    FoundationShield,
     FixTempAttrByBuffLayer,
     MustCritAndFixTempAttr,
     Forbid,
@@ -252,6 +273,7 @@ pub enum BuffActKind {
     HealCritFix,
     HurtToProgress,
     Injury,
+    InjuryByLayer,
     InjuryBank,
     InjuryLogback,
     Immunity,
@@ -259,6 +281,12 @@ pub enum BuffActKind {
     InjuryAbsorb,
     AttrFixFromInjuryBank,
     AbsorbHurt,
+    RippleBalance,
+    RippleAccrual,
+    UltimateMoxieHeal,
+    TidalTempoSettlement,
+    MoxieMightField,
+    UltimateAttribute,
     LayerMasterHalo,
     LockHp,
     LostHpAddExtraBloodPoolValue,
@@ -279,11 +307,11 @@ pub enum BuffActKind {
     PowerMaxAdd,
     PaperCircleContinueChannel,
     Poison,
-    ExtraPoisonSettlement,
-    EnemyExitNumAddBuff,
+    ProbabilityAddBuff,
     PowerfulPoison,
     PowerfulPoisonRemoveDamage,
-    ProbabilityAddBuff,
+    ExtraPoisonSettlement,
+    EnemyExitNumAddBuff,
     LockPoison,
     PoisonSettleCanCrit,
     Provoke,
@@ -292,10 +320,14 @@ pub enum BuffActKind {
     Radiance,
     Rouge2AttrToRole,
     RedOrBlueCount,
+    CardAreaRedOrBlue,
+    RedOrBlueChangeTrigger,
+    ProtectTargetUseSkill,
     RealHarmFix,
     RealHarmSkillEffectFix,
     RealHurtFix,
     RealDamageKill,
+    RecordReplaceWqMagicCircle,
     Rebound,
     ReboundBasedOnDamage,
     Revive,
@@ -312,17 +344,23 @@ pub enum BuffActKind {
     SubBuff,
     Taunt,
     TeamImmunityTimes,
+    TeamPerPowerAddBuff,
     TeamExElectricTransConsumeValueAttr,
     TeamShareShield,
     RecordTeamExElectricTransConsumeValue,
     TargetingTag,
     TeammateInjuryCount,
+    ToothFairyFantasy,
     ToughnessOverflowRecord,
     ToughnessRecover,
     TransferAddExPoint,
     TransferEnergyBuff,
-    UseSkillTeamAddEmitterEnergy,
     UseSkillConsumeFromAddEmitterEnergy,
+    UseSkillByTarget,
+    ContinueChannel,
+    Dream,
+    ReDealCardExclude,
+    UseSkillTeamAddEmitterEnergy,
     UseSkillAttrFix,
     UseSkillLoseHpNotFixed,
     UseCardFixExPoint,
@@ -372,6 +410,7 @@ pub enum RuntimeFrameSource {
 pub enum SetupFrameScope {
     #[default]
     SubscriberFrame,
+    SideSubscriberFrame,
     MechanicFrame,
     RootMechanicFrame,
     IndependentStep,
@@ -428,11 +467,13 @@ pub struct BuffActRuntimeDefinition {
     pub marker: Option<RuntimeMarker>,
     pub handler: Option<RuntimeHandler>,
     pub scoped_handler: Option<ScopedRuntimeHandler>,
+    pub fallible_scoped_handler: Option<FallibleScopedRuntimeHandler>,
 }
 
 #[derive(Debug, Clone, Copy)]
 pub struct BuffActSetupDefinition {
     pub routes: &'static [(SetupStage, i32)],
+    pub side_subscriber_steps: &'static [(SetupStage, i32)],
     pub mechanic_steps: &'static [(SetupStage, i32)],
     pub root_mechanic_steps: &'static [(SetupStage, i32)],
     pub independent_steps: &'static [(SetupStage, i32, i32)],
@@ -461,15 +502,19 @@ pub enum BuffActInitialStateRule {
     ConduitCardSelection,
     ButterflyAllowedSkillKinds,
     ZeroInteger,
+    RippleCapacity,
     HeatScale,
     CurrentHpPermille,
     SourceAttackThreshold,
     SourceAttackAttribute,
+    SourceAttack,
+    FoundationCounter,
     FirstArgument,
     SecondArgument,
     StringCounter,
     GrantValue,
     LostHpToFakeHp,
+    HedoneEnergy,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -484,6 +529,7 @@ pub struct BuffActDefinition {
     pub raw_supports: Option<RawSupportsHandler>,
     pub parser: Option<FeatureParser>,
     pub references: FeatureReferences,
+    pub description_required: bool,
     pub completion_gap: Option<&'static str>,
     pub wire: Option<super::wire::BuffActWireDefinition>,
 }
@@ -513,6 +559,13 @@ impl BuffActDefinition {
     }
 
     pub fn setup_frame(&self, stage: SetupStage, priority: i32) -> (SetupFrameScope, i32) {
+        if self
+            .setup
+            .side_subscriber_steps
+            .contains(&(stage, priority))
+        {
+            return (SetupFrameScope::SideSubscriberFrame, 0);
+        }
         if self.setup.root_mechanic_steps.contains(&(stage, priority)) {
             return (SetupFrameScope::RootMechanicFrame, 0);
         }
@@ -530,7 +583,10 @@ impl BuffActDefinition {
     }
 
     fn destination(&self) -> Option<BuffActDestination> {
-        if self.runtime.handler.is_some() || self.runtime.scoped_handler.is_some() {
+        if self.runtime.handler.is_some()
+            || self.runtime.scoped_handler.is_some()
+            || self.runtime.fallible_scoped_handler.is_some()
+        {
             Some(BuffActDestination::Runtime)
         } else if self.transaction.handler.is_some() {
             Some(BuffActDestination::Transaction)
@@ -559,6 +615,7 @@ macro_rules! buff_act_definitions {
             $(, transactions: [$($transaction_events:expr),*])?
             $(, transaction_wire_markers: [$($transaction_wire_marker_events:expr),*])?
             $(, setup: [$($stage:ident($priority:expr)),*])?
+            $(, side_subscriber_setup: [$($side_subscriber_stage:ident($side_subscriber_priority:expr)),*])?
             $(, mechanic_setup: [$($mechanic_stage:ident($mechanic_priority:expr)),*])?
             $(, root_mechanic_setup: [$($root_mechanic_stage:ident($root_mechanic_priority:expr)),*])?
             $(, independent_setup: [$($independent_stage:ident($independent_priority:expr, $setup_order:expr)),*])?
@@ -576,6 +633,7 @@ macro_rules! buff_act_definitions {
             $(, runtime_marker: $marker_position:ident($marker_target:ident $(, $marker_effect_type:expr)?))?
             $(, runtime: $runtime:expr)?
             $(, scoped_runtime: $scoped_runtime:expr)?
+            $(, fallible_scoped_runtime: $fallible_scoped_runtime:expr)?
             $(, transaction: $transaction:expr)?
             $(, setup_handler: $setup_handler:expr)?
             $(, supports: $supports:expr)?
@@ -586,6 +644,7 @@ macro_rules! buff_act_definitions {
             $(, hp_loss_state: $hp_loss_state:expr)?
             $(, state_consumer: $state_consumer:expr)?
             $(, initial_state: $initial_state:ident)?
+            $(, description_required: $description_required:expr)?
             $(, completion_gap: $completion_gap:literal)?
             $(, wire: ($wire:expr))?
         );*
@@ -613,9 +672,11 @@ macro_rules! buff_act_definitions {
                     marker: buff_act_definitions!(@runtime_marker $($marker_position($marker_target $(, $marker_effect_type)?))?),
                     handler: buff_act_definitions!(@runtime $($runtime)?),
                     scoped_handler: buff_act_definitions!(@scoped_runtime $($scoped_runtime)?),
+                    fallible_scoped_handler: buff_act_definitions!(@fallible_scoped_runtime $($fallible_scoped_runtime)?),
                 },
                 setup: BuffActSetupDefinition {
                     routes: buff_act_definitions!(@setup [$($($stage($priority)),*)?]),
+                    side_subscriber_steps: &[$($((SetupStage::$side_subscriber_stage, $side_subscriber_priority)),*)?],
                     mechanic_steps: &[$($((SetupStage::$mechanic_stage, $mechanic_priority)),*)?],
                     root_mechanic_steps: &[$($((SetupStage::$root_mechanic_stage, $root_mechanic_priority)),*)?],
                     independent_steps: &[$($((SetupStage::$independent_stage, $independent_priority, $setup_order)),*)?],
@@ -637,6 +698,7 @@ macro_rules! buff_act_definitions {
                 raw_supports: buff_act_definitions!(@raw_supports $($raw_supports)?),
                 parser: buff_act_definitions!(@parser $($parser)?),
                 references: buff_act_definitions!(@references $($references)?),
+                description_required: buff_act_definitions!(@description_required $($description_required)?),
                 completion_gap: buff_act_definitions!(@completion_gap $($completion_gap)?),
                 wire: buff_act_definitions!(@wire $($wire)?),
             }),*
@@ -685,6 +747,8 @@ macro_rules! buff_act_definitions {
     (@runtime) => { None };
     (@scoped_runtime $handler:expr) => { Some($handler) };
     (@scoped_runtime) => { None };
+    (@fallible_scoped_runtime $handler:expr) => { Some($handler) };
+    (@fallible_scoped_runtime) => { None };
     (@transaction $handler:expr) => { Some($handler) };
     (@transaction) => { None };
     (@setup_handler $handler:expr) => { Some($handler) };
@@ -697,6 +761,8 @@ macro_rules! buff_act_definitions {
     (@parser) => { None };
     (@references $handler:expr) => { $handler };
     (@references) => { empty_references };
+    (@description_required $value:expr) => { $value };
+    (@description_required) => { false };
     (@completion_gap $gap:literal) => { Some($gap) };
     (@completion_gap) => { None };
     (@attack_replacement $handler:expr) => { Some($handler) };
@@ -712,6 +778,48 @@ macro_rules! buff_act_definitions {
 }
 
 buff_act_definitions! {
+    (108, "Attr") => UltimateAttribute,
+        effect_time_subscription: false,
+        supports: super::ultimate_attribute::supports,
+        state_consumer: true,
+        wire: (super::wire::BuffActWireDefinition::add_refresh(DefinitionKey::new(108, "Attr"), &[EffectType::Attr as i32]));
+    (1153, "NarcissusCounterDamageImmune") => RippleBalance,
+        effect_time_subscription: false, supports: super::ripple_balance::supports,
+        state_consumer: true, initial_state: ZeroInteger,
+        wire: (super::wire::BuffActWireDefinition::add(
+            DefinitionKey::new(1153, "NarcissusCounterDamageImmune"), &[EffectType::None as i32])
+            .without_initial_state_marker());
+    (1154, "NarcissusHealToCounter") => RippleAccrual,
+        effect_time_subscription: false, events: [EventKind::HealResolved], source: Owner,
+        scoped_runtime: super::ripple_accrual::rule_ops,
+        supports: super::ripple_accrual::supports, raw_supports: super::ripple_accrual::supports_link,
+        parser: super::ripple_accrual::parse_args,
+        references: super::ripple_accrual::references,
+        state_consumer: true, initial_state: RippleCapacity,
+        wire: (super::wire::BuffActWireDefinition::add(
+            DefinitionKey::new(1154, "NarcissusHealToCounter"), &[EffectType::None as i32])
+            .without_initial_state_marker());
+    (1155, "NarcissusRitualHealByPassion") => UltimateMoxieHeal,
+        event: EventKind::AllyAction, publication: BeforePublish, source: Owner,
+        runtime: |context| super::ultimate_moxie_heal::rule_ops(context.managers, context.pool, context.catalog, context.subscriber, context.event?),
+        supports: super::ultimate_moxie_heal::supports,
+        wire: (super::wire::BuffActWireDefinition::add(
+            DefinitionKey::new(1155, "NarcissusRitualHealByPassion"), &[EffectType::None as i32]));
+    (1156, "NarcissusPassionOriginHurt") => TidalTempoSettlement,
+        source: Applier, runtime_marker: BeforeChanges(Owner),
+        runtime: super::tidal_tempo_settlement::rule_ops,
+        supports: super::tidal_tempo_settlement::supports,
+        references: super::tidal_tempo_settlement::references,
+        wire: (super::wire::BuffActWireDefinition::add(
+            DefinitionKey::new(1156, "NarcissusPassionOriginHurt"), &[EffectType::None as i32]));
+    (1157, "NarcissusAddAttrByPassionEx") => MoxieMightField,
+        effect_time_subscription: false, events: [EventKind::UltimateMoxiePaid, EventKind::SkillEffectStarted],
+        source: Owner, actor: Team,
+        scoped_runtime: super::moxie_might_field::rule_ops,
+        supports: super::moxie_might_field::supports, state_consumer: true, initial_state: ZeroInteger,
+        wire: (super::wire::BuffActWireDefinition::add(
+            DefinitionKey::new(1157, "NarcissusAddAttrByPassionEx"), &[EffectType::None as i32])
+            .without_initial_state_marker());
     (100, "Attr") => Attr,
         transactions: [EventKind::BuffAdded, EventKind::BuffChanged, EventKind::BuffRemoved],
         transaction_wire_markers: [EventKind::BuffChanged],
@@ -735,7 +843,7 @@ buff_act_definitions! {
         supports: |args| super::cure::supports(BuffActKind::Cure, args), wire: (super::wire::BuffActWireDefinition::all(DefinitionKey::new(201, "Cure"), &[EffectType::Cure as i32]));
     (202, "Dot") => Dot, stat_read: ByArguments,
         runtime: |context| Some(super::damage_over_time::damage_rule_ops(context.managers, context.pool, context.determinism, context.subscriber)),
-        supports: super::damage_over_time::supports_dot, wire: (super::wire::BuffActWireDefinition::add_refresh(DefinitionKey::new(202, "Dot"), &[EffectType::Dot as i32]));
+        supports: super::damage_over_time::supports_round_end_dot, wire: (super::wire::BuffActWireDefinition::add_refresh(DefinitionKey::new(202, "Dot"), &[EffectType::Dot as i32]));
     (203, "Dot") => Dot, stat_read: ByArguments,
         runtime: |context| Some(super::damage_over_time::damage_rule_ops(context.managers, context.pool, context.determinism, context.subscriber)),
         supports: super::damage_over_time::supports_dot, wire: (super::wire::BuffActWireDefinition::all(DefinitionKey::new(203, "Dot"), &[EffectType::Dot as i32]));
@@ -755,9 +863,6 @@ buff_act_definitions! {
     (1001, "AttrOnlyCalDamageAttackBigSkill") => AttrOnlyCalDamageAttackBigSkill,
         effect_time_subscription: false,
         supports: |args| matches!(args, [_, _, consume, ..] if *consume != 0), state_consumer: true, wire: (super::wire::BuffActWireDefinition::all(DefinitionKey::new(1001, "AttrOnlyCalDamageAttackBigSkill"), &[EffectType::Attr as i32]));
-    (108, "Attr") => UltimateAttr, effect_time_subscription: false,
-        supports: super::attr_only_cal_damage_attack::supports_extra_action, state_consumer: true,
-        wire: (super::wire::BuffActWireDefinition::add_refresh(DefinitionKey::new(108, "Attr"), &[EffectType::Attr as i32]));
     (112, "AttrOnlyCalDamageBeAttacked") => AttrOnlyCalDamageBeAttacked,
         effect_time_subscription: false,
         supports: super::attr_only_cal_damage_attack::supports_be_attacked, state_consumer: true, wire: (super::wire::BuffActWireDefinition::add(DefinitionKey::new(112, "AttrOnlyCalDamageBeAttacked"), &[EffectType::None as i32]));
@@ -775,13 +880,17 @@ buff_act_definitions! {
         supports: super::attr_by_skill_target_count::supports, state_consumer: true,
         wire: (super::wire::BuffActWireDefinition::all(DefinitionKey::new(107, "AttrSkillMultiple"), &[EffectType::None as i32]));
     (739, "CreateHeroTempCards") => CreateHeroTempCards,
-        scoped_runtime: |context| super::add_sp_temp_card::hero_skill_subscriber_rule_ops(context.pool, context.subscriber, context.event?),
+        scoped_runtime: |context| super::add_sp_temp_card::hero_skill_subscriber_rule_ops(context.pool, context.subscriber, context.event?,context.determinism),
         supports: super::add_sp_temp_card::supports_hero_skill,
         wire: (super::wire::BuffActWireDefinition::all(DefinitionKey::new(739, "CreateHeroTempCards"), &[EffectType::None as i32]));
     (1106, "AddTempEnchantCard") => AddTempEnchantCard,
         scoped_runtime: |context| super::add_sp_temp_card::enchanted_hero_skill_rule_ops(context.managers, context.pool, context.subscriber, context.event?),
         supports: super::add_sp_temp_card::supports_enchanted_hero_skill,
         wire: (super::wire::BuffActWireDefinition::all(DefinitionKey::new(1106, "AddTempEnchantCard"), &[EffectType::None as i32]));
+    (783, "AddSupportCard") => AddSupportCard,
+        scoped_runtime: |context| super::add_support_card::subscriber_rule_ops(context),
+        supports: super::add_support_card::supports,
+        wire: (super::wire::BuffActWireDefinition::all(DefinitionKey::new(783, "AddSupportCard"), &[EffectType::None as i32]));
     (10015, "CreateTempSkill3Card") => CreateTempSkill3Card,
         scoped_runtime: |context| super::add_sp_temp_card::configured_skill3_subscriber_rule_ops(
             context.subscriber,
@@ -790,6 +899,26 @@ buff_act_definitions! {
         ),
         supports: super::add_sp_temp_card::supports_configured_skill3,
         wire: (super::wire::BuffActWireDefinition::all(DefinitionKey::new(10015, "CreateTempSkill3Card"), &[EffectType::None as i32]));
+    (947, "AddSelfSkill3Card") => AddSelfSkill3Card,
+        scoped_runtime: |context| super::add_sp_temp_card::cold_saturday_round_end(context.subscriber, context.event?, context.pool.entity(context.subscriber.owner_uid)?.model_id),
+        supports: super::add_sp_temp_card::supports_cold_saturday_round_end, references: references_for_feature,
+        wire: (super::wire::BuffActWireDefinition::all(DefinitionKey::new(947, "AddSelfSkill3Card"), &[EffectType::None as i32]));
+    (950, "ConsumeBuffAddSelfSkill3Card") => ConsumeBuffAddSelfSkill3Card,
+        scoped_runtime: |context| super::add_sp_temp_card::cold_saturday_round_start(context.managers, context.subscriber, context.event?, context.pool.entity(context.subscriber.owner_uid)?.model_id),
+        supports: super::add_sp_temp_card::supports_cold_saturday_round_start, references: references_for_feature,
+        wire: (super::wire::BuffActWireDefinition::all(DefinitionKey::new(950, "ConsumeBuffAddSelfSkill3Card"), &[EffectType::None as i32]));
+    (900, "RandomBuffByCasterDamage") => RandomBuffByCasterDamage,
+        event: EventKind::BeAttacked, frame: CausingFrame,
+        runtime: |context| super::noire_spotlight::on_hit(context.catalog, context.determinism, context.subscriber, context.event?),
+        supports: super::noire_spotlight::supports, references: references_for_feature,
+        wire: (super::wire::BuffActWireDefinition::all(DefinitionKey::new(900, "RandomBuffByCasterDamage"), &[EffectType::None as i32]));
+    (948, "ColdSaturdayHurt") => ColdSaturdayHurt, events: [EventKind::EntityDied],
+        runtime: |context| super::cold_saturday::settle(context.managers, context.pool, context.determinism, context.subscriber, context.event?),
+        supports: super::cold_saturday::supports_hurt, references: references_for_feature,
+        wire: (super::wire::BuffActWireDefinition::all(DefinitionKey::new(948, "ColdSaturdayHurt"), &[EffectType::None as i32]));
+    (949, "ColdSaturdayPro") => ColdSaturdayPro, effect_time_subscription: false,
+        supports: super::cold_saturday::supports_pro, references: references_for_feature, state_consumer: true,
+        wire: (super::wire::BuffActWireDefinition::all(DefinitionKey::new(949, "ColdSaturdayPro"), &[EffectType::None as i32]));
     (302, "BeatBack") => BeatBack,
         event: EventKind::SkillAction, phase: HitPassives, source: Owner, actor: OpposingTeam, timing: AfterAction,
         runtime: |context| super::riposte::holder_rule_ops(context.pool, context.subscriber, context.event?),
@@ -805,6 +934,16 @@ buff_act_definitions! {
         scoped_runtime: |context| super::add_to_target::scoped_rule_ops(context.managers, context.subscriber, context.event?, context.catalog, context.pool),
         supports: |args| matches!(args, [buff_id] if *buff_id > 0),
         wire: (super::wire::BuffActWireDefinition::new(DefinitionKey::new(305, "AddToAttacker"), &[], &[EffectType::Addtoattacker as i32], &[]));
+    (306, "ExPointFix") => ExPointFix, event: EventKind::BeAttacked,
+        runtime: |context| super::ex_point_fix::rule_ops(context.subscriber, context.event?),
+        supports: super::ex_point_fix::supports_holder,
+        wire: (super::wire::BuffActWireDefinition::all(DefinitionKey::new(306, "ExPointFix"), &[])
+            .without_initial_state_marker());
+    (307, "ExPointFix") => ExPointFix, event: EventKind::BeAttacked,
+        runtime: |context| super::ex_point_fix::rule_ops(context.subscriber, context.event?),
+        supports: super::ex_point_fix::supports_attacker,
+        wire: (super::wire::BuffActWireDefinition::all(DefinitionKey::new(307, "ExPointFix"), &[])
+            .without_initial_state_marker());
     (401, "Dizzy") => Dizzy, effect_time_subscription: false,
         supports: |args| args.is_empty(), state_consumer: true, wire: (super::wire::BuffActWireDefinition::add(DefinitionKey::new(401, "Dizzy"), &[EffectType::Dizzy as i32]));
     (402, "Petrified") => Petrified, event: EventKind::TargetAttacked, frame: CausingFrame,
@@ -854,6 +993,8 @@ buff_act_definitions! {
     (601, "Injury") => Injury, effect_time_subscription: false,
         supports: |args| matches!(args, [value] if *value != 0), state_consumer: true,
         wire: (super::wire::BuffActWireDefinition::add_refresh(DefinitionKey::new(601, "Injury"), &[EffectType::Injury as i32]));
+    (1088, "InjuryByLayer") => InjuryByLayer, effect_time_subscription: false,
+        supports: |args| matches!(args, [rate] if *rate > 0), state_consumer: true;
     (703, "ExPointMaxAdd") => ExPointMaxAdd,
         transactions: [EventKind::BuffAdded, EventKind::BuffChanged, EventKind::BuffRemoved],
         frame: CausingFrame,
@@ -879,14 +1020,6 @@ buff_act_definitions! {
         effect_time_subscription: false, supports: |_| true, state_consumer: true, wire: (super::wire::BuffActWireDefinition::all(DefinitionKey::new(607, "ExPointCardMove"), &[EffectType::Expointcardmove as i32]));
     (603, "ExPointCantAdd") => ExPointCantAdd,
         effect_time_subscription: false, supports: |_| true, state_consumer: true, wire: (super::wire::BuffActWireDefinition::add(DefinitionKey::new(603, "ExPointCantAdd"), &[EffectType::Expointcantadd as i32]));
-    (885, "PowerUnobtainable") => PowerUnobtainable,
-        effect_time_subscription: false, supports: |args| matches!(args, [id] if *id > 0), state_consumer: true,
-        wire: (super::wire::BuffActWireDefinition::all(DefinitionKey::new(885, "PowerUnobtainable"), &[]));
-    (304, "ExPointFix") => ExPointFix, effect_time_subscription: false,
-        events: [EventKind::TargetAttacked],
-        runtime: |context| super::ex_point_fix::rule_ops(context.managers, context.subscriber, context.event?),
-        supports: super::ex_point_fix::supports,
-        wire: (super::wire::BuffActWireDefinition::all(DefinitionKey::new(304, "ExPointFix"), &[]));
     (604, "BuffRoundAdd") => BuffRoundAdd, effect_time_subscription: false,
         supports: super::buff_round_add::supports, state_consumer: true,
         wire: (super::wire::BuffActWireDefinition::all(DefinitionKey::new(604, "BuffRoundAdd"), &[]));
@@ -896,6 +1029,11 @@ buff_act_definitions! {
     (605, "ExPointDel") => ExPointDel,
         runtime: |context| super::ex_point_del::rule_ops(context.subscriber),
         supports: super::ex_point_del::supports, wire: (super::wire::BuffActWireDefinition::all(DefinitionKey::new(605, "ExPointDel"), &[]));
+    (823, "ExPointAdd") => ExPointAdd, event: EventKind::RoundStartCard, source: Owner,
+        runtime_marker: BeforeChanges(Owner),
+        runtime: |context| super::round_start_ex_point::rule_ops(context.subscriber, context.event?),
+        supports: super::round_start_ex_point::supports,
+        wire: (super::wire::BuffActWireDefinition::new(DefinitionKey::new(823, "ExPointAdd"), &[], &[EffectType::Expointadd as i32], &[]));
     (609, "ExPointDel") => ExPointDel,
         runtime: |context| super::ex_point_del::rule_ops(context.subscriber),
         supports: super::ex_point_del::supports, wire: (super::wire::BuffActWireDefinition::all(DefinitionKey::new(609, "ExPointDel"), &[]));
@@ -905,6 +1043,7 @@ buff_act_definitions! {
     (805, "AddPassiveSkillByLayer") => AddPassiveSkillByLayer,
         effect_time_subscription: false,
         supports: |args| matches!(args, [threshold, skill_id] if *threshold > 0 && *skill_id > 0),
+        references: references_for_feature,
         state_consumer: true,
         wire: (super::wire::BuffActWireDefinition::all(DefinitionKey::new(805, "AddPassiveSkillByLayer"), &[]));
     (722, "CantGetExskill") => CantGetExskill,
@@ -976,12 +1115,12 @@ buff_act_definitions! {
             if crate::engine::entity::attr::AttrId::from_raw(*attr_id).is_some()
                 && *amount != 0 && *maximum > 0), state_consumer: true, wire: (super::wire::BuffActWireDefinition::all(DefinitionKey::new(801, "FixAttrByTeammateInjuryCountNotReset"), &[EffectType::None as i32]));
     (802, "BeatBackByCounter") => BeatBackByCounter, frame: CausingFrame, actor: OpposingTeam,
-        runtime: |context| super::riposte::shielded_ally_rule_ops(context.pool, context.subscriber, context.event?),
+        runtime: |context| super::riposte::shielded_ally_rule_ops(context.managers, context.pool, context.subscriber, context.event?),
         supports: |args| matches!(args, [skill_id] if *skill_id > 0),
         references: references_for_feature,
         wire: (super::wire::BuffActWireDefinition::add(DefinitionKey::new(802, "BeatBackByCounter"), &[EffectType::None as i32]));
     (803, "Poison") => Poison, stat_read: OnGrant,
-        runtime: |context| Some(super::damage_over_time::damage_rule_ops(context.managers, context.pool, context.determinism, context.subscriber)),
+        runtime: |context| Some(super::damage_over_time::damage_rule_ops_cached(context.managers, context.pool, context.determinism, context.subscriber, context.poison_cache.as_deref_mut())),
         supports: |_| true, wire: (super::wire::BuffActWireDefinition::all(DefinitionKey::new(803, "Poison"), &[EffectType::Poison as i32]));
     (810, "LockPoison") => LockPoison,
         effect_time_subscription: false, supports: |args| args.is_empty(), state_consumer: true,
@@ -990,6 +1129,11 @@ buff_act_definitions! {
         runtime: |context| super::probability_add_buff::rule_ops(context.managers, context.determinism, context.subscriber, context.event?),
         supports: super::probability_add_buff::supports, references: references_for_feature,
         wire: (super::wire::BuffActWireDefinition::all(DefinitionKey::new(809, "ProbabilityAddBuff"), &[EffectType::None as i32]));
+    (904, "AddBuffToSelf") => AddBuffToSelf,
+        events: [EventKind::AllyAction],
+        runtime: |context| super::add_buff_to_self::rule_ops(context.managers, context.catalog, context.subscriber, context.event?),
+        supports: super::add_buff_to_self::supports, references: references_for_feature,
+        wire: (super::wire::BuffActWireDefinition::all(DefinitionKey::new(904, "AddBuffToSelf"), &[EffectType::None as i32]));
     (1110, "SettleDotAndCostDotDuration") => ExtraPoisonSettlement,
         runtime: |context| super::extra_poison_settlement::rule_ops(context.managers, context.pool, context.determinism, context.subscriber),
         supports: |args| matches!(args, [1, 1]),
@@ -1000,7 +1144,7 @@ buff_act_definitions! {
         supports: |args| matches!(args, [buff_id] if *buff_id > 0), references: references_for_feature,
         wire: (super::wire::BuffActWireDefinition::all(DefinitionKey::new(1107, "EnemyExitNumAddBuff"), &[EffectType::None as i32]));
     (1105, "PowerfulPoison") => PowerfulPoison,
-        runtime: |context| super::powerful_poison::settlement_ops(context.managers, context.pool, context.determinism, context.subscriber, true),
+        runtime: |context| super::powerful_poison::settlement_ops_cached(context.managers, context.pool, context.determinism, context.subscriber, true, context.poison_cache.as_deref_mut()),
         supports: |args| matches!(args, [base, growth] if *base > 0 && *growth >= 0),
         wire: (super::wire::BuffActWireDefinition::all(DefinitionKey::new(1105, "PowerfulPoison"), &[EffectType::None as i32]));
     (1108, "PowerfulPoisonRemoveDamage") => PowerfulPoisonRemoveDamage,
@@ -1015,7 +1159,7 @@ buff_act_definitions! {
         runtime: |context| super::dudu_bone_continue_channel::rule_ops(context.managers, context.pool, context.subscriber, context.event?),
         supports: |args| matches!(args, [buff_id, compound_cap, first_stacks, ending_skill, target_code]
             if *buff_id > 0 && *compound_cap >= 0 && *first_stacks > 0
-                && *ending_skill > 0 && *target_code != 0), wire: (super::wire::BuffActWireDefinition::all(DefinitionKey::new(846, "DuduBoneContinueChannel"), &[EffectType::Dudubonecontinuechannel as i32]));
+                && *ending_skill > 0 && *target_code != 0), references: references_for_feature, wire: (super::wire::BuffActWireDefinition::all(DefinitionKey::new(846, "DuduBoneContinueChannel"), &[EffectType::Dudubonecontinuechannel as i32]));
     (862, "PaperCircleContinueChannel") => PaperCircleContinueChannel,
         setup: [RoundStart(2)],
         scoped_runtime: |context| super::paper_circle_continue_channel::scoped_rule_ops(context.managers, context.subscriber, context.event?),
@@ -1074,7 +1218,9 @@ buff_act_definitions! {
     (772, "SlaveHalo") => SlaveHalo, effect_time_subscription: false, state_consumer: true, wire: (super::wire::BuffActWireDefinition::add(DefinitionKey::new(772, "SlaveHalo"), &[EffectType::Slavehalo as i32]));
     (781, "MockTaunt") => MockTaunt, effect_time_subscription: false, supports: |_| true, state_consumer: true, wire: (super::wire::BuffActWireDefinition::add(DefinitionKey::new(781, "MockTaunt"), &[EffectType::Mocktaunt as i32]));
     (790, "ModifyAttrByBuffLayer") => ModifyAttrByBuffLayer, effect_time_subscription: false,
-        supports: super::modify_attr_by_buff_layer::supports, state_consumer: true;
+        stat_read: OnGrant,
+        supports: super::modify_attr_by_buff_layer::supports, state_consumer: true,
+        wire: (super::wire::BuffActWireDefinition::add(DefinitionKey::new(790, "ModifyAttrByBuffLayer"), &[EffectType::None as i32]));
     (791, "ShieldByBuffLayer") => ShieldByBuffLayer, effect_time_subscription: false,
         supports: super::shield::supports_by_buff_layer, state_consumer: true,
         wire: (super::wire::BuffActWireDefinition::add(DefinitionKey::new(791, "ShieldByBuffLayer"), &[EffectType::Shield as i32]));
@@ -1106,7 +1252,7 @@ buff_act_definitions! {
         supports: |args| args.is_empty(),
         wire: (super::wire::BuffActWireDefinition::add(DefinitionKey::new(1111, "ToughnessOverflowRecord"), &[EffectType::None as i32]));
     (806, "ExPointOverflowBank") => ExPointOverflowBank,
-        events: [EventKind::ExPointChanged, EventKind::PostActionRefill],
+        events: [EventKind::ExPointChanged, EventKind::PostActionRefill, EventKind::RoundEndAfterSideFinalExpiry],
         scoped_runtime: |context| super::ex_point_overflow_bank::rule_ops(context.managers, context.subscriber, context.event?),
         supports: |_| true, wire: (super::wire::BuffActWireDefinition::all(DefinitionKey::new(806, "ExPointOverflowBank"), &[EffectType::Expointoverflowbank as i32]));
     (1149, "DeviceExPointOverflowBank") => DeviceExPointOverflowBank,
@@ -1183,20 +1329,31 @@ buff_act_definitions! {
         ).with_initial_state_refresh_projection());
     (822, "LayerMasterHalo") => LayerMasterHalo, state_consumer: true, wire: (super::wire::BuffActWireDefinition::add_refresh(DefinitionKey::new(822, "LayerMasterHalo"), &[EffectType::Layermasterhalo as i32]));
     (825, "ConsumeBuffContinueChannel") => ConsumeBuffContinueChannel, references: references_for_feature, wire: (super::wire::BuffActWireDefinition::all(DefinitionKey::new(825, "ConsumeBuffContinueChannel"), &[EffectType::None as i32]));
+    (826, "LockBulletCountDecr") => LockBulletCountDecr, effect_time_subscription: false,
+        supports: |args| args.is_empty(), state_consumer: true,
+        wire: (super::wire::BuffActWireDefinition::all(DefinitionKey::new(826, "LockBulletCountDecr"), &[EffectType::None as i32]));
     (827, "Bullet") => Bullet,
         source: Applier,
-        runtime: |context| super::bullet::rule_ops(context.subscriber, context.event?),
+        runtime: |context| super::bullet::subscriber_rule_ops(context.managers, context.pool, context.subscriber, context.event?),
         supports: |_| true, wire: (super::wire::BuffActWireDefinition::all(DefinitionKey::new(827, "Bullet"), &[EffectType::None as i32]));
     (834, "EachChangeAttr") => EachChangeAttr,
         transactions: [EventKind::BuffAdded, EventKind::BuffChanged, EventKind::BuffRemoved],
         publication: BeforePublish, frame: CausingFrame,
-        transaction: super::each_change_attr::transaction_rule_ops, wire: (super::wire::BuffActWireDefinition::all(DefinitionKey::new(834, "EachChangeAttr"), &[EffectType::None as i32]));
+        stat_read: OnGrant,
+        transaction: super::each_change_attr::transaction_rule_ops,
+        supports: super::each_change_attr::supports,
+        wire: (super::wire::BuffActWireDefinition::all(DefinitionKey::new(834, "EachChangeAttr"), &[EffectType::None as i32]));
     (1131, "EachChangeAttrOneWay") => EachChangeAttrOneWay,
         transactions: [EventKind::BuffAdded, EventKind::BuffRemoved],
         publication: BeforePublish, frame: CausingFrame,
         transaction: super::each_change_attr_one_way::transaction_rule_ops,
         supports: super::each_change_attr_one_way::supports,
-        wire: (super::wire::BuffActWireDefinition::add(DefinitionKey::new(1131, "EachChangeAttrOneWay"), &[EffectType::None as i32]).with_removal_max_hp_sync(&[31440116]));
+        wire: (super::wire::BuffActWireDefinition::add(DefinitionKey::new(1131, "EachChangeAttrOneWay"), &[EffectType::None as i32]).with_one_way_attr_max_hp());
+    (1162, "EachChangeAttrOneWayAfterAdd") => EachChangeAttrOneWayAfterAdd,
+        stat_read: OnGrant,
+        supports: super::each_change_attr_one_way_after_add::supports,
+        state_consumer: true,
+        wire: (super::wire::BuffActWireDefinition::add(DefinitionKey::new(1162, "EachChangeAttrOneWayAfterAdd"), &[EffectType::None as i32]));
     (836, "ContractCastChannel") => ContractCastChannel,
         transactions: [EventKind::BuffAdded],
         publication: BeforePublish, frame: CausingFrame,
@@ -1258,9 +1415,20 @@ buff_act_definitions! {
     (879, "EmitterCardAllocateChange") => EmitterCardAllocateChange, effect_time_subscription: false,
         supports: super::emitter_card_allocate_change::supports, state_consumer: true, wire: (super::wire::BuffActWireDefinition::all(DefinitionKey::new(879, "EmitterCardAllocateChange"), &[EffectType::None as i32]));
     (880, "EmitterDamageUp") => EmitterDamageUp, effect_time_subscription: false, state_consumer: true;
+    (896, "CardAreaRedOrBlue") => CardAreaRedOrBlue, effect_time_subscription: false,
+        supports: super::red_or_blue_count::supports_area, parser: super::red_or_blue_count::parse_area,
+        state_consumer: true, wire: (super::wire::BuffActWireDefinition::all(DefinitionKey::new(896, "CardAreaRedOrBlue"), &[EffectType::None as i32]));
+    (898, "RedOrBlueChangeTrigger") => RedOrBlueChangeTrigger, effect_time_subscription: false,
+        supports: |args| matches!(args, [-1]), state_consumer: true,
+        wire: (super::wire::BuffActWireDefinition::all(DefinitionKey::new(898, "RedOrBlueChangeTrigger"), &[EffectType::None as i32]));
+    (899, "ProtectTargetUseSkill") => ProtectTargetUseSkill,
+        event: EventKind::SkillAction, phase: AfterHit, events: [EventKind::RoundEndEntitySettlement], source: Applier, actor: OwnerOrTarget,
+        runtime: |context| super::protect_target_use_skill::rule_ops(context.managers, context.pool, context.subscriber, context.event?),
+        supports: |args| matches!(args, [skill] if *skill > 0), references: references_for_feature,
+        wire: (super::wire::BuffActWireDefinition::all(DefinitionKey::new(899, "ProtectTargetUseSkill"), &[EffectType::None as i32]));
     (897, "RedOrBlueCount") => RedOrBlueCount, source: Owner, actor: Team,
         runtime: |context| super::red_or_blue_count::rule_ops(context.managers, context.subscriber, context.event?),
-        supports: super::red_or_blue_count::supports,
+        supports: super::red_or_blue_count::supports, references: references_for_feature,
         wire: (super::wire::BuffActWireDefinition::new(
             DefinitionKey::new(897, "RedOrBlueCount"),
             &[EffectType::Redorbluecount as i32],
@@ -1271,23 +1439,6 @@ buff_act_definitions! {
         publication: BeforePublish, frame: CausingFrame,
         runtime: |context| super::use_skill_team_add_emitter_energy::rule_ops(context.managers, context.subscriber, context.event?, context.catalog),
         supports: |_| true, wire: (super::wire::BuffActWireDefinition::add(DefinitionKey::new(881, "UseSkillTeamAddEmitterEnergy"), &[EffectType::Useskillteamaddemitterenergy as i32]));
-    (1082, "UseSkillConsumeFromAddEmitterEnergy") => UseSkillConsumeFromAddEmitterEnergy,
-        publication: BeforePublish, frame: CausingFrame,
-        runtime: |context| super::use_skill_consume_from_add_emitter_energy::rule_ops(context.managers, context.subscriber, context.event?, context.catalog),
-        supports: super::use_skill_consume_from_add_emitter_energy::supports,
-        wire: (super::wire::BuffActWireDefinition::all(DefinitionKey::new(1082, "UseSkillConsumeFromAddEmitterEnergy"), &[EffectType::None as i32]));
-    (1077, "ConsumeCurBuffAndAuraAddBuff") => ConsumeCurBuffAndAuraAddBuff,
-        publication: BeforePublish, frame: CausingFrame,
-        runtime: |context| super::consume_current_buff_and_eureka::rule_ops(context.managers, context.subscriber, context.event?),
-        supports: |args| matches!(args, [1, 2, 31410203, 2]), references: references_for_feature,
-        wire: (super::wire::BuffActWireDefinition::all(DefinitionKey::new(1077, "ConsumeCurBuffAndAuraAddBuff"), &[EffectType::None as i32]));
-    (1079, "ChangeEmitterSkill") => ChangeEmitterSkill, effect_time_subscription: false,
-        supports: |args| matches!(args, [skill] if *skill > 0), references: references_for_feature,
-        state_consumer: true,
-        wire: (super::wire::BuffActWireDefinition::all(DefinitionKey::new(1079, "ChangeEmitterSkill"), &[EffectType::None as i32]));
-    (1092, "EmitterChangeDmgType") => EmitterChangeDmgType, effect_time_subscription: false,
-        supports: |args| matches!(args, [1] | [2]), state_consumer: true,
-        wire: (super::wire::BuffActWireDefinition::all(DefinitionKey::new(1092, "EmitterChangeDmgType"), &[EffectType::None as i32]));
     (882, "FixAttrTeamEnergy") => FixAttrTeamEnergy, effect_time_subscription: false,
         stat_read: OnGrant,
         supports: |args| super::fix_attr_team_energy::supports(BuffActKind::FixAttrTeamEnergy, args), state_consumer: true, wire: (super::wire::BuffActWireDefinition::all(DefinitionKey::new(882, "FixAttrTeamEnergy"), &[EffectType::Fixattrteamenergy as i32]));
@@ -1301,8 +1452,12 @@ buff_act_definitions! {
     (889, "BeAttackByEmitterDamage") => BeAttackByEmitterDamage,
         runtime: |context| super::be_attack_by_emitter_damage::rule_ops(context.managers, context.subscriber, context.event?),
         supports: super::be_attack_by_emitter_damage::supports, wire: (super::wire::BuffActWireDefinition::all(DefinitionKey::new(889, "BeAttackByEmitterDamage"), &[EffectType::None as i32]));
-    (891, "AddSplitEmitterNum") => AddSplitEmitterNum, wire: (super::wire::BuffActWireDefinition::all(DefinitionKey::new(891, "AddSplitEmitterNum"), &[EffectType::Addsplitemitternum as i32]));
-    (892, "AttackNumSplitEmitterNum") => AttackNumSplitEmitterNum, wire: (super::wire::BuffActWireDefinition::all(DefinitionKey::new(892, "AttackNumSplitEmitterNum"), &[EffectType::Conditionsplitemitternum as i32]));
+    (891, "AddSplitEmitterNum") => AddSplitEmitterNum,
+        supports: super::emitter_num_change::supports, state_consumer: true,
+        wire: (super::wire::BuffActWireDefinition::all(DefinitionKey::new(891, "AddSplitEmitterNum"), &[EffectType::Addsplitemitternum as i32]));
+    (892, "AttackNumSplitEmitterNum") => AttackNumSplitEmitterNum, effect_time_subscription: false,
+        supports: super::emitter_num_change::supports_split, state_consumer: true,
+        wire: (super::wire::BuffActWireDefinition::all(DefinitionKey::new(892, "AttackNumSplitEmitterNum"), &[EffectType::Conditionsplitemitternum as i32]));
     (893, "EmitterEnergyAddBuff") => EmitterEnergyAddBuff,
         event: EventKind::PlayerActionsResolved, frame: IndependentEvent,
         scoped_runtime: |context| super::emitter_energy_add_buff::rule_ops(context.managers, context.subscriber, context.event?),
@@ -1323,15 +1478,16 @@ buff_act_definitions! {
         supports: super::add_card_cast_channel::supports, references: references_for_feature, wire: (super::wire::BuffActWireDefinition::all(DefinitionKey::new(923, "AddCardCastChannel"), &[]));
     (924, "EmitterRendTarget") => EmitterRendTarget, effect_time_subscription: false,
         supports: super::emitter_rend_target::supports, state_consumer: true, wire: (super::wire::BuffActWireDefinition::all(DefinitionKey::new(924, "EmitterRendTarget"), &[]));
-    (926, "ExPointAddByHit") => ExPointAddByHit, runtime_marker: AfterFirstChange(Source),
+    (926, "ExPointAddByHit") => ExPointAddByHit, source: Applier,
         runtime: |context| super::ex_point_add_by_hit::rule_ops(context.managers, context.subscriber, context.event?),
         supports: |_| true, wire: (super::wire::BuffActWireDefinition::all(DefinitionKey::new(926, "ExPointAddByHit"), &[EffectType::None as i32]));
     (927, "AddBuffByOtherExSkill") => AddBuffByOtherExSkill,
         transactions: [EventKind::BuffAdded],
-        frame: CausingFrame,
+        source: Owner,
         runtime: |context| super::add_buff_by_other_ex_skill::rule_ops(context.catalog, context.subscriber, context.event?),
         transaction: super::add_buff_by_other_ex_skill::grant_transaction_rule_ops,
-        supports: super::add_buff_by_other_ex_skill::supports;
+        supports: super::add_buff_by_other_ex_skill::supports,
+        wire: (super::wire::BuffActWireDefinition::new(DefinitionKey::new(927, "AddBuffByOtherExSkill"), &[], &[], &[]));
     (932, "FixAttrBySubBuffLayer") => FixAttrBySubBuffLayer,
         supports: super::fix_attr_by_sub_buff_layer::supports, state_consumer: true,
         wire: (super::wire::BuffActWireDefinition::all(DefinitionKey::new(932, "FixAttrBySubBuffLayer"), &[EffectType::None as i32]));
@@ -1420,6 +1576,47 @@ buff_act_definitions! {
         runtime: |context| super::hurt_to_progress::rule_ops(context.subscriber, context.event?),
         supports: super::hurt_to_progress::supports,
         wire: (super::wire::BuffActWireDefinition::all(DefinitionKey::new(1148, "HurtToProgress"), &[EffectType::None as i32]));
+    (1146, "FoundationShield") => FoundationShield, effect_time_subscription: false,
+        transactions: [EventKind::BuffAdded, EventKind::BuffChanged, EventKind::BuffRemoved],
+        transaction: super::foundation::shield_transaction_rule_ops,
+        supports: super::foundation::supports_shield, state_consumer: true,
+        initial_state: SourceAttack, description_required: true,
+        wire: (super::wire::BuffActWireDefinition::all(
+            DefinitionKey::new(1146, "FoundationShield"),
+            &[],
+        ).without_initial_state_marker());
+    (1147, "FoundationCounter") => FoundationCounter, effect_time_subscription: false,
+        supports: super::foundation_counter::supports, state_consumer: true,
+        initial_state: FoundationCounter, description_required: true,
+        wire: (super::wire::BuffActWireDefinition::all(
+            DefinitionKey::new(1147, "FoundationCounter"),
+            &[],
+        ).without_initial_state_marker());
+    (1158, "HedoneHurtCounter") => HedoneHurtCounter, effect_time_subscription: false,
+        events: [EventKind::TargetAttacked, EventKind::RoundEndAfterFinalSettlement],
+        setup: [EnterBattleStatic(0)],
+        side_subscriber_setup: [EnterBattleStatic(0)],
+        fallible_scoped_runtime: super::hedone_hurt_counter::scoped_rule_ops,
+        setup_handler: |context| super::hedone_hurt_counter::setup_rule_ops(context.managers, &context.subscriber.feature, context.subscriber.stage),
+        supports: super::hedone_hurt_counter::supports,
+        state_consumer: true,
+        wire: (super::wire::BuffActWireDefinition::add(
+            DefinitionKey::new(1158, "HedoneHurtCounter"),
+            &[EffectType::None as i32],
+        ));
+    (1159, "HedoneCard") => HedoneCard,
+        fallible_scoped_runtime: super::hedone_card::scoped_rule_ops,
+        supports: super::hedone_card::supports,
+        references: references_for_feature,
+        state_consumer: true,
+        initial_state: HedoneEnergy,
+        wire: (super::wire::BuffActWireDefinition::add(
+            DefinitionKey::new(1159, "HedoneCard"),
+            &[EffectType::None as i32],
+        ));
+    (1160, "HedoneFixAttr") => HedoneFixAttr, effect_time_subscription: false,
+        supports: super::hedone_fix_attr::supports, state_consumer: true,
+        wire: (super::wire::BuffActWireDefinition::all(DefinitionKey::new(1160, "HedoneFixAttr"), &[]));
     (1029, "AddAttrByOtherBuffLayer") => AddAttrByOtherBuffLayer,
         effect_time_subscription: false,
         supports: super::add_attr_by_other_buff_layer::supports, state_consumer: true,
@@ -1527,26 +1724,53 @@ buff_act_definitions! {
         supports: |args| matches!(args, [value] if *value != 0), state_consumer: true, wire: (super::wire::BuffActWireDefinition::all(DefinitionKey::new(1070, "HeatScaleAddFix"), &[EffectType::None as i32]));
     (1075, "CardLimitAdd") => CardLimitAdd, effect_time_subscription: false,
         supports: |args| matches!(args, [delta] if *delta != 0), state_consumer: true, wire: (super::wire::BuffActWireDefinition::add(DefinitionKey::new(1075, "CardLimitAdd"), &[EffectType::None as i32]));
+    (1077, "ConsumeCurBuffAndAuraAddBuff") => ConsumeCurBuffAndAuraAddBuff,
+        runtime: |context| super::consume_and_grant::rule_ops(context.managers, context.subscriber, context.event?),
+        supports: super::consume_and_grant::supports, references: references_for_feature,
+        wire: (super::wire::BuffActWireDefinition::all(DefinitionKey::new(1077, "ConsumeCurBuffAndAuraAddBuff"), &[]));
+    (1078, "ChangeEmitterCardEnergyLimit") => ChangeEmitterCardEnergyLimit, effect_time_subscription: false,
+        supports: super::emitter_card_energy_limit::supports, state_consumer: true,
+        wire: (super::wire::BuffActWireDefinition::add(DefinitionKey::new(1078, "ChangeEmitterCardEnergyLimit"), &[EffectType::None as i32]));
+    (1079, "ChangeEmitterSkill") => ChangeEmitterSkill, effect_time_subscription: false,
+        supports: super::emitter_skill::supports, references: references_for_feature, state_consumer: true,
+        wire: (super::wire::BuffActWireDefinition::add(DefinitionKey::new(1079, "ChangeEmitterSkill"), &[EffectType::None as i32]));
     (1080, "EmitterAttackNumLimitFixDamage") => EmitterAttackNumLimitFixDamage,
-        effect_time_subscription: false,
-        supports: |args| matches!(args, [count, rate, overflow] if *count > 0 && *rate >= 0 && *overflow >= 0), state_consumer: true;
+        supports: super::emitter_num_change::supports_limit, state_consumer: true,
+        wire: (super::wire::BuffActWireDefinition::add(DefinitionKey::new(1080, "EmitterAttackNumLimitFixDamage"), &[EffectType::None as i32]));
     (1081, "EmitterFixSubTargetsDamageReduceRate") => EmitterFixSubTargetsDamageReduceRate,
-        effect_time_subscription: false,
-        supports: |args| matches!(args, [correction] if *correction >= 0), state_consumer: true;
-    (1085, "TeamPerPowerAddBuff") => TeamPerPowerAddBuff,
-        runtime: |context| super::tooth_fairy_fantasy::power_ops(context.managers, context.pool, context.subscriber, context.event?),
-        supports: |args| matches!(args, [1, 1, 4, id] if *id > 0), references: references_for_feature,
-        wire: (super::wire::BuffActWireDefinition::all(DefinitionKey::new(1085, "TeamPerPowerAddBuff"), &[EffectType::None as i32]));
-    (1086, "ToothFairyFantasy") => ToothFairyFantasy,
-        runtime: |context| super::tooth_fairy_fantasy::round_ops(context.managers, context.pool, context.subscriber, context.event?),
-        supports: super::tooth_fairy_fantasy::supports, parser: super::tooth_fairy_fantasy::parse_feature,
-        references: references_for_feature,
-        wire: (super::wire::BuffActWireDefinition::all(DefinitionKey::new(1086, "ToothFairyFantasy"), &[EffectType::None as i32]));
-    (1087, "EmitterExtraDamage") => EmitterExtraDamage,
-        effect_time_subscription: false,
-        supports: |args| matches!(args, [rate] if *rate > 0), state_consumer: true;
+        supports: super::emitter_num_change::supports_reduction, state_consumer: true,
+        wire: (super::wire::BuffActWireDefinition::add(DefinitionKey::new(1081, "EmitterFixSubTargetsDamageReduceRate"), &[EffectType::None as i32]));
+    (1082, "UseSkillConsumeFromAddEmitterEnergy") => UseSkillConsumeFromAddEmitterEnergy,
+        publication: BeforePublish, frame: CausingFrame,
+        runtime: |context| super::eureka_to_inspiration::rule_ops(context.managers, context.subscriber, context.event?),
+        supports: super::eureka_to_inspiration::supports,
+        wire: (super::wire::BuffActWireDefinition::add(DefinitionKey::new(1082, "UseSkillConsumeFromAddEmitterEnergy"), &[EffectType::None as i32]));
     (1084, "RecordReplaceWqMagicCircle") => RecordReplaceWqMagicCircle,
-        effect_time_subscription: false, supports: |args| args.is_empty(), state_consumer: true;
+        event: EventKind::RoundEndAfterFinalSettlement,
+        fallible_scoped_runtime: super::record_replace_magic_circle::scoped_rule_ops,
+        supports: |args| args.is_empty(),
+        wire: (super::wire::BuffActWireDefinition::add(DefinitionKey::new(1084, "RecordReplaceWqMagicCircle"), &[EffectType::None as i32]));
+    (1085, "TeamPerPowerAddBuff") => TeamPerPowerAddBuff,
+        frame: CausingFrame,
+        runtime: |context| super::team_per_power_add_buff::rule_ops(context.managers, context.pool, context.subscriber, context.event?),
+        supports: super::team_per_power_add_buff::supports,
+        references: super::team_per_power_add_buff::references,
+        wire: (super::wire::BuffActWireDefinition::add(DefinitionKey::new(1085, "TeamPerPowerAddBuff"), &[EffectType::None as i32]));
+    (1086, "ToothFairyFantasy") => ToothFairyFantasy,
+        scoped_runtime: super::fantasy::rule_ops,
+        supports: super::fantasy::supports,
+        parser: super::fantasy::parse,
+        references: super::fantasy::references,
+        wire: (super::wire::BuffActWireDefinition::add(DefinitionKey::new(1086, "ToothFairyFantasy"), &[EffectType::None as i32]));
+    (1087, "EmitterExtraDamage") => EmitterExtraDamage,
+        event: EventKind::SkillAction, phase: HitPassives, source: Applier, actor: OpposingTeam,
+        runtime: |context| super::emitter_extra_damage::rule_ops(context.subscriber, context.event?),
+        supports: super::emitter_extra_damage::supports,
+        wire: (super::wire::BuffActWireDefinition::all(DefinitionKey::new(1087, "EmitterExtraDamage"), &[]));
+    (1092, "EmitterChangeDmgType") => EmitterChangeDmgType,
+        effect_time_subscription: false,
+        supports: super::emitter_damage_type::supports, state_consumer: true,
+        wire: (super::wire::BuffActWireDefinition::add(DefinitionKey::new(1092, "EmitterChangeDmgType"), &[EffectType::None as i32]));
     (1114, "HeatScaleBurnAddFix") => HeatScaleBurnAddFix;
     (1125, "TeamShareShield") => TeamShareShield, effect_time_subscription: false,
         supports: super::team_share_shield::supports, state_consumer: true, wire: (super::wire::BuffActWireDefinition::all(DefinitionKey::new(1125, "TeamShareShield"), &[]));
@@ -1557,7 +1781,11 @@ buff_act_definitions! {
         supports: super::team_immunity_times::supports, initial_state: SecondArgument,
         wire: (super::wire::BuffActWireDefinition::add(DefinitionKey::new(1126, "TeamImmunityTimes"), &[EffectType::None as i32]));
     (1102, "ToughnessRecover") => ToughnessRecover,
-        runtime: |context| super::toughness::recover_rule_ops(context.subscriber),
+        effect_time_subscription: false, events: [EventKind::ToughnessBroken],
+        setup: [RoundStartCondition(101)], side_subscriber_setup: [RoundStartCondition(101)],
+        frame: CausingFrame, source: Owner,
+        runtime: |context| super::toughness::on_break(context.managers, context.subscriber, context.event?),
+        setup_handler: |context| super::toughness::recover_rule_ops(context.managers, &context.subscriber.feature),
         supports: |args| matches!(args, [config_effect] if *config_effect >= 0),
         wire: (super::wire::BuffActWireDefinition::add(DefinitionKey::new(1102, "ToughnessRecover"), &[EffectType::None as i32]));
     (1127, "TeamExElectricTransConsumeValueAttr") => TeamExElectricTransConsumeValueAttr,
@@ -1573,6 +1801,30 @@ buff_act_definitions! {
     (1130, "DeviceCostReduce") => DeviceCostReduce,
         effect_time_subscription: false,
         supports: super::device_cost_reduce::supports, state_consumer: true, wire: (super::wire::BuffActWireDefinition::add(DefinitionKey::new(1130, "DeviceCostReduce"), &[EffectType::None as i32]));
+    (1133, "UnnamedAddSpCard") => SovereignCardGeneration,
+        fallible_scoped_runtime: super::create_sovereign_card::scoped_rule_ops,
+        supports: super::create_sovereign_card::supports,
+        references: references_for_feature,
+        completion_gap: "only player-hand zero-resource generation is captured; positive-resource consumption and enhancement tie selection remain unproven",
+        wire: (super::wire::BuffActWireDefinition::add(DefinitionKey::new(1133, "UnnamedAddSpCard"), &[EffectType::None as i32]));
+    (1134, "UnnamedUnlockSpCard") => SovereignCardUnlock,
+        event: EventKind::SovereignUnlock, source: Owner,
+        fallible_scoped_runtime: super::unlock_sovereign_card::rule_ops,
+        supports: |args| matches!(args, [31470163]),
+        references: references_for_feature,
+        wire: (super::wire::BuffActWireDefinition::add(DefinitionKey::new(1134, "UnnamedUnlockSpCard"), &[EffectType::None as i32]));
+    (1135, "UnnamedChargingSpCard") => SovereignCardCharge,
+        source: Owner, actor: Team,
+        fallible_scoped_runtime: super::charge_sovereign_card::rule_ops,
+        raw_supports: |_, raw| raw == "1135#1,3#2,4#5,6#7,8",
+        completion_gap: "positive charging of a future queued Sovereign card is unproven; held-card charging is implemented",
+        wire: (super::wire::BuffActWireDefinition::add(DefinitionKey::new(1135, "UnnamedChargingSpCard"), &[EffectType::None as i32]));
+    (1136, "PerBrokenAddBuff") => GuardBreakReward,
+        events: [EventKind::ToughnessBroken], source: Owner,
+        runtime: |context| super::guard_break_reward::rule_ops(context.managers, context.subscriber, context.event?),
+        raw_supports: |_, raw| matches!(raw, "1136#31470001#1" | "1136#31470001#2"),
+        references: references_for_feature,
+        wire: (super::wire::BuffActWireDefinition::add(DefinitionKey::new(1136, "PerBrokenAddBuff"), &[EffectType::None as i32]));
     (1139, "MeiLeiErCharge") => BuffOwnedCharge,
         effect_time_subscription: false,
         supports: |args| matches!(args, [trigger, limit, linked_skill]
@@ -1592,6 +1844,25 @@ buff_act_definitions! {
         effect_time_subscription: false,
         supports: |args| args.is_empty(), state_consumer: true,
         wire: (super::wire::BuffActWireDefinition::all(DefinitionKey::new(1140, "SkillNoUseActPoint"), &[]));
+    (1074, "UseSkillByTarget") => UseSkillByTarget, source: Owner, timing: AfterAction,
+        scoped_runtime: |context| super::cheng_heguang::ally_attack(context.managers, context.pool, context.subscriber, context.event?),
+        supports: |args| matches!(args, [3, skill_id, 3 | 4] if *skill_id > 0),
+        references: references_for_feature,
+        wire: (super::wire::BuffActWireDefinition::all(DefinitionKey::new(1074, "UseSkillByTarget"), &[]));
+    (1083, "AttrAsHalo") => AttrAsHalo, effect_time_subscription: false,
+        supports: |args| matches!(args, [219, rate] if *rate > 0), state_consumer: true,
+        wire: (super::wire::BuffActWireDefinition::all(DefinitionKey::new(1083, "AttrAsHalo"), &[]));
+    (1093, "ContinueChannel") => ContinueChannel, source: Owner, timing: AfterSettlement,
+        runtime: |context| super::cheng_heguang::round_start(context.managers, context.pool, context.subscriber, context.event?),
+        supports: |args| matches!(args, [skill_id, 2, 206, 0, 0] if *skill_id > 0),
+        references: references_for_feature,
+        wire: (super::wire::BuffActWireDefinition::all(DefinitionKey::new(1093, "ContinueChannel"), &[]));
+    (811, "Dream") => Dream, effect_time_subscription: false,
+        supports: |args| matches!(args, [] | [1]), state_consumer: true,
+        wire: (super::wire::BuffActWireDefinition::all(DefinitionKey::new(811, "Dream"), &[]));
+    (1089, "ReDealCardExclude") => ReDealCardExclude, effect_time_subscription: false,
+        supports: |args| args.is_empty(), state_consumer: true,
+        wire: (super::wire::BuffActWireDefinition::all(DefinitionKey::new(1089, "ReDealCardExclude"), &[]));
 }
 
 pub fn definitions() -> impl Iterator<Item = &'static BuffActDefinition> {
@@ -1627,12 +1898,52 @@ fn references_for_feature(
         }
     };
     match feature.kind {
-        Some(BuffActKind::TeamPerPowerAddBuff) => add_buff(&mut references, feature.args.get(3).copied()),
-        Some(BuffActKind::ToothFairyFantasy) => {
-            for index in [0, 3, 5, 6, 7, 8, 9] { add_buff(&mut references, feature.args.get(index).copied()); }
+        Some(BuffActKind::AddSelfSkill3Card) => add_skill(&mut references, feature.args.first().copied()),
+        Some(BuffActKind::ConsumeBuffAddSelfSkill3Card) => {
+            add_buff(&mut references, feature.args.first().copied());
+            add_skill(&mut references, feature.args.get(2).copied());
         }
-        Some(BuffActKind::ConsumeCurBuffAndAuraAddBuff) => add_buff(&mut references, feature.values.get(3).copied()),
-        Some(BuffActKind::ChangeEmitterSkill) => add_skill(&mut references, feature.values.get(1).copied()),
+        Some(BuffActKind::ColdSaturdayHurt) => add_buff(&mut references, feature.args.get(3).copied()),
+        Some(BuffActKind::ColdSaturdayPro) => add_skill(&mut references, feature.args.get(1).copied()),
+        Some(BuffActKind::RandomBuffByCasterDamage) => {
+            references.buffs.extend(feature.args.iter().take(3).copied().filter(|id| *id > 0));
+        }
+        Some(BuffActKind::RedOrBlueCount) => {
+            references.skills.extend(feature.args.iter().skip(1).copied().filter(|id| *id > 0));
+        }
+        Some(BuffActKind::ProtectTargetUseSkill) => add_skill(&mut references, feature.args.first().copied()),
+        Some(BuffActKind::UseSkillByTarget) => add_skill(&mut references, feature.args.get(1).copied()),
+        Some(BuffActKind::ContinueChannel) => add_skill(&mut references, feature.args.first().copied()),
+        Some(BuffActKind::AddPassiveSkillByLayer) => {
+            add_skill(&mut references, feature.args.get(1).copied());
+        }
+        Some(BuffActKind::DuduBoneContinueChannel) => {
+            add_buff(&mut references, feature.args.first().copied());
+            add_skill(&mut references, feature.args.get(3).copied());
+        }
+        Some(BuffActKind::ProbabilityAddBuff) => {
+            add_buff(&mut references, feature.args.get(1).copied())
+        }
+        Some(BuffActKind::AddBuffToSelf) => add_buff(&mut references, feature.args.get(2).copied()),
+        Some(BuffActKind::EnemyExitNumAddBuff) => {
+            add_buff(&mut references, feature.args.first().copied())
+        }
+        Some(BuffActKind::GuardBreakReward) => {
+            add_buff(&mut references, feature.args.first().copied());
+        }
+        Some(BuffActKind::HedoneCard) => {
+            add_skill(&mut references, feature.args.first().copied());
+            if feature.args.get(3) == Some(&1) {
+                add_buff(&mut references, feature.args.get(2).copied());
+            }
+        }
+        Some(BuffActKind::SovereignCardUnlock) => {
+            add_skill(&mut references, feature.args.first().copied());
+        }
+        Some(BuffActKind::SovereignCardGeneration) => {
+            add_skill(&mut references, feature.args.first().copied());
+            add_buff(&mut references, feature.args.get(2).copied());
+        }
         Some(BuffActKind::SubBuff) => add_buff(&mut references, feature.values.get(1).copied()),
         Some(BuffActKind::MasterHalo) => add_buff(&mut references, feature.values.get(2).copied()),
         Some(BuffActKind::BuffReplace) => add_buff(&mut references, feature.values.get(2).copied()),
@@ -1644,9 +1955,14 @@ fn references_for_feature(
             &mut references,
             super::transfer_energy_buff::referenced_buff(&feature.args),
         ),
+        Some(BuffActKind::ConsumeCurBuffAndAuraAddBuff) => add_buff(
+            &mut references,
+            super::consume_and_grant::referenced_buff(&feature.args),
+        ),
         Some(BuffActKind::AddPassiveSkills)
         | Some(BuffActKind::AddSpTempCard)
         | Some(BuffActKind::CastChannel)
+        | Some(BuffActKind::ChangeEmitterSkill)
         | Some(BuffActKind::CountContinueChannel)
         | Some(BuffActKind::SpecialCountCastChannel) => {
             add_skill(&mut references, feature.values.get(1).copied())
@@ -1666,7 +1982,11 @@ fn references_for_feature(
             );
         }
         Some(BuffActKind::BeatBack) => {
-            add_skill(&mut references, super::riposte::holder_skill(&feature.args))
+            add_skill(&mut references, super::riposte::holder_skill(&feature.args));
+            add_buff(
+                &mut references,
+                super::riposte::holder_consumed_buff(&feature.args),
+            );
         }
         Some(BuffActKind::BeatBackByCounter) => add_skill(
             &mut references,
@@ -1679,8 +1999,6 @@ fn references_for_feature(
                     *skill_id > 0 && game.is_some_and(|game| game.skill.get(*skill_id).is_some())
                 }))
         }
-        Some(BuffActKind::ProbabilityAddBuff) => add_buff(&mut references, feature.values.get(2).copied()),
-        Some(BuffActKind::EnemyExitNumAddBuff) => add_buff(&mut references, feature.values.get(1).copied()),
         Some(BuffActKind::AdrenalineAddCard) => {
             if let Some(raw) = feature.raw_cells.get(2)
                 && let Ok(skills) = raw

@@ -1,6 +1,155 @@
 use super::*;
 
 #[test]
+fn old_answers_threshold_counts_distinct_negative_status_types() {
+    init_config();
+    let fight = Fight {
+        attacker: Some(FightTeam { entitys: vec![FightEntityInfo {
+            uid: Some(10), current_hp: Some(100), ..Default::default()
+        }], ..Default::default() }),
+        defender: Some(FightTeam { entitys: vec![FightEntityInfo {
+            uid: Some(-1), current_hp: Some(100), ..Default::default()
+        }], ..Default::default() }),
+        ..Default::default()
+    };
+    let mut managers = BattleManagers::seeded(&fight);
+    let pool = TargetPool::from_fight(&fight);
+    let evaluate = |raw: &str, managers: &BattleManagers| {
+        let conditions = crate::engine::skill::condition::parse_conditions(config::configs::get(), raw);
+        conditions_fire_count(&conditions, -1, &[-1], Some(managers), &pool, TargetContext::default())
+    };
+    managers.buff.add(&managers.hp, 10, -1, 90271, 5);
+    managers.buff.add(&managers.hp, 10, -1, 90231, 1);
+    assert_eq!(evaluate("42104#3#2,6", &managers), 0);
+    managers.buff.add(&managers.hp, 10, -1, 90161, 1);
+    assert_eq!(evaluate("42104#3#2,6", &managers), 1);
+    assert_eq!(evaluate("42104#5#2,6", &managers), 0);
+    managers.buff.add(&managers.hp, 10, -1, 90221, 1);
+    managers.buff.add(&managers.hp, 10, -1, 6190534, 1);
+    assert_eq!(evaluate("42104#5#2,6", &managers), 1);
+}
+
+#[test]
+fn noire_counts_status_types_and_layers_separately_with_configured_caps() {
+    init_config();
+    let fight = Fight {
+        attacker: Some(FightTeam {
+            entitys: vec![FightEntityInfo {
+                uid: Some(10),
+                current_hp: Some(100),
+                ..Default::default()
+            }],
+            ..Default::default()
+        }),
+        defender: Some(FightTeam {
+            entitys: vec![FightEntityInfo {
+                uid: Some(-1),
+                current_hp: Some(100),
+                ..Default::default()
+            }],
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let pool = TargetPool::from_fight(&fight);
+    let mut managers = BattleManagers::seeded(&fight);
+    managers.buff.add(&managers.hp, 10, -1, 4150001, 5);
+    managers.buff.add(&managers.hp, 10, -1, 31041001, 3);
+    for (raw, expected) in [
+        ("705203#6#1#5", 2),
+        ("706203#6#1#10", 8),
+        ("706203#6#1#5", 5),
+        ("503203#1#2,4,6", 1),
+    ] {
+        let conditions =
+            crate::engine::skill::condition::parse_conditions(config::configs::get(), raw);
+        assert_eq!(
+            conditions_fire_count(
+                &conditions,
+                10,
+                &[-1],
+                Some(&managers),
+                &pool,
+                TargetContext::default()
+            ),
+            expected,
+            "{raw}"
+        );
+    }
+}
+
+#[test]
+fn willow_poison_count_uses_only_the_highest_enemy_and_rounds_down() {
+    init_config();
+    let fight = Fight {
+        attacker: Some(FightTeam {
+            entitys: vec![FightEntityInfo {
+                uid: Some(10),
+                current_hp: Some(100),
+                ..Default::default()
+            }],
+            ..Default::default()
+        }),
+        defender: Some(FightTeam {
+            entitys: [-1, -2]
+                .into_iter()
+                .map(|uid| FightEntityInfo {
+                    uid: Some(uid),
+                    current_hp: Some(100),
+                    ..Default::default()
+                })
+                .collect(),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let mut managers = BattleManagers::seeded(&fight);
+    let pool = TargetPool::from_fight(&fight);
+    let condition = ParsedCondition {
+        opcode: 766302,
+        type_name: "PerBuffIdCount2".into(),
+        kind: ParsedConditionKind::PerHighestBuffIdCount {
+            buff_id: 31041001,
+            divisor: 2,
+        },
+        raw_args: vec!["31041001".into(), "2".into()],
+    };
+    for target in [-1, -2] {
+        managers.buff.add(&managers.hp, 10, target, 31041001, 1);
+    }
+    assert_eq!(
+        conditions_fire_count(
+            std::slice::from_ref(&condition),
+            10,
+            &[-1, -2],
+            Some(&managers),
+            &pool,
+            TargetContext::default()
+        ),
+        0
+    );
+    for _ in 0..4 {
+        managers.buff.add(&managers.hp, 10, -1, 31041001, 1);
+    }
+    for _ in 0..3 {
+        managers.buff.add(&managers.hp, 10, -2, 31041006, 1);
+    }
+    assert_eq!(managers.buff.buff_id_or_type_amount(-1, 31041001), 5);
+    assert_eq!(managers.buff.buff_id_or_type_amount(-2, 31041001), 4);
+    assert_eq!(
+        conditions_fire_count(
+            &[condition],
+            10,
+            &[-1, -2],
+            Some(&managers),
+            &pool,
+            TargetContext::default()
+        ),
+        2
+    );
+}
+
+#[test]
 fn per_buff_id_count_repeats_once_per_matching_layer() {
     init_config();
     let fight = Fight {
@@ -453,6 +602,47 @@ fn accumulated_team_buff_count_preserves_all_crossed_thresholds() {
 }
 
 #[test]
+fn accumulated_owner_buff_type_count_crosses_the_configured_threshold() {
+    init_config();
+    let fight = Fight {
+        attacker: Some(FightTeam {
+            entitys: vec![FightEntityInfo {
+                uid: Some(10),
+                team_type: Some(1),
+                ..Default::default()
+            }],
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let mut managers = BattleManagers::seeded(&fight);
+    managers.buff.add(&managers.hp, 10, 10, 31402004, 8);
+    let condition = exact_condition(
+        730212,
+        "AccAddBuffCountByBuffTypeIdAllEffect",
+        &["31400004", "8"],
+    );
+
+    assert_eq!(
+        conditions_fire_count(
+            &[condition],
+            10,
+            &[10],
+            Some(&managers),
+            &TargetPool::from_fight(&fight),
+            TargetContext {
+                added_buff_id: 31402004,
+                added_buff_type_id: 31400004,
+                added_buff_amount: 8,
+                added_buff_target_uid: 10,
+                ..Default::default()
+            },
+        ),
+        1
+    );
+}
+
+#[test]
 fn round_power_conditions_preserve_consumed_and_overflow_counts() {
     init_config();
     let fight = Fight {
@@ -658,22 +848,4 @@ fn poison_group_presence_is_evaluated_per_target() {
         &pool,
         TargetContext::default(),
     ));
-}
-
-
-#[test]
-fn per_aura_765203_repeats_once_per_current_eureka() {
-    init_config();
-    let fight = Fight { attacker: Some(FightTeam { entitys: vec![FightEntityInfo {
-        uid: Some(10), current_hp: Some(100), power_infos: vec![PowerInfo {
-            power_id: Some(1), num: Some(4), max: Some(10),
-        }], ..Default::default() }], ..Default::default() }), ..Default::default() };
-    let mut managers = BattleManagers::seeded(&fight);
-    let condition = exact_condition(765203, "PerAura", &[]);
-    let pool = TargetPool::from_fight(&fight);
-    for count in [0, 1, 4, 10] {
-        managers.eureka.set(10, 1, count);
-        assert_eq!(conditions_fire_count(&[condition.clone()], 10, &[10], Some(&managers),
-            &pool, TargetContext::default()), count);
-    }
 }

@@ -461,8 +461,8 @@ mod tests {
             raw: "10004#10#1#312401451,31240121".to_owned(),
         };
         let action = |skill_id, rank| crate::engine::skill::action::SkillActionEvent {
-            card_index: 0,
             source_uid: 11,
+            card_index: 0,
             skill_id,
             target_uid: -1,
             target_uids: vec![-1],
@@ -618,8 +618,8 @@ mod tests {
         let catalog =
             SkillEffectCatalog::from_roots(config::configs::get(), [31240103, 312401453], []);
         let event = BattleEvent::SkillAction(crate::engine::skill::action::SkillActionEvent {
-            card_index: 0,
             source_uid: 10,
+            card_index: 0,
             skill_id: 31240103,
             target_uid: -1,
             target_uids: vec![-1, -1, -2],
@@ -656,7 +656,7 @@ mod tests {
             .unwrap()
             .buff_acts
             .into_iter()
-            .flat_map(|(_, ops)| ops.unwrap_or_default())
+            .flat_map(|(_, ops)| ops.unwrap().unwrap_or_default())
             .collect::<Vec<_>>()
         };
         let mut without_field = fight.clone();

@@ -42,6 +42,17 @@ fn queued_invalid_ultimate_removal(
     let BattleEvent::ExPointChanged(change) = event else {
         return None;
     };
+    // Rouge's linked own/Aid ultimates are reconciled together by its event
+    // observer. Two independent removals would shift the same hand twice.
+    if managers.rouge.context().is_some_and(|context| {
+        context.catalyst.is_some()
+            || context
+                .support_ultimates
+                .iter()
+                .any(|mapping| mapping.owner_uid == change.target_uid)
+    }) {
+        return None;
+    }
     let entity = pool
         .attacker_main
         .iter()
@@ -56,25 +67,19 @@ fn queued_invalid_ultimate_removal(
         .card
         .hand()
         .iter()
-        .find(|card| mechanic.is_ultimate(managers, card, entity))
+        .find(|card| {
+            !crate::engine::manager::card::CardManager::is_sovereign(card)
+                && mechanic.is_ultimate(managers, card, entity)
+        })
         .cloned();
     if mechanic.ultimate_ready(managers, entity) {
         return None;
-    }
-    let current = current?;
-    if entity.model_id == 3088 {
-        tracing::info!(moxie_before = change.before, moxie_after = change.after,
-            moxie_now = managers.ex_point.get(entity.uid),
-            required = mechanic.required_ultimate_cost(managers, entity),
-            blocked = managers.buff.has_buff_act_kind(entity.uid,
-                crate::engine::skill::buff_act::registry::BuffActKind::CantGetExskill),
-            "Semmelweis ultimate card removal queued");
     }
     Some(QueuedOp {
         op: RuleOp::Command(BattleCommand::Card(CardCommand::SetUltimateAvailability(
             CardSetUltimateAvailability {
                 origin: ULTIMATE_AVAILABILITY_ORIGIN,
-                card: current,
+                card: current?,
                 available: false,
             },
         ))),
@@ -376,7 +381,13 @@ fn dispatch_event_batch_inner(
                     .iter()
                     .filter_map(|event| match event {
                         BattleEvent::Hit(hit) if hit.target_uid == *target_uid => {
-                            pool.entity(hit.source_uid).map(|entity| entity.damage_type)
+                            pool.entity(hit.source_uid).map(|_| {
+                                crate::engine::skill::buff_act::emitter_damage_type::source_type(
+                                    hit.source_uid,
+                                    pool,
+                                    managers,
+                                )
+                            })
                         }
                         _ => None,
                     })

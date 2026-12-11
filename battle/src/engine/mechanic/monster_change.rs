@@ -11,6 +11,7 @@ use crate::engine::{
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MonsterChangeCommand {
     pub entity: EntityCommand,
+    pub clear_cards: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -54,7 +55,7 @@ pub(crate) fn execute(
         .ok_or(MonsterChangeError::InvalidCommand)?;
     let toughness_before: Option<ToughnessState> = managers.toughness.get(target_uid);
     let entity = managers.execute_entity(command.entity)?;
-    if !reset {
+    if !reset && !command.clear_cards {
         return Ok(MonsterChangeChanges {
             entity,
             toughness: None,
@@ -62,11 +63,11 @@ pub(crate) fn execute(
         });
     }
 
-    let toughness = Some(
+    let toughness = reset.then(|| {
         managers
             .toughness
-            .settle_transform_reset(target_uid, toughness_before),
-    );
+            .settle_transform_reset(target_uid, toughness_before)
+    });
     let cards = managers.execute_card(CardCommand::InvalidateAiOwner(CardInvalidateAiOwner {
         origin: CommandOrigin {
             domain: entity.origin.domain,
@@ -125,6 +126,7 @@ mod tests {
 
     fn command(reset_state: i32) -> MonsterChangeCommand {
         MonsterChangeCommand {
+            clear_cards: false,
             entity: EntityCommand {
                 origin: ORIGIN,
                 source_uid: -7,

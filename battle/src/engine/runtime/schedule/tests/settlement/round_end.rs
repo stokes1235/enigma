@@ -363,6 +363,150 @@ fn final_settlement_runs_side_expiry_reactions_before_entity_expiry() {
 }
 
 #[test]
+fn wangqi_return_uses_its_lifecycle_frame_after_final_settlement() {
+    init_config();
+    let fight = Fight {
+        attacker: Some(FightTeam {
+            entitys: vec![FightEntityInfo {
+                uid: Some(10),
+                team_type: Some(1),
+                current_hp: Some(1_000),
+                buffs: vec![BuffInfo {
+                    uid: Some(20),
+                    buff_id: Some(31410409),
+                    from_uid: Some(10),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }],
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let pool = TargetPool::from_fight(&fight);
+    let mut managers = BattleManagers::seeded(&fight);
+    let catalog = SkillEffectCatalog::from_roots(
+        config::configs::get(),
+        [31411151, 31411152, 31411153],
+        std::iter::empty(),
+    );
+    managers
+        .field
+        .execute_command(FieldCommand {
+            origin: CommandOrigin {
+                domain: RuleDomain::Behavior,
+                key: DefinitionKey::new(50019, "AddMagicCircle"),
+            },
+            team: 1,
+            operation: FieldOperation::DeployIfAbsent {
+                definition: FieldDefinition {
+                    field_id: 42004,
+                    duration: 1,
+                },
+                create_uid: 10,
+                initial_level: 4,
+                thresholds: Vec::new(),
+            },
+        })
+        .unwrap();
+    for buff_id in [31410601, 31412602, 31410603] {
+        managers
+            .execute_buff(crate::engine::manager::buff::BuffCommand::Grant(
+                crate::engine::manager::buff::BuffGrant {
+                    origin: CommandOrigin {
+                        domain: RuleDomain::Behavior,
+                        key: DefinitionKey::new(50019, "AddMagicCircle"),
+                    },
+                    source_uid: 10,
+                    target_uid: crate::engine::manager::emitter::UID,
+                    buff_id,
+                    amount: None,
+                    occurrences: 1,
+                    child_uid_reservations: 0,
+                },
+            ))
+            .unwrap();
+    }
+    managers.field.begin_round();
+
+    let result = run_round_end_final_settlement(
+        &mut managers,
+        &pool,
+        &catalog,
+        &mut RoundDeterminism::default(),
+        TargetContext::default(),
+        Vec::new(),
+    )
+    .unwrap();
+
+    let steps = crate::engine::packet::timeline::project_for_version(&result.frames, 7).unwrap();
+    let parent = steps
+        .iter()
+        .find(|step| {
+            step.act_effect.iter().any(|effect| {
+                effect.fight_step.as_ref().is_some_and(|nested| {
+                    nested.act_effect.iter().any(|effect| {
+                        effect.effect_type
+                            == Some(
+                                sonettobuf::effect_type_enum::EffectType::Magiccircledelete as i32,
+                            )
+                    })
+                })
+            })
+        })
+        .unwrap();
+    let nested = parent.act_effect[0].fight_step.as_ref().unwrap();
+    assert_eq!(
+        (nested.from_id, nested.to_id, nested.act_id),
+        (Some(0), Some(0), Some(0))
+    );
+    assert_eq!(
+        nested
+            .act_effect
+            .iter()
+            .filter(|effect| {
+                effect.effect_type == Some(sonettobuf::effect_type_enum::EffectType::Buffdel as i32)
+            })
+            .count(),
+        3
+    );
+    assert!(nested.act_effect.iter().any(|effect| {
+        effect.effect_type
+            == Some(sonettobuf::effect_type_enum::EffectType::Magiccircledelete as i32)
+    }));
+    let parent_effects = parent
+        .act_effect
+        .iter()
+        .filter_map(|effect| effect.effect_type)
+        .collect::<Vec<_>>();
+    assert_eq!(
+        parent_effects
+            .iter()
+            .filter(|effect| {
+                **effect == sonettobuf::effect_type_enum::EffectType::Buffadd as i32
+            })
+            .count(),
+        3
+    );
+    assert!(
+        parent_effects.contains(&(sonettobuf::effect_type_enum::EffectType::Magiccircleadd as i32))
+    );
+    assert!(
+        !parent_effects
+            .contains(&(sonettobuf::effect_type_enum::EffectType::Magiccircledelete as i32))
+    );
+    let returned = parent
+        .act_effect
+        .iter()
+        .find(|effect| {
+            effect.effect_type
+                == Some(sonettobuf::effect_type_enum::EffectType::Magiccircleadd as i32)
+        })
+        .unwrap();
+    assert_eq!(returned.magic_circle.as_ref().unwrap().electric_level, None);
+}
+
+#[test]
 fn scalding_incantations_settle_current_hp_in_one_round_end_frame() {
     init_config();
     let entity = |uid, hp| FightEntityInfo {
@@ -792,4 +936,130 @@ fn special_count_channel_casts_once_then_deletes_its_carrier() {
     .unwrap();
     let steps = crate::engine::packet::timeline::project(&second.output.frames).unwrap();
     assert!(!steps.iter().any(|step| find_step(step, 31070151).is_some()));
+}
+
+#[test]
+fn paper_heron_ultimate_refreshes_her_active_tier_three_circle() {
+    use crate::engine::skill::action::{
+        SkillExecutionMode, SkillInvocation, SkillRequest, SkillTarget,
+    };
+    use sonettobuf::effect_type_enum::EffectType;
+
+    init_config();
+    for (circle_id, skill_id, remaining) in [
+        (40004, 31410131, 1),
+        (41004, 31410131, 2),
+        (42004, 31410131, 3),
+        (43004, 31413131, 1),
+        (44004, 31414131, 2),
+        (45004, 31414131, 4),
+    ] {
+        let entity = |uid, team, model| FightEntityInfo {
+            uid: Some(uid),
+            model_id: Some(model),
+            team_type: Some(team),
+            position: Some(1),
+            current_hp: Some(100_000),
+            attr: Some(HeroAttribute {
+                hp: Some(100_000),
+                attack: Some(1_000),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let fight = Fight {
+            version: Some(7),
+            attacker: Some(FightTeam {
+                entitys: vec![FightEntityInfo {
+                    ex_skill: Some(skill_id),
+                    buffs: vec![BuffInfo {
+                        uid: Some(20),
+                        buff_id: Some(31410409),
+                        from_uid: Some(10),
+                        ..Default::default()
+                    }],
+                    ..entity(10, 1, 3141)
+                }],
+                ..Default::default()
+            }),
+            defender: Some(FightTeam {
+                entitys: vec![entity(-1, 2, 1001)],
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let pool = TargetPool::from_fight(&fight);
+        let mut managers = BattleManagers::seeded(&fight);
+        let catalog = managers.catalog().skill_effects_for_fight(&fight);
+        let mut rng = RoundDeterminism::with_seed(1);
+        managers
+            .field
+            .execute_command(FieldCommand {
+                origin: CommandOrigin {
+                    domain: RuleDomain::Behavior,
+                    key: DefinitionKey::new(50019, "AddMagicCircle"),
+                },
+                team: 1,
+                operation: FieldOperation::DeployIfAbsent {
+                    definition: FieldDefinition {
+                        field_id: circle_id,
+                        duration: remaining,
+                    },
+                    create_uid: 10,
+                    initial_level: 0,
+                    thresholds: Vec::new(),
+                },
+            })
+            .unwrap();
+        managers.field.begin_round();
+
+        let mut invocation: SkillInvocation = SkillRequest {
+            source_uid: 10,
+            skill_id,
+        }
+        .into();
+        invocation.mode = SkillExecutionMode::Active;
+        invocation.target = SkillTarget::Explicit(-1);
+        let action = drain::run_action(
+            &mut managers,
+            &pool,
+            &catalog,
+            &mut rng,
+            TargetContext::default(),
+            [],
+            invocation,
+        )
+        .unwrap();
+        let field = managers.field.get(1).unwrap();
+        assert_eq!(
+            (field.definition.field_id, field.definition.duration),
+            (circle_id, 4),
+            "ultimate {skill_id}, field {circle_id}"
+        );
+        let steps =
+            crate::engine::packet::timeline::project_for_version(&action.frames, 7).unwrap();
+        if remaining < 4 {
+            assert!(has_effect(&steps, &|effect| effect.effect_type
+                == Some(EffectType::Magiccircleupdate as i32)
+                && effect
+                    .magic_circle
+                    .as_ref()
+                    .is_some_and(|info| info.magic_circle_id
+                        == Some(circle_id)
+                        && info.round == Some(4))));
+        }
+        for expected in [4, 3] {
+            run_round_end_final_settlement(
+                &mut managers,
+                &pool,
+                &catalog,
+                &mut rng,
+                TargetContext::default(),
+                Vec::new(),
+            )
+            .unwrap();
+            assert_eq!(managers.field.get(1).unwrap().definition.duration, expected);
+            managers.field.begin_round();
+        }
+    }
 }

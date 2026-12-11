@@ -35,13 +35,10 @@ pub fn supports_be_attacked(args: &[i32]) -> bool {
 
 pub fn attribute_delta(feature: &ActiveBuffFeature, attr_id: AttrId) -> i32 {
     match feature.values.as_slice() {
-        [_, raw_attr_id, value, ..] if *raw_attr_id == attr_id as i32 => {
-            // Tooth Fairy's count is remaining attack charges, not damage stacks.
-            let charges = [30530601..=30530605, 30532601..=30532605,
-                30533601..=30533605, 30535601..=30535605]
-                .iter().any(|range| range.contains(&feature.buff_id));
-            value * if charges { i32::from(feature.amount > 0) } else { feature.amount }
-        },
+        // These effects spend one charge per attack. The count is the
+        // number of attacks remaining, not the size of the modifier.
+        [112 | 113, raw_attr_id, value, ..] if *raw_attr_id == attr_id as i32 => *value,
+        [_, raw_attr_id, value, ..] if *raw_attr_id == attr_id as i32 => value * feature.amount,
         _ => 0,
     }
 }
@@ -132,6 +129,9 @@ fn consume_command(managers: &BattleManagers, feature: &ActiveBuffFeature) -> Op
     if !consumes_after_attack(feature) {
         return None;
     }
+    if super::bullet::preserves_last_charge(managers, feature.owner_uid, feature.buff_uid) {
+        return None;
+    }
     managers
         .buff
         .snapshot(feature.owner_uid, feature.buff_uid)?;
@@ -170,19 +170,42 @@ mod tests {
 
     #[test]
     fn type_owned_args_are_an_attack_local_consumable_attribute() {
-        let morale = feature(vec![113, AttrId::DmgBonus as i32, 500, 1]);
+        let morale = ActiveBuffFeature {
+            amount: 3,
+            ..feature(vec![113, AttrId::DmgBonus as i32, 500, 1])
+        };
         assert_eq!(attribute_delta(&morale, AttrId::DmgBonus), 500);
         assert_eq!(attribute_delta(&morale, AttrId::CriticalDmg), 0);
         assert!(consumes_after_attack(&morale));
+
+        let ultimate = ActiveBuffFeature {
+            amount: 3,
+            act_type: "AttrOnlyCalDamageAttackBigSkill".to_owned(),
+            values: vec![1001, AttrId::DmgBonus as i32, 500, 1],
+            ..feature(Vec::new())
+        };
+        assert_eq!(attribute_delta(&ultimate, AttrId::DmgBonus), 1_500);
     }
 
     #[test]
-    fn tooth_fairy_attack_charges_do_not_multiply_damage_bonus() {
-        let mut bonus = feature(vec![113, AttrId::DmgBonus as i32, 80, 1]);
-        bonus.buff_id = 30535601;
-        for remaining in 1..=5 {
-            bonus.amount = remaining;
-            assert_eq!(attribute_delta(&bonus, AttrId::DmgBonus), 80);
+    fn incoming_attack_charges_keep_the_configured_damage_modifier() {
+        for (buff_id, value) in [(302, 250), (30740171, -250)] {
+            let mut status = ActiveBuffFeature {
+                buff_id,
+                act_type: "AttrOnlyCalDamageBeAttacked".to_owned(),
+                ..feature(vec![112, AttrId::DmgTakenReduction.id(), value, 1])
+            };
+            for charges in [1, 2, 4] {
+                status.amount = charges;
+                assert_eq!(
+                    incoming_attribute_delta(
+                        &status,
+                        EntityDamageType::Reality,
+                        AttrId::DmgTakenReduction,
+                    ),
+                    value
+                );
+            }
         }
     }
 

@@ -11,10 +11,15 @@ use crate::engine::{
     },
 };
 
+pub type BuffActDispatch = (
+    BuffActSubscriber,
+    Result<Option<Vec<buff_act::BuffActRuleOp>>, buff_act::BuffActRuleError>,
+);
+
 #[derive(Debug, Default)]
 pub struct DispatchBatch {
     pub skills: Vec<(SkillSubscriber, RuleOp)>,
-    pub buff_acts: Vec<(BuffActSubscriber, Option<Vec<buff_act::BuffActRuleOp>>)>,
+    pub buff_acts: Vec<BuffActDispatch>,
     pub(crate) following: Vec<DispatchBatch>,
 }
 
@@ -41,8 +46,7 @@ pub enum ReactionLane {
     BuffActsAfterSettlement,
 }
 
-pub(crate) struct DispatchSelection<'a> {
-    pub owner_uids: Option<&'a [i64]>,
+pub(crate) struct DispatchSelection {
     pub publication: Option<crate::engine::event::subscription::PublicationPhase>,
     pub lane: Option<ReactionLane>,
     pub timing: crate::engine::event::subscription::ReactionTiming,
@@ -128,13 +132,23 @@ fn outputs(
             (subscriber, output)
         })
         .collect();
+    // All these subscribers are evaluated against the same immutable battle
+    // snapshot. Keep their poison multipliers only for this output batch.
+    let mut poison_cache = buff_act::damage_over_time::PoisonCalculationCache::default();
     let buff_acts = subscribers
         .buff_acts
         .into_iter()
         .filter(|subscriber| buff_act::subscriber_kind(subscriber).is_some())
         .map(|subscriber| {
-            let output =
-                buff_act::rule_ops(managers, pool, catalog, determinism, &subscriber, event);
+            let output = buff_act::try_rule_ops_with_poison_cache(
+                managers,
+                pool,
+                catalog,
+                determinism,
+                &subscriber,
+                event,
+                Some(&mut poison_cache),
+            );
             (subscriber, output)
         })
         .collect();
@@ -261,30 +275,37 @@ pub fn dispatch_event(
     )
 }
 
+pub(crate) fn compiled_event_subscribers(
+    pool: &TargetPool,
+    managers: &BattleManagers,
+    catalog: &SkillEffectCatalog,
+    event: &BattleEvent,
+    owner_uids: Option<&[i64]>,
+) -> Result<subscriber::EventSubscribers, SubscriberError> {
+    if let Some(owner_uids) = owner_uids {
+        subscriber::for_compiled_owner_events(
+            pool,
+            managers,
+            catalog,
+            event.subscription_kinds(),
+            owner_uids,
+        )
+    } else {
+        subscriber::for_compiled_events(pool, managers, catalog, event.subscription_kinds())
+    }
+}
+
 pub(crate) fn dispatch_selected_event(
     pool: &TargetPool,
     managers: &BattleManagers,
     catalog: &SkillEffectCatalog,
     determinism: &mut crate::engine::runtime::determinism::RoundDeterminism,
     event: &BattleEvent,
-    selection: DispatchSelection<'_>,
+    compiled: &subscriber::EventSubscribers,
+    selection: DispatchSelection,
     multiplicity: Option<&mut DispatchMultiplicity<'_>>,
 ) -> Result<DispatchBatch, SubscriberError> {
-    let mut subscribers = subscriber::for_compiled_selected_events(
-        pool, managers, catalog, event.subscription_kinds(), selection.owner_uids,
-        !matches!(selection.lane, Some(ReactionLane::BuffActs | ReactionLane::BuffActsBeforeSettlement | ReactionLane::BuffActsAfterSettlement)),
-        !matches!(selection.lane, Some(ReactionLane::Skills)),
-    )?;
-    if let Some(publication) = selection.publication {
-        retain_publication(&mut subscribers, publication);
-    }
-    retain_reaction_lane(&mut subscribers, selection.lane);
-    retain_reaction_timing(
-        &mut subscribers,
-        selection.timing,
-        event,
-        matches!(selection.lane, Some(ReactionLane::Skills)),
-    );
+    let subscribers = select_compiled_event(compiled, &selection, event);
     Ok(if let Some(multiplicity) = multiplicity {
         dispatch_subscribers_with_multiplicity(
             subscribers,
@@ -298,6 +319,45 @@ pub(crate) fn dispatch_selected_event(
     } else {
         dispatch_subscribers(subscribers, pool, managers, catalog, determinism, event)
     })
+}
+
+fn select_compiled_event(
+    compiled: &subscriber::EventSubscribers,
+    selection: &DispatchSelection,
+    event: &BattleEvent,
+) -> subscriber::EventSubscribers {
+    let delay_shared_hit = matches!(selection.lane, Some(ReactionLane::Skills));
+    let skills = compiled
+        .skills
+        .iter()
+        .filter(|item| {
+            !matches!(
+                selection.lane,
+                Some(
+                    ReactionLane::BuffActs
+                        | ReactionLane::BuffActsBeforeSettlement
+                        | ReactionLane::BuffActsAfterSettlement
+                )
+            ) && selection
+                .publication
+                .is_none_or(|phase| skill_publication_matches(item.key, phase))
+                && timing_matches(item.key.timing, selection.timing, event, delay_shared_hit)
+        })
+        .copied()
+        .collect();
+    let buff_acts = compiled
+        .buff_acts
+        .iter()
+        .filter(|item| {
+            buff_lane_matches(item.key.timing, selection.lane)
+                && selection
+                    .publication
+                    .is_none_or(|phase| item.key.publication == phase)
+                && timing_matches(item.key.timing, selection.timing, event, delay_shared_hit)
+        })
+        .cloned()
+        .collect();
+    subscriber::EventSubscribers { skills, buff_acts }
 }
 
 pub fn dispatch_event_phase(
@@ -499,12 +559,17 @@ fn retain_observing_subscribers(
         })
     });
     if let Some(action) = event.skill_action_event() {
+        // The Counter bond is carried by every teammate and grants a team-wide stack.
+        let mut counter_bonds = std::collections::HashSet::new();
         subscribers.skills.retain(|subscriber| {
             skill_subscriber_observes_action(pool, subscriber, action)
                 && (subscriber.key.event != EventKind::SkillAction
                     || subscriber.key.phase == Some(action.phase)
                     || (subscriber.key.phase.is_none()
                         && action.phase == crate::engine::skill::action::SkillPhase::AfterHit))
+                && (!matches!(subscriber.skill_id, 120390149..=120390151)
+                    || counter_bonds
+                        .insert((pool.team_type(subscriber.owner_uid), subscriber.skill_id)))
         });
         subscribers.buff_acts.retain(|subscriber| {
             let observes_actor = match buff_act::registry::runtime_actor_scope(
@@ -618,9 +683,7 @@ fn retain_observing_subscribers(
         });
         subscribers
             .buff_acts
-            .retain(|subscriber| subscriber.owner_uid == death.target_uid
-                || buff_act::subscriber_kind(subscriber)
-                    == Some(buff_act::registry::BuffActKind::EnemyExitNumAddBuff));
+            .retain(|subscriber| subscriber.owner_uid == death.target_uid);
     }
 }
 
@@ -756,45 +819,64 @@ fn retain_publication(
     subscribers: &mut subscriber::EventSubscribers,
     publication: crate::engine::event::subscription::PublicationPhase,
 ) {
-    use crate::engine::event::subscription::{PublicationPhase, ReactionTiming};
-
-    subscribers.skills.retain(|subscriber| match publication {
-        PublicationPhase::BeforePublish => {
-            subscriber.key.timing == ReactionTiming::Immediate
-                && subscriber.key.publication == PublicationPhase::BeforePublish
-        }
-        PublicationPhase::AfterPublish => {
-            subscriber.key.timing != ReactionTiming::Immediate
-                || subscriber.key.publication == PublicationPhase::AfterPublish
-        }
-    });
+    subscribers
+        .skills
+        .retain(|subscriber| skill_publication_matches(subscriber.key, publication));
     subscribers
         .buff_acts
         .retain(|subscriber| subscriber.key.publication == publication);
 }
 
+fn skill_publication_matches(
+    key: crate::engine::event::subscription::SubscriptionKey,
+    publication: crate::engine::event::subscription::PublicationPhase,
+) -> bool {
+    use crate::engine::event::subscription::{PublicationPhase, ReactionTiming};
+
+    match publication {
+        PublicationPhase::BeforePublish => {
+            key.timing == ReactionTiming::Immediate
+                && key.publication == PublicationPhase::BeforePublish
+        }
+        PublicationPhase::AfterPublish => {
+            key.timing != ReactionTiming::Immediate
+                || key.publication == PublicationPhase::AfterPublish
+        }
+    }
+}
+
+#[cfg(test)]
 fn retain_reaction_lane(
     subscribers: &mut subscriber::EventSubscribers,
     lane: Option<ReactionLane>,
 ) {
+    match lane {
+        Some(ReactionLane::Skills) => subscribers.buff_acts.clear(),
+        Some(
+            ReactionLane::BuffActs
+            | ReactionLane::BuffActsBeforeSettlement
+            | ReactionLane::BuffActsAfterSettlement,
+        ) => {
+            subscribers.skills.clear();
+            subscribers
+                .buff_acts
+                .retain(|subscriber| buff_lane_matches(subscriber.key.timing, lane));
+        }
+        None => {}
+    }
+}
+
+fn buff_lane_matches(
+    timing: crate::engine::event::subscription::ReactionTiming,
+    lane: Option<ReactionLane>,
+) -> bool {
     use crate::engine::event::subscription::ReactionTiming;
 
     match lane {
-        Some(ReactionLane::Skills) => subscribers.buff_acts.clear(),
-        Some(ReactionLane::BuffActs) => subscribers.skills.clear(),
-        Some(ReactionLane::BuffActsBeforeSettlement) => {
-            subscribers.skills.clear();
-            subscribers
-                .buff_acts
-                .retain(|subscriber| subscriber.key.timing != ReactionTiming::AfterSettlement);
-        }
-        Some(ReactionLane::BuffActsAfterSettlement) => {
-            subscribers.skills.clear();
-            subscribers
-                .buff_acts
-                .retain(|subscriber| subscriber.key.timing == ReactionTiming::AfterSettlement);
-        }
-        None => {}
+        Some(ReactionLane::Skills) => false,
+        Some(ReactionLane::BuffActsBeforeSettlement) => timing != ReactionTiming::AfterSettlement,
+        Some(ReactionLane::BuffActsAfterSettlement) => timing == ReactionTiming::AfterSettlement,
+        Some(ReactionLane::BuffActs) | None => true,
     }
 }
 
@@ -804,21 +886,29 @@ fn retain_reaction_timing(
     event: &BattleEvent,
     delay_shared_hit: bool,
 ) {
+    subscribers.skills.retain(|subscriber| {
+        timing_matches(subscriber.key.timing, timing, event, delay_shared_hit)
+    });
+    subscribers.buff_acts.retain(|subscriber| {
+        timing_matches(subscriber.key.timing, timing, event, delay_shared_hit)
+    });
+}
+
+fn timing_matches(
+    declared: crate::engine::event::subscription::ReactionTiming,
+    timing: crate::engine::event::subscription::ReactionTiming,
+    event: &BattleEvent,
+    delay_shared_hit: bool,
+) -> bool {
     use crate::engine::event::subscription::ReactionTiming;
 
     let shared_hit =
         delay_shared_hit && matches!(event, BattleEvent::Hit(hit) if hit.share_count > 0);
-    let selected = |declared| match declared {
+    match declared {
         ReactionTiming::AfterSharedHit if shared_hit => timing == ReactionTiming::AfterSharedHit,
         ReactionTiming::AfterSharedHit => timing == ReactionTiming::Immediate,
         declared => declared == timing,
-    };
-    subscribers
-        .skills
-        .retain(|subscriber| selected(subscriber.key.timing));
-    subscribers
-        .buff_acts
-        .retain(|subscriber| selected(subscriber.key.timing));
+    }
 }
 
 #[cfg(test)]

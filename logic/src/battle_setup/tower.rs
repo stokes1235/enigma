@@ -39,20 +39,33 @@ pub fn validate_battle_start(
     // Tutorial encounters use a fixed trial boss and talent plan, even if the
     // player has never unlocked that boss or has another plan selected.
     let teach = (context.tower_type == TowerType::Boss.id() && context.layer_id == 0)
-        .then(|| tables.tower_boss_teach.iter().find(|row| {
-            row.tower_id == context.tower_id && row.teach_id == context.difficulty
-                && row.episode_id == episode_id
-        })).flatten();
+        .then(|| {
+            tables.tower_boss_teach.iter().find(|row| {
+                row.tower_id == context.tower_id
+                    && row.teach_id == context.difficulty
+                    && row.episode_id == episode_id
+            })
+        })
+        .flatten();
     if let Some(teach) = teach {
-        let boss = tables.tower_boss.iter().find(|row| row.tower_id == context.tower_id)
+        let boss = tables
+            .tower_boss
+            .iter()
+            .find(|row| row.tower_id == context.tower_id)
             .ok_or_else(|| anyhow::anyhow!("tutorial has no configured boss"))?;
-        anyhow::ensure!(tables.tower_talent_plan.iter().any(|plan|
-            plan.boss_id == boss.boss_id && plan.plan_id == teach.plan_id),
-            "tutorial has no configured talent plan");
+        anyhow::ensure!(
+            tables
+                .tower_talent_plan
+                .iter()
+                .any(|plan| plan.boss_id == boss.boss_id && plan.plan_id == teach.plan_id),
+            "tutorial has no configured talent plan"
+        );
         if let Some(group) = dungeon.fight_group.as_mut() {
             let selected = group.assist_boss_id.unwrap_or_default();
-            anyhow::ensure!(selected == 0 || selected == boss.boss_id,
-                "tutorial selected a different assist boss");
+            anyhow::ensure!(
+                selected == 0 || selected == boss.boss_id,
+                "tutorial selected a different assist boss"
+            );
             group.assist_boss_id = Some(boss.boss_id);
         }
         context.talent_plan_id = teach.plan_id;
@@ -143,15 +156,27 @@ pub async fn build_fight(
     let tables = config::configs::get();
     let teaching = context.tower_type == TowerType::Boss.id() && context.layer_id == 0;
     let boss_level = if teaching {
-        let teach = tables.tower_boss_teach.iter().find(|row| row.tower_id == context.tower_id
-            && row.teach_id == context.difficulty && row.episode_id == episode_id)
+        let teach = tables
+            .tower_boss_teach
+            .iter()
+            .find(|row| {
+                row.tower_id == context.tower_id
+                    && row.teach_id == context.difficulty
+                    && row.episode_id == episode_id
+            })
             .ok_or_else(|| anyhow::anyhow!("unknown boss tutorial"))?;
-        let boss = tables.tower_boss.iter().find(|row| row.tower_id == context.tower_id)
+        let boss = tables
+            .tower_boss
+            .iter()
+            .find(|row| row.tower_id == context.tower_id)
             .ok_or_else(|| anyhow::anyhow!("tutorial has no configured boss"))?;
-        anyhow::ensure!(boss.boss_id == boss_id && teach.plan_id == context.talent_plan_id,
-            "invalid boss tutorial setup");
+        anyhow::ensure!(
+            boss.boss_id == boss_id && teach.plan_id == context.talent_plan_id,
+            "invalid boss tutorial setup"
+        );
         tower_const(tables, TowerConstId::TeachBossLevel)
-            .filter(|level| *level > 0).ok_or_else(|| anyhow::anyhow!("missing tutorial boss level"))?
+            .filter(|level| *level > 0)
+            .ok_or_else(|| anyhow::anyhow!("missing tutorial boss level"))?
     } else {
         let owned_level = tower_db::assist_boss_level(db, player_id, boss_id)
             .await?

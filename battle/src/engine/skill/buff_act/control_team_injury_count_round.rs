@@ -115,6 +115,7 @@ mod tests {
             skill_id: 1,
             target_uid: 10,
             amount: 100,
+            from_attack: false,
             buff_uid: None,
         };
 

@@ -11,6 +11,8 @@ impl HpManager {
         self.total_damage_dealt.clear();
         self.total_damage_taken.clear();
         self.total_healing_done.clear();
+        self.peak_damage_dealt.clear();
+        self.total_healing_received.clear();
         self.order.clear();
         for entity in entities(fight).chain(
             fight
@@ -113,7 +115,8 @@ impl HpManager {
     pub fn add_shield(&mut self, uid: i64, amount: i32, max: i32) -> ShieldGain {
         let shield = self.shields.entry(uid).or_default();
         let before = *shield;
-        *shield = (before + amount.max(0)).min(max.max(0));
+        let room = max.saturating_sub(before).max(0);
+        *shield += amount.clamp(0, room);
         ShieldGain {
             target_uid: uid,
             before,
@@ -222,6 +225,14 @@ impl HpManager {
             .unwrap_or_default()
     }
 
+    pub fn peak_damage_dealt(&self, uid: i64) -> i64 {
+        self.peak_damage_dealt.get(&uid).copied().unwrap_or_default()
+    }
+
+    pub fn total_healing_received(&self, uid: i64) -> i64 {
+        self.total_healing_received.get(&uid).copied().unwrap_or_default()
+    }
+
     pub fn set_max(&mut self, uid: i64, max: i32) {
         let state = self.states.entry(uid).or_default();
         let before = state.current;
@@ -241,9 +252,16 @@ impl HpManager {
         if state.base_max == 0 {
             state.base_max = state.max;
         }
-        state.max = (state.max + delta).max(0);
-        state.current = if delta >= 0 {
-            (state.current + delta).min(state.max)
+        let previous_max = state.max;
+        state.max = state.max.saturating_add(delta).max(0);
+        state.current = if state.current <= 0 {
+            // Raising a defeated actor's maximum HP is not a revive.
+            0
+        } else if delta >= 0 {
+            // Only apply the increase that actually fits into the maximum;
+            // adding the requested delta would heal lost HP after saturation.
+            let applied = state.max.saturating_sub(previous_max);
+            state.current.saturating_add(applied).min(state.max)
         } else {
             state.current.min(state.max)
         };

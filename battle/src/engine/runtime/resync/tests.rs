@@ -190,3 +190,61 @@ fn folds_captured_buff_changes_into_manager_owned_state() {
         Some(2)
     );
 }
+
+#[test]
+fn reconnect_keeps_both_score_indicators_and_the_plant_emitter() {
+    use crate::engine::{
+        manager::card::CARD_PLAY_ORIGIN,
+        manager::{
+            emitter,
+            gauge::{GaugeCommand, GaugeOperation},
+            indicator::IndicatorCommand,
+        },
+        mechanic::impromptu::inspiration_key,
+    };
+    crate::test_support::init_config();
+    let mut rt = runtime();
+    assert!(rt.reconnect_state().0.attacker.unwrap().emitter.is_none());
+    let mut entity = emitter::activation_entity();
+    entity.buffs.push(BuffInfo {
+        uid: Some(39999),
+        buff_id: Some(31410404),
+        from_uid: Some(10),
+        ..Default::default()
+    });
+    rt.fight.attacker.as_mut().unwrap().entitys.push(entity);
+    rt.managers = crate::engine::manager::BattleManagers::seeded(&rt.fight);
+    for (indicator_id, amount) in [(4, 9000), (6, 750), (4, 1200)] {
+        rt.managers.indicator.add(IndicatorCommand {
+            indicator_id,
+            amount,
+            config_effect: 60016,
+        });
+    }
+    for operation in [
+        GaugeOperation::Enable { max: None },
+        GaugeOperation::ChangeValue { delta: 8 },
+    ] {
+        rt.managers
+            .execute_gauge(GaugeCommand::new(
+                CARD_PLAY_ORIGIN,
+                inspiration_key(emitter::UID),
+                operation,
+            ))
+            .unwrap();
+    }
+    for _ in 0..2 {
+        let team = rt.reconnect_state().0.attacker.unwrap();
+        assert_eq!(
+            team.indicators
+                .iter()
+                .map(|i| (i.inticator_id, i.num))
+                .collect::<Vec<_>>(),
+            [(Some(4), Some(10200)), (Some(6), Some(750))]
+        );
+        assert_eq!(team.emitter_info.unwrap().energy, Some(8));
+        let entity = team.emitter.unwrap();
+        assert_eq!(entity.uid, Some(emitter::UID));
+        assert!(entity.buffs.iter().any(|b| b.buff_id == Some(31410404)));
+    }
+}

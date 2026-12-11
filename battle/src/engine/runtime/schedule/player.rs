@@ -1,6 +1,11 @@
 use super::*;
 use std::collections::{HashMap, HashSet};
 
+pub struct PlayerPhaseResult {
+    pub drain: DrainResult,
+    pub card_energy_finalized: bool,
+}
+
 /// Allocates configured card energy before the owning action phase begins.
 pub fn run_card_energy_allocation(
     managers: &mut BattleManagers,
@@ -57,6 +62,35 @@ pub fn run_action_phase_start(
         .into_iter()
         .map(|command| RuleOp::Command(BattleCommand::Conduit(command)));
     drain::run_command_group(managers, pool, catalog, determinism, context, ops)
+}
+
+pub fn run_action_phase_end(
+    managers: &mut BattleManagers,
+    pool: &TargetPool,
+    catalog: &SkillEffectCatalog,
+    determinism: &mut RoundDeterminism,
+    context: TargetContext,
+    team: i32,
+) -> Result<DrainResult, DrainError> {
+    let origin = CommandOrigin {
+        domain: RuleDomain::Lifecycle,
+        key: DefinitionKey::new(0, "ActionPhaseEnd"),
+    };
+    let mut phase = begin_round_phase(RoundPhase::ActionPhaseEnd { team });
+    append_round_phase(
+        &mut phase,
+        drain::run(
+            managers,
+            pool,
+            catalog,
+            determinism,
+            context,
+            [RuleOp::Command(BattleCommand::Card(
+                CardCommand::CompleteActionPhase { origin },
+            ))],
+        )?,
+    );
+    Ok(phase)
 }
 
 fn free_skill_consumed_remaining_buff(action: &DrainResult, source_uid: i64) -> bool {
@@ -146,6 +180,11 @@ pub fn run_conduit_phase(
                 let current_pool = pool.runtime_view(managers);
                 let unavailable = (skill.cost_value <= 0
                     && used_free_skills.contains(&(source_uid, skill.skill_id)))
+                    || (catalog.is_big_skill(skill.skill_id)
+                        && crate::engine::manager::ex_point::ExPointKind::from_wire(
+                            managers.ex_point.kind(source_uid),
+                        ) == crate::engine::manager::ex_point::ExPointKind::DevicePower
+                        && !managers.ex_point.is_full(source_uid))
                     || !managers.conduit.can_begin_skill(
                         source_uid,
                         skill.skill_id,
@@ -230,9 +269,22 @@ pub fn run_conduit_phase(
                 let can_repeat = skill.cost_value <= 0
                     && free_skill_consumed_remaining_buff(&action, source_uid);
                 used_free_skills.retain(|(uid, _)| !restarted_devices.contains(uid));
+                let activated = action.outcomes.iter().any(|outcome| {
+                    matches!(
+                        outcome,
+                        RuleOutcome::Conduit(
+                            crate::engine::manager::conduit::ConduitChange::SkillBegan {
+                                source_uid: owner_uid, skill_id, ..
+                            }
+                        ) if *owner_uid == source_uid && *skill_id == skill.skill_id
+                    )
+                });
                 append(&mut result, action);
-                ran = true;
-                if skill.cost_value <= 0 && !can_repeat && !restarted_devices.contains(&source_uid)
+                ran |= activated;
+                if activated
+                    && skill.cost_value <= 0
+                    && !can_repeat
+                    && !restarted_devices.contains(&source_uid)
                 {
                     used_free_skills.insert((source_uid, skill.skill_id));
                 }
@@ -364,8 +416,20 @@ pub fn run_player_phase(
     before_actions: Vec<SemanticFrame>,
     team: i32,
     emitter_uid: i64,
-) -> Result<DrainResult, DrainError> {
-    run_player_phase_with_extra_skill(fight, managers, pool, catalog, determinism, context, commands, before_actions, team, emitter_uid, None)
+) -> Result<PlayerPhaseResult, DrainError> {
+    run_player_phase_with_extra_skill(
+        fight,
+        managers,
+        pool,
+        catalog,
+        determinism,
+        context,
+        commands,
+        before_actions,
+        team,
+        emitter_uid,
+        None,
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -381,7 +445,7 @@ pub fn run_player_phase_with_extra_skill(
     team: i32,
     emitter_uid: i64,
     extra_skill: Option<crate::engine::skill::action::SkillRequest>,
-) -> Result<DrainResult, DrainError> {
+) -> Result<PlayerPhaseResult, DrainError> {
     let context = TargetContext {
         battle_id: fight.battle_id.unwrap_or_default(),
         ..context
@@ -400,22 +464,27 @@ pub fn run_player_phase_with_extra_skill(
         before_actions,
         extra_skill,
     )?;
-    append(
-        &mut result,
-        run_impromptu(
-            managers,
-            pool,
-            catalog,
-            determinism,
-            context,
-            team,
-            emitter_uid,
-        )?,
-    );
+    let impromptu = run_impromptu(
+        managers,
+        pool,
+        catalog,
+        determinism,
+        context,
+        team,
+        emitter_uid,
+    )?;
+    let card_energy_finalized = impromptu.card_energy_finalized;
+    append(&mut result, impromptu.drain);
     if crate::engine::round::outcome::battle_ended(fight, pool, managers) {
-        return Ok(result);
+        return Ok(PlayerPhaseResult {
+            drain: result,
+            card_energy_finalized,
+        });
     }
-    Ok(result)
+    Ok(PlayerPhaseResult {
+        drain: result,
+        card_energy_finalized,
+    })
 }
 
 #[allow(clippy::large_enum_variant)]
@@ -451,6 +520,7 @@ struct QueuedPlayerAction {
     grants_ex_point: bool,
     grant_after_action: bool,
     composed_owners: Vec<(i64, i32)>,
+    before_rewards: Vec<(i64, i32)>,
     prelude: Vec<RuleOp>,
 }
 
@@ -462,9 +532,11 @@ pub(crate) fn card_skill_is_blocked(
 ) -> bool {
     let effect_tag = catalog.effect_tag(skill_id);
     let is_big_skill = catalog.is_big_skill(skill_id);
-    managers
-        .buff
-        .has_buff_act_kind(owner_uid, buff_act::registry::BuffActKind::Sleep)
+    // Dream-state armour is immune to damage and cannot take actions.
+    managers.buff.has_active_buff_id(owner_uid, 901401041)
+        || managers
+            .buff
+            .has_buff_act_kind(owner_uid, buff_act::registry::BuffActKind::Sleep)
         || managers
             .buff
             .has_buff_act_kind(owner_uid, buff_act::registry::BuffActKind::Dizzy)
@@ -579,6 +651,7 @@ fn run_player_card_ops(
                 grants_ex_point: false,
                 grant_after_action: false,
                 composed_owners: Vec::new(),
+                before_rewards: Vec::new(),
                 prelude,
             });
             continue;
@@ -587,6 +660,25 @@ fn run_player_card_ops(
             &op,
             PlayerCardOp::Move { .. } | PlayerCardOp::UseUniversal { .. } | PlayerCardOp::Play(_)
         );
+        if let PlayerCardOp::Play(play) = &op
+            && play.target_uid.is_none()
+            && managers.rouge.context().is_some()
+            && managers.card.visible_card(play.hand_index).is_some_and(|card| {
+                crate::rouge::artefact_entry::is_medication_card(card)
+                    && card.skill_id == Some(815001211)
+            })
+        {
+            // The client appends its configured force-use card with toId=0
+            // at the end of a round. A real manual use of this single-target
+            // medicine names the selected ally; keep that operation intact.
+            continue;
+        }
+        if let PlayerCardOp::Play(play) = &op {
+            managers
+                .card
+                .check_play_permission(play.hand_index, play.choice.as_ref())
+                .map_err(|error| DrainError::Command(error.into()))?;
+        }
         let blocked_card_index = match &op {
             PlayerCardOp::Play(play)
                 if play
@@ -600,21 +692,44 @@ fn run_player_card_ops(
             _ => None,
         };
         let moved_ex_point = match &op {
-            PlayerCardOp::Move { from_index, .. } => managers
-                .card
-                .hand()
-                .get(*from_index)
-                .and_then(|card| card.uid)
-                .filter(|uid| managers.entity.team_type(*uid) == Some(team))
-                .and_then(|owner_uid| {
-                    let delta = 1_i32.saturating_add(managers.buff.buff_act_scalar(
-                        owner_uid,
-                        crate::engine::skill::buff_act::registry::BuffActKind::ExPointCardMove,
-                    ));
-                    (delta > 0).then_some((owner_uid, delta))
-                }),
+            PlayerCardOp::Move { from_index, .. }
+                if !managers
+                    .rouge
+                    .context()
+                    .and_then(|context| context.catalyst.as_ref())
+                    .is_some_and(|catalyst| catalyst.style_id == 4) =>
+            {
+                managers
+                    .card
+                    .hand()
+                    .get(*from_index)
+                    .and_then(|card| card.uid)
+                    .filter(|uid| managers.entity.team_type(*uid) == Some(team))
+                    .filter(|uid| managers.ex_point.gains_card_move_ex_point(*uid))
+                    .and_then(|owner_uid| {
+                        let delta = 1_i32.saturating_add(managers.buff.buff_act_scalar(
+                            owner_uid,
+                            crate::engine::skill::buff_act::registry::BuffActKind::ExPointCardMove,
+                        ));
+                        (delta > 0).then_some((owner_uid, delta))
+                    })
+            }
             _ => None,
         };
+        // Capture the card's region while it is still in the hand. The
+        // subsequent queued actions may remove cards or change their order.
+        if blocked_card_index.is_none() {
+            if let PlayerCardOp::Play(play) = &op {
+                let width = crate::engine::skill::buff_act::red_or_blue_count::card_area_width(managers, team);
+                let len = managers.card.hand().len();
+                let color = crate::engine::skill::buff_act::red_or_blue_count::card_area_color(len, play.hand_index, width);
+                let is_device = managers.card.hand().get(play.hand_index).is_some_and(|card|
+                    crate::engine::mechanic::card::CardMechanic.is_device_card(managers, card));
+                if let Some(card) = managers.card.hand_mut().get_mut(play.hand_index) {
+                    card.area_red_or_blue = Some(if is_device { 0 } else { color });
+                }
+            }
+        }
         let command = if let Some(card_index) = blocked_card_index {
             CardCommand::Dissolve {
                 origin: CARD_PLAY_ORIGIN,
@@ -655,6 +770,15 @@ fn run_player_card_ops(
             context,
             [RuleOp::Command(BattleCommand::Card(command))],
         )?;
+        for outcome in &played.outcomes {
+            if let RuleOutcome::Card(changes) = outcome {
+                if let Some(card) = &changes.played {
+                    if matches!(card.card.area_red_or_blue, Some(2 | 3)) {
+                        managers.card.rank_up_played(card.card_index, 1, false);
+                    }
+                }
+            }
+        }
         skills.extend(played.outcomes.iter().filter_map(|outcome| {
             let RuleOutcome::Card(changes) = outcome else {
                 return None;
@@ -684,6 +808,8 @@ fn run_player_card_ops(
                 && managers.ex_point.kind(played.caster_uid) == 0
                 && catalog.grants_resource_on_card_play(played.skill_id)
                 && played.card.card_type != Some(sonettobuf::card_info::CardType::Skill3 as i32)
+                && !(managers.rouge.context().is_some()
+                    && matches!(played.card.card_type, Some(2 | 3)))
                 && !crate::engine::manager::card::deck::has_enchant_type(
                     &played.card,
                     crate::engine::manager::card::EnchantedType::Lorenz,
@@ -692,8 +818,16 @@ fn run_player_card_ops(
                 skill: invocation,
                 source: PlayerActionSource::Card,
                 grants_ex_point,
-                grant_after_action: played.card.temp_card.unwrap_or_default(),
+                // Captured 3.9 pendulum cards are temporary normal cards. Their
+                // owner's Moxie is granted immediately before this card's
+                // action; ordinary temporary/precast cards keep their existing
+                // timing. The instance marker survives moves and replay.
+                grant_after_action: played.card.temp_card.unwrap_or_default()
+                    && !(managers.rouge.context().is_some()
+                        && played.card.card_type.unwrap_or_default() == 0
+                        && managers.card.is_hero_precast_play(played.card_index)),
                 composed_owners: Vec::new(),
+                before_rewards: Vec::new(),
                 prelude: Vec::new(),
             })
         }));
@@ -732,20 +866,16 @@ fn run_player_card_ops(
             .collect::<Vec<_>>();
         append(&mut result, composed);
         if skills.len() > skill_count {
-            skills
-                .last_mut()
-                .expect("a played card records its skill")
+            let queued = skills.last_mut().expect("a played card records its skill");
+            queued.before_rewards.append(&mut pending_rewards);
+            queued
                 .composed_owners
-                .extend(
-                    pending_rewards
-                        .drain(..)
-                        .chain(composed_owners.into_iter().map(|owner_uid| (owner_uid, 1))),
-                );
+                .extend(composed_owners.into_iter().map(|owner_uid| (owner_uid, 1)));
         } else {
             pending_rewards.extend(composed_owners.into_iter().map(|owner_uid| (owner_uid, 1)));
         }
     }
-    if skills.is_empty() && extra_skill.is_none() {
+    if skills.is_empty() {
         append(
             &mut result,
             run_card_composition_rewards(
@@ -755,26 +885,33 @@ fn run_player_card_ops(
                 determinism,
                 context,
                 CARD_PLAY_ORIGIN,
-                pending_rewards,
+                std::mem::take(&mut pending_rewards),
             )?,
         );
-        result.frames.extend(before_actions);
-        return Ok(result);
+        if !include_device_action && extra_skill.is_none() {
+            result.frames.extend(before_actions);
+            return Ok(result);
+        }
     }
-    if !pending_rewards.is_empty() && !skills.is_empty() {
+    if !pending_rewards.is_empty() {
         skills
             .last_mut()
             .expect("a non-empty action queue has a final skill")
-            .composed_owners
+            .before_rewards
             .extend(pending_rewards);
     }
-    // An assist-boss action is not a played hand card. In particular, a
-    // round containing only that action has no hand queue to commit.
     let committed = if managers.card.played().is_empty() && !include_device_action {
         DrainResult::default()
     } else {
         run_action_queue_committed(
-            managers, pool, catalog, determinism, context, team, emitter_uid, include_device_action,
+            managers,
+            pool,
+            catalog,
+            determinism,
+            context,
+            team,
+            emitter_uid,
+            include_device_action,
         )?
     };
     skills.extend(committed.outcomes.iter().filter_map(|outcome| {
@@ -788,34 +925,49 @@ fn run_player_card_ops(
             grants_ex_point: false,
             grant_after_action: false,
             composed_owners: Vec::new(),
+            before_rewards: Vec::new(),
             prelude: Vec::new(),
         })
     }));
     append(&mut result, committed);
     result.frames.extend(before_actions);
     if let Some(plan) = extra_skill.filter(|plan| managers.hp.current(plan.source_uid) > 0) {
-        let index = i32::try_from(managers.card.played().len() + managers.card.queued_use_cards().len() + 1)
-            .map_err(|_| DrainError::MissingAssistBoss)?;
+        let index = i32::try_from(
+            managers.card.played().len() + managers.card.queued_use_cards().len() + 1,
+        )
+        .map_err(|_| DrainError::MissingAssistBoss)?;
         let mut invocation: crate::engine::skill::action::SkillInvocation = plan.into();
         invocation.card_index = index;
         invocation.mode = crate::engine::skill::action::SkillExecutionMode::Active;
-        let queued = drain::run(managers, pool, catalog, determinism, context, [
-            RuleOp::Command(BattleCommand::Card(CardCommand::QueueUseCard(
-                crate::engine::manager::card::CardQueueUse {
+        let queued = drain::run(
+            managers,
+            pool,
+            catalog,
+            determinism,
+            context,
+            [RuleOp::Command(BattleCommand::Card(
+                CardCommand::QueueUseCard(crate::engine::manager::card::CardQueueUse {
                     origin: CARD_PLAY_ORIGIN,
                     card_index: index,
-                    card: crate::engine::manager::card::precast_card(plan.source_uid, plan.skill_id),
+                    card: crate::engine::manager::card::precast_card(
+                        plan.source_uid,
+                        plan.skill_id,
+                    ),
                     team_type: team,
                     source_skill_id: 0,
                     action: Some(invocation.clone()),
-                }
-            )))
-        ])?;
+                }),
+            ))],
+        )?;
         append(&mut result, queued);
         skills.push(QueuedPlayerAction {
-            skill: invocation, source: PlayerActionSource::Queued,
-            grants_ex_point: false, grant_after_action: false,
-            composed_owners: Vec::new(), prelude: Vec::new(),
+            skill: invocation,
+            source: PlayerActionSource::Queued,
+            grants_ex_point: false,
+            grant_after_action: false,
+            composed_owners: Vec::new(),
+            before_rewards: Vec::new(),
+            prelude: Vec::new(),
         });
     }
     let queue_preparation = queue_preparation_ops(managers, pool, catalog, context, &skills);
@@ -847,6 +999,15 @@ fn run_player_card_ops(
             ))],
         )?,
     );
+    // The base Rouge run derives its round levels from the submitted cards,
+    // before any queued action can change HP or invalidate a later card.
+    let incantation = crate::rouge::settle_incantation_queue(managers, pool, determinism);
+    if !incantation.is_empty() {
+        append(
+            &mut result,
+            drain::run_command_group(managers, pool, catalog, determinism, context, incantation)?,
+        );
+    }
     for queued in skills {
         if fight
             .is_some_and(|fight| crate::engine::round::outcome::battle_ended(fight, pool, managers))
@@ -863,6 +1024,7 @@ fn run_player_card_ops(
             grants_ex_point,
             grant_after_action,
             composed_owners,
+            before_rewards,
             prelude,
         } = queued;
         let is_card_action = source == PlayerActionSource::Card;
@@ -875,12 +1037,27 @@ fn run_player_card_ops(
             skill.plan.skill_id = played.skill_id;
         }
         let source_uid = skill.plan.source_uid;
-        let source_alive = !is_card_action || managers.hp.current(source_uid) > 0;
+        // Rouge's medication cards belong to the scene (UID 0), not to a
+        // character. Only the actual played Rouge card may use that exception.
+        let scene_rouge_card = source_uid == 0
+            && managers.rouge.context().is_some()
+            && managers.card.played().iter().any(|played| {
+                played.card_index == skill.card_index
+                    && (played.card.card_type
+                        == Some(sonettobuf::card_info::CardType::RougeSp as i32)
+                        || crate::rouge::artefact_entry::is_medication_card(&played.card))
+            });
+        let side_owned_card = crate::engine::fight::rules::is_side_uid(source_uid);
+        let source_alive = !is_card_action
+            || side_owned_card
+            || scene_rouge_card
+            || managers.hp.current(source_uid) > 0;
         let is_ultimate = pool.entity(source_uid).is_some_and(|entity| {
-            crate::engine::mechanic::card::CardMechanic.is_ultimate_skill(
+            crate::engine::mechanic::card::CardMechanic.is_ultimate_action(
                 managers,
                 skill.plan.skill_id,
                 entity,
+                skill.card_index,
             )
         });
         if source_alive
@@ -919,13 +1096,37 @@ fn run_player_card_ops(
             | (None, crate::engine::skill::action::SkillTarget::Configured)
             | (None, crate::engine::skill::action::SkillTarget::LogicRule(_)) => true,
         };
-        let current_opponents = pool.enemies(source_uid, false);
-        let current_opponents_defeated = !current_opponents.is_empty()
-            && current_opponents
-                .iter()
-                .all(|enemy| managers.hp.current(enemy.uid) <= 0);
-        if !source_alive || !target_alive || current_opponents_defeated && targets_enemy {
-            let mut rewards = composed_owners;
+        let current_opponents_defeated =
+            crate::engine::round::outcome::opponents_defeated(team, managers);
+        append(
+            &mut result,
+            run_card_composition_rewards(
+                managers,
+                pool,
+                catalog,
+                determinism,
+                context,
+                CARD_PLAY_ORIGIN,
+                before_rewards,
+            )?,
+        );
+        if !source_alive
+            || !target_alive
+            || current_opponents_defeated && (targets_enemy || side_owned_card)
+        {
+            append(
+                &mut result,
+                run_card_composition_rewards(
+                    managers,
+                    pool,
+                    catalog,
+                    determinism,
+                    context,
+                    CARD_PLAY_ORIGIN,
+                    composed_owners,
+                )?,
+            );
+            let mut rewards = Vec::new();
             if !grant_after_action
                 && let Some(delta) =
                     card_play_resource_delta(managers, source_uid, grants_ex_point, is_ultimate)
@@ -940,7 +1141,7 @@ fn run_player_card_ops(
                     RoundCue::CardInvalid {
                         card_index: skill.card_index,
                         team_type: team,
-                        reason: if current_opponents_defeated && targets_enemy {
+                        reason: if current_opponents_defeated {
                             CardInvalidReason::OpponentsDefeated
                         } else {
                             CardInvalidReason::Default
@@ -979,13 +1180,9 @@ fn run_player_card_ops(
             );
             continue;
         }
-        let (matching_rewards, other_rewards): (Vec<_>, Vec<_>) = composed_owners
+        let (own_rewards, other_rewards): (Vec<_>, Vec<_>) = composed_owners
             .into_iter()
             .partition(|(owner_uid, _)| *owner_uid == source_uid);
-        let queued_resource_delta = matching_rewards
-            .into_iter()
-            .map(|(_, delta)| delta)
-            .fold(0, i32::saturating_add);
         append(
             &mut result,
             run_card_composition_rewards(
@@ -998,6 +1195,7 @@ fn run_player_card_ops(
                 other_rewards,
             )?,
         );
+        let composition_rewards = super::card_rewards::changes(CARD_PLAY_ORIGIN, own_rewards);
         append(
             &mut result,
             run_active_action(
@@ -1010,7 +1208,7 @@ fn run_player_card_ops(
                     skill,
                     grants_ex_point,
                     grant_after_action,
-                    queued_resource_delta,
+                    composition_rewards,
                     prelude,
                 },
             )?,
@@ -1113,29 +1311,9 @@ pub(super) fn run_card_composition_rewards(
     origin: CommandOrigin,
     rewards: impl IntoIterator<Item = (i64, i32)>,
 ) -> Result<DrainResult, DrainError> {
-    let rewards = rewards.into_iter().fold(
-        Vec::<(i64, i32)>::new(),
-        |mut combined, (owner_uid, delta)| {
-            if let Some((_, current)) = combined.iter_mut().find(|(uid, _)| *uid == owner_uid) {
-                *current = current.saturating_add(delta);
-            } else {
-                combined.push((owner_uid, delta));
-            }
-            combined
-        },
-    );
-    let ops = rewards.into_iter().map(|(owner_uid, delta)| {
-        RuleOp::Command(BattleCommand::ExPoint(ExPointCommand::Change(
-            ExPointChange {
-                origin,
-                source_uid: owner_uid,
-                target_uid: owner_uid,
-                delta,
-                config_effect: 0,
-                effect_type: sonettobuf::effect_type_enum::EffectType::Expointchange as i32,
-            },
-        )))
-    });
+    let ops = super::card_rewards::changes(origin, rewards)
+        .into_iter()
+        .map(|change| RuleOp::Command(BattleCommand::ExPoint(ExPointCommand::Change(change))));
     drain::run_command_group(managers, pool, catalog, determinism, context, ops)
 }
 
@@ -1167,7 +1345,7 @@ pub(super) struct ActiveActionRequest {
     pub(super) skill: crate::engine::skill::action::SkillInvocation,
     pub(super) grants_ex_point: bool,
     pub(super) grant_after_action: bool,
-    pub(super) queued_resource_delta: i32,
+    pub(super) composition_rewards: Vec<ExPointChange>,
     pub(super) prelude: Vec<RuleOp>,
 }
 
@@ -1183,8 +1361,8 @@ pub(super) fn run_active_action(
         mut skill,
         grants_ex_point,
         grant_after_action,
-        queued_resource_delta,
-        prelude,
+        composition_rewards,
+        mut prelude,
     } = request;
     let mut result = DrainResult::default();
     if skill.mode == crate::engine::skill::action::SkillExecutionMode::Nested {
@@ -1199,10 +1377,11 @@ pub(super) fn run_active_action(
         skill.target = crate::engine::skill::action::SkillTarget::Explicit(target_uid);
     }
     let is_ultimate = pool.entity(source_uid).is_some_and(|entity| {
-        crate::engine::mechanic::card::CardMechanic.is_ultimate_skill(
+        crate::engine::mechanic::card::CardMechanic.is_ultimate_action(
             managers,
             skill.plan.skill_id,
             entity,
+            skill.card_index,
         )
     });
     let boss_power =
@@ -1219,8 +1398,7 @@ pub(super) fn run_active_action(
         {
             pool.entity(source_uid)
                 .map(|entity| {
-                    crate::engine::mechanic::card::CardMechanic
-                        .required_ultimate_cost(managers, entity)
+                    crate::engine::skill::cost::moxie(managers, entity, skill.plan.skill_id)
                 })
                 .unwrap_or(current_resource)
         } else {
@@ -1237,9 +1415,56 @@ pub(super) fn run_active_action(
             current: current_resource,
         });
     }
+    if let Some(card) = managers
+        .card
+        .played()
+        .iter()
+        .find(|played| played.card_index == skill.card_index)
+        .map(|played| played.card.clone())
+    {
+        let uses_action_point = crate::engine::mechanic::card::CardMechanic.uses_action_point(
+            &card,
+            source_uid,
+            skill.plan.skill_id,
+            managers,
+            catalog,
+        );
+        managers
+            .card
+            .record_action_point_use(skill.card_index, uses_action_point);
+    }
     let resource_delta =
         card_play_resource_delta(managers, source_uid, grants_ex_point, is_ultimate);
-    let pre_action_delta = queued_resource_delta.saturating_add(
+    let ultimate_moxie = if boss_power.is_some() {
+        0
+    } else {
+        ultimate_cost.max(0)
+    };
+    let (composition_delta, payment) = if ultimate_moxie > 0 {
+        (
+            0,
+            Some(crate::engine::skill::action::ActionPayment {
+                cost: ExPointCommand::Spend(ExPointChange {
+                    origin: CARD_PLAY_ORIGIN,
+                    source_uid,
+                    target_uid: source_uid,
+                    delta: -ultimate_moxie,
+                    config_effect: 0,
+                    effect_type: sonettobuf::effect_type_enum::EffectType::Expointchange as i32,
+                }),
+                composition: composition_rewards,
+            }),
+        )
+    } else {
+        (
+            composition_rewards
+                .into_iter()
+                .map(|change| change.delta)
+                .fold(0, i32::saturating_add),
+            None,
+        )
+    };
+    let pre_action_delta = composition_delta.saturating_add(
         resource_delta
             .filter(|_| !grant_after_action)
             .unwrap_or_default(),
@@ -1266,31 +1491,24 @@ pub(super) fn run_active_action(
             )?,
         );
     }
-    let ultimate_moxie = if boss_power.is_some() {
-        0
-    } else {
-        ultimate_cost.max(0)
-    };
-    let action_cost = (ultimate_moxie > 0).then(|| {
-        ExPointCommand::Spend(ExPointChange {
-            origin: CARD_PLAY_ORIGIN,
-            source_uid,
-            target_uid: source_uid,
-            delta: -ultimate_moxie,
-            config_effect: 0,
-            effect_type: sonettobuf::effect_type_enum::EffectType::Expointchange as i32,
-        })
-    });
+    prelude.extend(crate::rouge::before_card(
+        managers,
+        pool,
+        source_uid,
+        skill.plan.skill_id,
+        skill.card_index,
+        is_ultimate,
+    ));
     append(
         &mut result,
-        drain::run_round_action_with_cost(
+        drain::run_round_action(
             managers,
             pool,
             catalog,
             determinism,
             context,
             prelude,
-            action_cost,
+            payment,
             skill,
         )?,
     );

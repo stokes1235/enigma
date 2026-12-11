@@ -19,8 +19,8 @@ impl BehaviorHandler for Handler {
     fn supports(behavior: &ParsedBehavior) -> bool {
         matches!(
             behavior.args.as_slice(),
-            [count, chance, 2, buff_id]
-                if *count > 0 && *chance > 0 && *buff_id > 0
+            [count, rate, 2, buff_id]
+                if *count > 0 && *rate > 0 && *buff_id > 0
         )
     }
 
@@ -29,12 +29,11 @@ impl BehaviorHandler for Handler {
     }
 
     fn emit_ops(context: BehaviorOpContext<'_>, behavior: &ParsedBehavior) -> Option<Vec<RuleOp>> {
-        let [count, chance, _mode, buff_id] = behavior.args.as_slice() else {
+        let [count, rate, _mode, buff_id] = behavior.args.as_slice() else {
             return None;
         };
         if *count <= 0
-            || *chance <= 0
-            || (*chance < 1000 && !context.determinism.roll_permille(*chance))
+            || *rate <= 0
             || crate::engine::skill::buff_act::additional_damage::configured(
                 context.managers.catalog(),
                 *buff_id,
@@ -46,6 +45,7 @@ impl BehaviorHandler for Handler {
             return None;
         }
         let modifier = AdditionalDamageModifier {
+            rate: *rate,
             origin: super::command_origin(behavior)?,
             buff_id: *buff_id,
         };
@@ -96,7 +96,7 @@ mod tests {
         let mut target = TargetContext::default();
         let behavior = ParsedBehavior::from_spec(
             BehaviorSpec::new(60206, "CreateAdditionalDamageAddBuff"),
-            vec![1, 1000, 2, 31200111],
+            vec![1, 1150, 2, 31200112],
             Vec::new(),
         );
 
@@ -124,7 +124,7 @@ mod tests {
                 BuffGrant {
                     source_uid: 10,
                     target_uid: 10,
-                    buff_id: 31200111,
+                    buff_id: 31200112,
                     ..
                 }
             )))]
@@ -132,8 +132,9 @@ mod tests {
         assert_eq!(
             modifiers.additional_damage,
             vec![AdditionalDamageModifier {
+                rate: 1150,
                 origin: super::super::command_origin(&behavior).unwrap(),
-                buff_id: 31200111,
+                buff_id: 31200112,
             }]
         );
     }

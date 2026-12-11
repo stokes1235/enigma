@@ -154,6 +154,7 @@ mod tests {
         };
         let event = |target_uid| {
             BattleEvent::ExPointOverflow(ExPointChangeEvent {
+            spent: false,
                 origin: crate::engine::skill::rule::CommandOrigin {
                     domain: RuleDomain::Lifecycle,
                     key: DefinitionKey::new(0, "RoundRefill"),

@@ -1,6 +1,71 @@
 use super::*;
 
 #[test]
+fn source_life_less_uses_a_strict_hp_percentage_threshold() {
+    init_config();
+    let condition = exact_condition(1201, "LifeLess", &["500"]);
+    let matches = |current_hp| {
+        let fight = Fight {
+            attacker: Some(FightTeam {
+                entitys: vec![FightEntityInfo {
+                    uid: Some(10),
+                    current_hp: Some(current_hp),
+                    attr: Some(sonettobuf::HeroAttribute {
+                        hp: Some(1_000),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let managers = BattleManagers::seeded(&fight);
+        condition_matches(
+            &condition,
+            10,
+            &[10],
+            Some(&managers),
+            &TargetPool::from_fight(&fight),
+            TargetContext::default(),
+        )
+    };
+
+    assert!(matches(499));
+    assert!(!matches(500));
+}
+
+#[test]
+fn impromptu_wangqi_condition_uses_insight_tier_across_portraits() {
+    init_config();
+    let pool = TargetPool::from_fight(&Fight::default());
+    let matches = |condition: &ParsedCondition, field_id| {
+        condition_matches(
+            condition,
+            crate::engine::manager::emitter::UID,
+            &[],
+            None,
+            &pool,
+            TargetContext {
+                magic_circle_id: field_id,
+                ..Default::default()
+            },
+        )
+    };
+    for (base_id, level) in [("40002", 2), ("40003", 3), ("40004", 4)] {
+        let condition = exact_condition(542903, "InMagicCircleId", &[base_id]);
+        for row in pool.catalog().game_data().magic_wqsz.iter() {
+            assert_eq!(matches(&condition, row.id), row.level == level, "field {}", row.id);
+        }
+        assert!(!matches(&condition, 0));
+        assert!(!matches(&condition, 30003));
+    }
+    let exact = exact_condition(542203, "InMagicCircleId", &["40004"]);
+    assert!(matches(&exact, 40004));
+    assert!(!matches(&exact, 45004));
+}
+
+#[test]
 fn added_magic_circle_matches_its_configured_id() {
     init_config();
     let pool = TargetPool::default();

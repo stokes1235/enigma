@@ -1,15 +1,23 @@
+pub mod ripple_accrual;
+pub mod moxie_might_field;
+pub mod ripple_balance;
+pub mod tidal_tempo_settlement;
+pub mod ultimate_moxie_heal;
+pub mod ultimate_attribute;
 pub mod absorb_hurt;
 pub mod action_point;
 pub mod add_action_point;
 pub mod add_attr_by_other_buff_layer;
 pub mod add_attr_by_special_count;
 pub mod add_buff_after_attack;
+pub mod add_buff_to_self;
 pub mod add_buff_both;
 pub mod add_buff_by_charging_times;
 pub mod add_buff_by_other_ex_skill;
 pub mod add_buff_to_enter;
 pub mod add_card_cast_channel;
 pub mod add_sp_temp_card;
+pub mod add_support_card;
 pub mod add_to_buff_entity;
 pub mod add_to_buff_entity_2;
 pub mod add_to_target;
@@ -31,8 +39,6 @@ pub mod attr_only_cal_damage_attack;
 pub mod attr_only_cal_damage_hp_replace_attack;
 pub mod attr_only_cal_damage_replace_attr_ad_creator;
 pub mod be_attack_by_emitter_damage;
-pub mod tooth_fairy_fantasy;
-pub mod emitter_extra_damage;
 pub mod bendith;
 pub mod big_skill_no_use_action_point;
 pub mod blood_pool;
@@ -46,14 +52,18 @@ pub mod career_ratio_fix;
 pub mod career_restraint;
 pub mod cast_channel;
 pub mod change_remove_buff_use_skill_param;
+pub mod charge_sovereign_card;
+pub mod cheng_heguang;
 pub mod conduit_select;
+pub mod cold_saturday;
+pub mod consume_and_grant;
 pub mod consume_buff_add_buff_continue_channel;
-pub mod consume_current_buff_and_eureka;
 pub mod contract_cast_channel;
 pub mod control_team_injury_count_round;
 pub mod count_continue_channel;
 pub mod create_additional_damage;
 pub mod create_max_hp_additional_damage_and_remove;
+pub mod create_sovereign_card;
 pub mod crit_rate_alter2;
 pub mod crit_rate_alter_by_other_buff;
 pub mod crystal_add_buff;
@@ -68,24 +78,29 @@ pub mod disperse_by_tag;
 pub mod dodge_spec_skill;
 pub mod dot_no_limit;
 pub mod dudu_bone_continue_channel;
-pub mod probability_add_buff;
-pub mod extra_poison_settlement;
-pub mod enemy_exit_num_add_buff;
-pub mod powerful_poison;
 pub mod each_change_attr;
 pub mod each_change_attr_one_way;
+pub mod each_change_attr_one_way_after_add;
 pub mod effect_time;
 pub mod electric_transform;
 pub mod emitter_card_allocate_change;
+pub mod emitter_card_energy_limit;
 pub mod emitter_career;
+pub mod emitter_damage_type;
 pub mod emitter_energy_add_buff;
+pub mod emitter_extra_damage;
 pub mod emitter_num_change;
 pub mod emitter_rend_target;
+pub mod emitter_skill;
 pub mod emitter_tag;
+pub mod enemy_exit_num_add_buff;
+pub mod eureka_to_inspiration;
 pub mod ex_point_add_by_hit;
-pub mod ex_point_fix;
 pub mod ex_point_del;
+pub mod ex_point_fix;
 pub mod ex_point_overflow_bank;
+pub mod extra_poison_settlement;
+pub mod fantasy;
 pub mod fix_attr_by_sub_buff_layer;
 pub mod fix_attr_by_teammate_injury_count;
 pub mod fix_attr_team_energy;
@@ -93,9 +108,15 @@ pub mod fix_electric_upgrade;
 pub mod fix_temp_attr_by_buff_layer;
 pub mod fixed_hurt;
 pub mod forbid;
+pub mod foundation;
+pub mod foundation_counter;
 pub mod frozen;
+pub mod guard_break_reward;
 pub mod heat_scale_tag;
 pub mod heat_scale_use_skill;
+pub mod hedone_card;
+pub mod hedone_fix_attr;
+pub mod hedone_hurt_counter;
 pub mod hurt_to_progress;
 pub mod injury_bank;
 pub mod life_attack_fix_rate;
@@ -109,14 +130,20 @@ pub mod must_crit_and_fix_temp_attr;
 pub mod nuo_di_ka_cast_channel;
 pub mod paper_circle_continue_channel;
 pub mod petrified;
+pub mod powerful_poison;
+pub mod probability_add_buff;
 pub mod raspberry;
 pub mod real_damage_kill;
 pub mod rebound;
+pub mod record_replace_magic_circle;
 pub mod red_or_blue_count;
+pub mod noire_spotlight;
+pub mod protect_target_use_skill;
 pub mod registry;
 pub mod revive;
 pub mod riposte;
 pub mod rouge2_attr_to_role;
+pub mod round_start_ex_point;
 pub mod share_hurt;
 pub mod shell;
 pub mod shield;
@@ -124,14 +151,15 @@ pub mod sleep;
 pub mod special_count_cast_channel;
 pub mod special_count_continue_channel;
 pub mod team_immunity_times;
+pub mod team_per_power_add_buff;
 pub mod team_share_shield;
 pub mod toughness;
 pub mod transfer_energy_buff;
+pub mod unlock_sovereign_card;
 pub mod use_damage_skill_add_to_target;
 pub mod use_skill;
 pub mod use_skill_modifier;
 pub mod use_skill_team_add_emitter_energy;
-pub mod use_skill_consume_from_add_emitter_energy;
 pub mod wire;
 
 use crate::engine::{
@@ -586,6 +614,7 @@ pub fn configured_command_origin(
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BuffActFrameScope {
     CausingFrame,
+    ParentFrame,
     SubscriberFrame,
     ActionFrame,
     IndependentEvent,
@@ -616,6 +645,34 @@ pub struct BuffActRuleOp {
     pub frame_owner: BuffActFrameOwner,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BuffActRuleError {
+    ChargeSovereignCard(charge_sovereign_card::ChargeError),
+    UnlockSovereignCard(unlock_sovereign_card::UnlockError),
+    CreateSovereignCard(create_sovereign_card::CreateSovereignCardError),
+    HedoneCounter(crate::engine::manager::hedone_counter::HedoneCounterError),
+    HedoneCard(hedone_card::HedoneCardError),
+    RecordReplaceMagicCircle(record_replace_magic_circle::RecordReplaceMagicCircleError),
+}
+
+impl From<record_replace_magic_circle::RecordReplaceMagicCircleError> for BuffActRuleError {
+    fn from(value: record_replace_magic_circle::RecordReplaceMagicCircleError) -> Self {
+        Self::RecordReplaceMagicCircle(value)
+    }
+}
+
+impl From<crate::engine::manager::hedone_counter::HedoneCounterError> for BuffActRuleError {
+    fn from(value: crate::engine::manager::hedone_counter::HedoneCounterError) -> Self {
+        Self::HedoneCounter(value)
+    }
+}
+
+impl From<hedone_card::HedoneCardError> for BuffActRuleError {
+    fn from(value: hedone_card::HedoneCardError) -> Self {
+        Self::HedoneCard(value)
+    }
+}
+
 impl BuffActRuleOp {
     pub fn causing(op: RuleOp) -> Self {
         Self {
@@ -624,6 +681,13 @@ impl BuffActRuleOp {
             source: BuffActFrameSource::Counterparty,
             group_with_siblings: true,
             frame_owner: BuffActFrameOwner::Subscriber,
+        }
+    }
+
+    pub fn causing_parent(op: RuleOp) -> Self {
+        Self {
+            scope: BuffActFrameScope::ParentFrame,
+            ..Self::causing(op)
         }
     }
 
@@ -736,7 +800,43 @@ pub fn rule_ops(
     subscriber: &BuffActSubscriber,
     event: Option<&BattleEvent>,
 ) -> Option<Vec<BuffActRuleOp>> {
-    let definition = registry::find(subscriber.key.definition.opcode, &subscriber.act_type)?;
+    try_rule_ops(managers, pool, catalog, determinism, subscriber, event)
+        .ok()
+        .flatten()
+}
+
+pub fn try_rule_ops(
+    managers: &BattleManagers,
+    pool: &crate::engine::skill::target::TargetPool,
+    catalog: &crate::engine::skill::effect::SkillEffectCatalog,
+    determinism: &mut crate::engine::runtime::determinism::RoundDeterminism,
+    subscriber: &BuffActSubscriber,
+    event: Option<&BattleEvent>,
+) -> Result<Option<Vec<BuffActRuleOp>>, BuffActRuleError> {
+    try_rule_ops_with_poison_cache(
+        managers,
+        pool,
+        catalog,
+        determinism,
+        subscriber,
+        event,
+        None,
+    )
+}
+
+pub(crate) fn try_rule_ops_with_poison_cache(
+    managers: &BattleManagers,
+    pool: &crate::engine::skill::target::TargetPool,
+    catalog: &crate::engine::skill::effect::SkillEffectCatalog,
+    determinism: &mut crate::engine::runtime::determinism::RoundDeterminism,
+    subscriber: &BuffActSubscriber,
+    event: Option<&BattleEvent>,
+    poison_cache: Option<&mut damage_over_time::PoisonCalculationCache>,
+) -> Result<Option<Vec<BuffActRuleOp>>, BuffActRuleError> {
+    let Some(definition) = registry::find(subscriber.key.definition.opcode, &subscriber.act_type)
+    else {
+        return Ok(None);
+    };
     let mut context = registry::RuntimeContext {
         managers,
         pool,
@@ -744,30 +844,42 @@ pub fn rule_ops(
         determinism,
         subscriber,
         event,
+        poison_cache,
     };
     let ops = if let Some(handler) = definition.runtime.handler {
-        let ops = handler(&mut context)?;
+        let Some(ops) = handler(&mut context) else {
+            return Ok(None);
+        };
         scoped_rule_ops(
             definition.runtime.frame_scope,
             definition.runtime.frame_source,
             ops,
         )
     } else if let Some(handler) = definition.runtime.scoped_handler {
+        let Some(ops) = handler(&mut context) else {
+            return Ok(None);
+        };
+        ops
+    } else if let Some(handler) = definition.runtime.fallible_scoped_handler {
         handler(&mut context)?
     } else {
-        let ops = registry::linked_rule_ops(
+        let Some(ops) = registry::linked_rule_ops(
             subscriber.owner_uid,
             subscriber.key.definition.opcode,
             &subscriber.act_type,
             &subscriber.args,
-        )?;
+        ) else {
+            return Ok(None);
+        };
         scoped_rule_ops(
             definition.runtime.frame_scope,
             definition.runtime.frame_source,
             ops,
         )
     };
-    Some(with_runtime_marker(definition, subscriber, event, ops))
+    Ok(Some(with_runtime_marker(
+        definition, subscriber, event, ops,
+    )))
 }
 
 fn with_runtime_marker(
@@ -921,9 +1033,6 @@ pub fn attack_attribute_delta_for_skill(
         Some(registry::BuffActKind::AttrOnlyCalDamageAttackBigSkill) if is_big_skill => {
             attr_only_cal_damage_attack::attribute_delta(feature, attr_id)
         }
-        Some(registry::BuffActKind::UltimateAttr) if is_big_skill => {
-            attr_only_cal_damage_attack::attribute_delta(feature, attr_id)
-        }
         Some(registry::BuffActKind::AttrOnlyCalDamageInExtra) if extra_action => {
             attr_only_cal_damage_attack::attribute_delta(feature, attr_id)
         }
@@ -1064,9 +1173,8 @@ pub fn hp_loss_state_updates(
     }
     let mut features = managers
         .buff
-        .active_features(&managers.hp)
+        .active_features_for_owner(&managers.hp, target_uid)
         .into_iter()
-        .filter(|feature| feature.owner_uid == target_uid)
         .filter_map(|feature| {
             let handler = registry::find(feature.act_id()?, &feature.act_type)?
                 .state

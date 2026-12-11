@@ -1,0 +1,1220 @@
+use super::*;
+use crate::engine::skill::action::{
+    SkillExecutionMode, SkillInvocation, SkillRequest, SkillTarget,
+};
+
+fn cold_fight(scales: i32, mark: bool) -> Fight {
+    Fight {
+        version: Some(7),
+        attacker: Some(FightTeam {
+            entitys: vec![FightEntityInfo {
+                uid: Some(10),
+                model_id: Some(3116),
+                team_type: Some(1),
+                position: Some(1),
+                current_hp: Some(100_000),
+                attr: Some(HeroAttribute {
+                    hp: Some(100_000),
+                    attack: Some(1_000),
+                    ..Default::default()
+                }),
+                passive_skill: vec![31160141],
+                skill_group1: vec![31160111],
+                skill_group2: vec![31160121],
+                buffs: vec![BuffInfo {
+                    uid: Some(100),
+                    buff_id: Some(31160141),
+                    from_uid: Some(10),
+                    layer: Some(1),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }],
+            ..Default::default()
+        }),
+        defender: Some(FightTeam {
+            entitys: vec![FightEntityInfo {
+                uid: Some(-1),
+                team_type: Some(2),
+                position: Some(1),
+                current_hp: Some(100_000),
+                attr: Some(HeroAttribute {
+                    hp: Some(100_000),
+                    ..Default::default()
+                }),
+                buffs: vec![BuffInfo {
+                    uid: Some(200),
+                    buff_id: Some(31160100),
+                    from_uid: Some(10),
+                    layer: Some(scales),
+                    ..Default::default()
+                }]
+                .into_iter()
+                .chain(mark.then_some(BuffInfo {
+                    uid: Some(201),
+                    buff_id: Some(31160131),
+                    from_uid: Some(10),
+                    duration: Some(1),
+                    ..Default::default()
+                }))
+                .collect(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        }),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn cold_saturday_round_start_conserves_nest_scale_and_merged_cards() {
+    init_config();
+    let fight = cold_fight(2, false);
+    let pool = TargetPool::from_fight(&fight);
+    let mut managers = BattleManagers::seeded(&fight);
+    managers.card = crate::engine::manager::card::CardManager::new(vec![CardInfo {
+        uid: Some(10),
+        skill_id: Some(31160102),
+        ..Default::default()
+    }]);
+    managers.card.seed(&fight);
+    let catalog = SkillEffectCatalog::from_fight(config::configs::get(), &fight);
+    assert!(
+        catalog.get(31160101).is_some(),
+        "the generated snake card must be playable"
+    );
+    run_round_start_split(
+        &mut managers,
+        &pool,
+        &catalog,
+        &mut RoundDeterminism::with_seed(42),
+        TargetContext {
+            current_round: 1,
+            ..Default::default()
+        },
+        1,
+    )
+    .unwrap();
+    assert_eq!(managers.buff.buff_id_amount(10, 31160099), 3);
+    assert_eq!(
+        managers
+            .card
+            .hand()
+            .iter()
+            .filter(|c| c.uid == Some(10) && c.skill_id == Some(31160101))
+            .count(),
+        1
+    );
+    assert_eq!(managers.buff.buff_id_amount(-1, 31160100), 2);
+}
+
+#[test]
+fn cold_saturday_insufficient_nest_includes_one_layer() {
+    init_config();
+    let mut fight = cold_fight(0, false);
+    let hero = &mut fight.attacker.as_mut().unwrap().entitys[0];
+    hero.passive_skill.clear();
+    hero.buffs = vec![BuffInfo {
+        uid: Some(100),
+        buff_id: Some(31160099),
+        from_uid: Some(10),
+        layer: Some(1),
+        ..Default::default()
+    }];
+    let pool = TargetPool::from_fight(&fight);
+    let mut managers = BattleManagers::seeded(&fight);
+    let catalog = SkillEffectCatalog::from_fight(config::configs::get(), &fight);
+    let mut action = SkillInvocation::from(SkillRequest {
+        source_uid: 10,
+        skill_id: 31160121,
+    });
+    action.target = SkillTarget::Explicit(10);
+    drain::run_action(
+        &mut managers,
+        &pool,
+        &catalog,
+        &mut RoundDeterminism::with_seed(42),
+        TargetContext::default(),
+        [],
+        action,
+    )
+    .unwrap();
+    assert_eq!(managers.buff.buff_id_amount(10, 31160099), 1);
+    assert_eq!(managers.ex_point.get(10), 1);
+}
+
+#[test]
+fn cold_saturday_snake_cards_keep_their_composed_rank() {
+    init_config();
+    let fight = cold_fight(0, false);
+    for (first, third) in [
+        (31160101, 31160103),
+        (31160104, 31160106),
+        (31160201, 31160203),
+        (31160204, 31160206),
+    ] {
+        let mut cards = crate::engine::manager::card::CardManager::new(
+            (0..4)
+                .map(|_| crate::engine::manager::card::precast_card(10, first))
+                .collect(),
+        );
+        cards.seed(&fight);
+        assert_eq!(cards.compose_adjacent(), vec![10, 10, 10]);
+        assert_eq!(cards.hand().len(), 1);
+        assert_eq!(cards.hand()[0].skill_id, Some(third));
+        assert!(cards.compose_adjacent().is_empty());
+        assert_eq!(cards.state_snapshot(1).hand[0].skill_id, Some(third));
+    }
+}
+
+#[test]
+fn cold_saturday_selected_ultimate_enters_the_action_queue() {
+    init_config();
+    for selected in [31160131, 31160132, 31160133, 31160134] {
+        let mut fight = cold_fight(0, false);
+        let hero = &mut fight.attacker.as_mut().unwrap().entitys[0];
+        hero.ex_point = Some(5);
+        hero.ex_point_max = Some(5);
+        hero.ex_skill = Some(31160131);
+        hero.passive_skill.clear();
+        hero.buffs.clear();
+        let pool = TargetPool::from_fight(&fight);
+        let mut managers = BattleManagers::seeded(&fight);
+        managers.execute_card(crate::engine::manager::card::CardCommand::SetTeamCards(
+            crate::engine::manager::card::CardSetTeamCards {
+                origin: crate::engine::manager::card::CARD_PLAY_ORIGIN,
+                cards: vec![CardInfo {
+                    uid: Some(10),
+                    skill_id: Some(31160131),
+                    ..Default::default()
+                }],
+            },
+        )).unwrap();
+        let catalog = SkillEffectCatalog::from_roots(
+            config::configs::get(),
+            [31160131, selected],
+            [],
+        );
+        let command = crate::engine::round::command::RoundCommand::from_oper(
+            &sonettobuf::BeginRoundOper {
+                oper_type: Some(2),
+                param1: Some(1),
+                param3: Some(selected),
+                to_id: Some(-1),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let result = run_player_commands(
+            &mut managers,
+            &pool,
+            &catalog,
+            &mut RoundDeterminism::with_seed(42),
+            TargetContext::default(),
+            [command],
+            1,
+            crate::engine::manager::emitter::UID,
+        )
+        .unwrap();
+        let steps = crate::engine::packet::timeline::project(&result.frames).unwrap();
+        assert!(
+            steps.iter().any(|step| step.act_id == Some(selected)),
+            "selected ultimate {selected} must reach settlement"
+        );
+        assert_eq!(managers.ex_point.get(10), 0);
+        assert!(managers.hp.current(-1) < 100_000, "selected ultimate {selected} must deal damage");
+    }
+}
+
+#[test]
+fn noire_spotlight_triggers_on_attack_and_gets_skill_extra_trigger() {
+    init_config();
+    let fight = Fight {
+        version: Some(7),
+        attacker: Some(FightTeam {
+            entitys: vec![FightEntityInfo {
+                uid: Some(10),
+                model_id: Some(3111),
+                team_type: Some(1),
+                position: Some(1),
+                current_hp: Some(100_000),
+                attr: Some(HeroAttribute {
+                    hp: Some(100_000),
+                    attack: Some(1_000),
+                    ..Default::default()
+                }),
+                skill_group2: vec![31110121],
+                ..Default::default()
+            }],
+            ..Default::default()
+        }),
+        defender: Some(FightTeam {
+            entitys: vec![FightEntityInfo {
+                uid: Some(-1),
+                team_type: Some(2),
+                position: Some(1),
+                current_hp: Some(100_000),
+                attr: Some(HeroAttribute {
+                    hp: Some(100_000),
+                    ..Default::default()
+                }),
+                buffs: vec![BuffInfo {
+                    uid: Some(200),
+                    buff_id: Some(31110141),
+                    from_uid: Some(10),
+                    duration: Some(1),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }],
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let pool = TargetPool::from_fight(&fight);
+    let mut managers = BattleManagers::seeded(&fight);
+    let catalog = SkillEffectCatalog::from_fight(config::configs::get(), &fight);
+    let mut random = RoundDeterminism::with_seed(42);
+    random.enqueue_random_buffs([4150001, 4150001]);
+    let mut action = SkillInvocation::from(SkillRequest {
+        source_uid: 10,
+        skill_id: 31110121,
+    });
+    action.mode = SkillExecutionMode::Active;
+    action.target = SkillTarget::Explicit(-1);
+    drain::run_action(
+        &mut managers,
+        &pool,
+        &catalog,
+        &mut random,
+        TargetContext::default(),
+        [],
+        action,
+    )
+    .unwrap();
+    assert_eq!(managers.buff.buff_id_amount(-1, 4150001), 10);
+    assert_eq!(managers.buff.buff_id_or_type_amount(10, 31110161), 4);
+}
+
+#[test]
+fn cold_saturday_scales_settle_and_return_as_nest_or_snake_cards() {
+    init_config();
+    for enhanced in [false, true] {
+        let fight = cold_fight(3, enhanced);
+        let pool = TargetPool::from_fight(&fight);
+        let mut managers = BattleManagers::seeded(&fight);
+        let catalog = SkillEffectCatalog::from_fight(config::configs::get(), &fight);
+        let mut random = RoundDeterminism::with_seed(42);
+        random.enqueue_hidden_crits(31160100, 10, [false]);
+        run_after_ai_round_end(
+            &mut managers,
+            &pool,
+            &catalog,
+            &mut random,
+            TargetContext::default(),
+        )
+        .unwrap();
+        assert_eq!(
+            managers.hp.current(-1),
+            if enhanced { 97_400 } else { 98_900 }
+        );
+        assert_eq!(
+            managers.buff.buff_id_amount(-1, 31160100),
+            if enhanced { 0 } else { 2 }
+        );
+        assert_eq!(
+            managers.buff.buff_id_amount(10, 31160099),
+            if enhanced { 0 } else { 1 }
+        );
+        assert_eq!(
+            managers
+                .card
+                .hand()
+                .iter()
+                .filter(|c| c.uid == Some(10) && c.skill_id == Some(31160101))
+                .count(),
+            if enhanced { 3 } else { 0 }
+        );
+    }
+}
+
+#[test]
+fn noire_euphoria_converts_inspiration_at_full_moxie() {
+    init_config();
+    let fight = Fight {
+        version: Some(7),
+        attacker: Some(FightTeam {
+            entitys: vec![FightEntityInfo {
+                uid: Some(10),
+                model_id: Some(3111),
+                team_type: Some(1),
+                position: Some(1),
+                current_hp: Some(100_000),
+                ex_point: Some(5),
+                ex_skill_level: Some(0),
+                passive_skill: vec![31110201],
+                buffs: vec![BuffInfo {
+                    uid: Some(100),
+                    buff_id: Some(311101611),
+                    from_uid: Some(10),
+                    layer: Some(7),
+                    duration: Some(5),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }],
+            ..Default::default()
+        }),
+        defender: Some(FightTeam {
+            entitys: vec![FightEntityInfo {
+                uid: Some(-1),
+                team_type: Some(2),
+                position: Some(1),
+                current_hp: Some(100_000),
+                ..Default::default()
+            }],
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let pool = TargetPool::from_fight(&fight);
+    let mut managers = BattleManagers::seeded(&fight);
+    let catalog = SkillEffectCatalog::from_fight(config::configs::get(), &fight);
+    let mut random = RoundDeterminism::with_seed(42);
+    random.enqueue_permille_rolls([999]);
+    run_round_start_split(
+        &mut managers,
+        &pool,
+        &catalog,
+        &mut random,
+        TargetContext {
+            current_round: 1,
+            ..Default::default()
+        },
+        1,
+    )
+    .unwrap();
+    assert_eq!(managers.buff.buff_id_amount(10, 311101611), 2);
+    assert_eq!(managers.buff.buff_id_amount(10, 31110201), 1);
+}
+
+#[test]
+fn noire_fountain_requires_payment_and_reserves_the_final_layer() {
+    init_config();
+    for (portrait, inspiration, layers, fountain, expected_inspiration, expected_fountain) in [
+        (0, 311101611, 4, 0, 4, 0),
+        (0, 311101611, 5, 0, 0, 2),
+        (0, 311101611, 5, 3, 0, 4),
+        (0, 311101611, 5, 4, 5, 4),
+        (2, 311101613, 3, 0, 3, 0),
+        (2, 311101613, 4, 0, 0, 2),
+    ] {
+        let mut buffs = vec![BuffInfo { uid: Some(100), buff_id: Some(inspiration),
+            from_uid: Some(10), layer: Some(layers), duration: Some(5), ..Default::default() }];
+        if fountain > 0 {
+            buffs.push(BuffInfo { uid: Some(101), buff_id: Some(31110201), from_uid: Some(10),
+                layer: Some(fountain), duration: Some(2), ..Default::default() });
+        }
+        let fight = Fight {
+            version: Some(7),
+            attacker: Some(FightTeam { entitys: vec![FightEntityInfo {
+                uid: Some(10), model_id: Some(3111), team_type: Some(1), position: Some(1),
+                current_hp: Some(100_000), ex_point: Some(5), ex_skill_level: Some(portrait),
+                passive_skill: vec![31110201], buffs, ..Default::default()
+            }], ..Default::default() }),
+            defender: Some(FightTeam { entitys: vec![FightEntityInfo {
+                uid: Some(-1), team_type: Some(2), position: Some(1), current_hp: Some(100_000),
+                ..Default::default()
+            }], ..Default::default() }),
+            ..Default::default()
+        };
+        let pool = TargetPool::from_fight(&fight);
+        let mut managers = BattleManagers::seeded(&fight);
+        let catalog = SkillEffectCatalog::from_fight(config::configs::get(), &fight);
+        let mut random = RoundDeterminism::with_seed(42);
+        random.enqueue_permille_rolls([0]);
+        run_round_start_split(&mut managers, &pool, &catalog, &mut random,
+            TargetContext { current_round: 1, ..Default::default() }, 1).unwrap();
+        assert_eq!(managers.buff.buff_id_amount(10, inspiration), expected_inspiration,
+            "portrait {portrait}, starting inspiration {layers}, fountain {fountain}");
+        assert_eq!(managers.buff.buff_id_amount(10, 31110201), expected_fountain,
+            "portrait {portrait}, starting inspiration {layers}, fountain {fountain}");
+    }
+}
+
+#[test]
+fn noire_direction_bonus_works_for_both_portrait_caps_and_repeated_rituals() {
+    init_config();
+    let run = |direction: Option<i32>| {
+        let (skill_id, repeat_id) = if direction == Some(31110203) {
+            (311101812, 311101822)
+        } else {
+            (311101312, 311101322)
+        };
+        let mut buffs = vec![BuffInfo { uid: Some(101), buff_id: Some(31110201),
+            from_uid: Some(10), layer: Some(1), duration: Some(1), ..Default::default() }];
+        if let Some(id) = direction {
+            buffs.push(BuffInfo { uid: Some(102), buff_id: Some(id), from_uid: Some(10),
+                layer: Some(2), ..Default::default() });
+        }
+        let fight = Fight {
+            version: Some(7),
+            attacker: Some(FightTeam { entitys: vec![FightEntityInfo {
+                uid: Some(10), model_id: Some(3111), team_type: Some(1), position: Some(1),
+                current_hp: Some(100_000), ex_skill: Some(skill_id),
+                attr: Some(HeroAttribute { hp: Some(100_000), attack: Some(1_000), ..Default::default() }),
+                buffs, ..Default::default()
+            }], ..Default::default() }),
+            defender: Some(FightTeam { entitys: vec![FightEntityInfo {
+                uid: Some(-1), model_id: Some(1001), team_type: Some(2), position: Some(1),
+                current_hp: Some(1_000_000),
+                attr: Some(HeroAttribute { hp: Some(1_000_000), ..Default::default() }),
+                ..Default::default()
+            }], ..Default::default() }),
+            ..Default::default()
+        };
+        let pool = TargetPool::from_fight(&fight);
+        let mut managers = BattleManagers::seeded(&fight);
+        managers.attribute.add(10, crate::engine::entity::attr::AttrId::UltimateMight, 500);
+        let catalog = SkillEffectCatalog::from_fight(config::configs::get(), &fight);
+        let result = drain::run_action(&mut managers, &pool, &catalog,
+            &mut RoundDeterminism::with_seed(42), TargetContext::default(), [],
+            SkillInvocation::from(SkillRequest { source_uid: 10, skill_id })).unwrap();
+        let repeats = result.events.iter().filter(|event| matches!(event,
+            BattleEvent::SkillAction(action) if action.skill_id == repeat_id
+                && action.phase == crate::engine::skill::action::SkillPhase::AfterHit)).count();
+        assert_eq!(repeats, 1);
+        let damage = 1_000_000 - managers.hp.current(-1);
+        let before_end = direction.map_or(0, |id| managers.buff.buff_id_amount(10, id));
+        run_after_ai_round_end(&mut managers, &pool, &catalog, &mut RoundDeterminism::with_seed(42),
+            TargetContext { current_round: 1, ..Default::default() }).unwrap();
+        let after_end = direction.map_or(0, |id| managers.buff.buff_id_amount(10, id));
+        (damage, before_end, after_end)
+    };
+    let without = run(None);
+    let normal = run(Some(31110202));
+    let high_portrait = run(Some(31110203));
+    println!("damage and remaining direction: none={without:?} normal={normal:?} high={high_portrait:?}");
+    assert!(normal.0 > without.0);
+    assert_eq!(normal.0, high_portrait.0, "both Scene Direction variants must enhance the same ritual");
+    assert_eq!((normal.1, high_portrait.1), (2, 2), "Scene Direction lasts until end of round");
+    assert_eq!((normal.2, high_portrait.2), (0, 0), "used Scene Direction expires at round end");
+}
+
+#[test]
+fn noire_euphoria_ritual_consumes_fountain_and_casts_for_each_layer() {
+    init_config();
+    let fight = Fight {
+        version: Some(7),
+        attacker: Some(FightTeam {
+            entitys: vec![FightEntityInfo {
+                uid: Some(10),
+                model_id: Some(3111),
+                team_type: Some(1),
+                position: Some(1),
+                current_hp: Some(100_000),
+                ex_skill: Some(311101311),
+                attr: Some(HeroAttribute {
+                    hp: Some(100_000),
+                    attack: Some(1_000),
+                    ..Default::default()
+                }),
+                buffs: vec![BuffInfo {
+                    uid: Some(100),
+                    buff_id: Some(31110201),
+                    from_uid: Some(10),
+                    layer: Some(2),
+                    duration: Some(2),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }],
+            ..Default::default()
+        }),
+        defender: Some(FightTeam {
+            entitys: vec![FightEntityInfo {
+                uid: Some(-1),
+                team_type: Some(2),
+                position: Some(1),
+                current_hp: Some(100_000),
+                attr: Some(HeroAttribute {
+                    hp: Some(100_000),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            }],
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let pool = TargetPool::from_fight(&fight);
+    let mut managers = BattleManagers::seeded(&fight);
+    let catalog = SkillEffectCatalog::from_fight(config::configs::get(), &fight);
+    let action = SkillInvocation::from(SkillRequest {
+        source_uid: 10,
+        skill_id: 311101311,
+    });
+    let result = drain::run_action(
+        &mut managers,
+        &pool,
+        &catalog,
+        &mut RoundDeterminism::with_seed(42),
+        TargetContext::default(),
+        [],
+        action,
+    )
+    .unwrap();
+    let repeats = result.events.iter().filter(|event| matches!(event,
+        BattleEvent::SkillAction(action) if action.skill_id == 311101321 && action.phase == crate::engine::skill::action::SkillPhase::AfterHit)).count();
+    assert_eq!(repeats, 2);
+    assert_eq!(managers.buff.buff_id_amount(10, 31110201), 0);
+}
+
+#[test]
+fn noire_euphoria_two_gets_direction_from_an_allied_ultimate() {
+    init_config();
+    for (passive, direction) in [(311101432, 31110202), (311101512, 31110203)] {
+        let fight = Fight {
+            version: Some(7),
+            attacker: Some(FightTeam { entitys: vec![
+                FightEntityInfo {
+                    uid: Some(10), model_id: Some(3111), team_type: Some(1), position: Some(1),
+                    current_hp: Some(100_000), passive_skill: vec![passive],
+                    attr: Some(HeroAttribute { hp: Some(100_000), attack: Some(1_000), ..Default::default() }),
+                    ..Default::default()
+                },
+                FightEntityInfo {
+                    uid: Some(11), model_id: Some(3003), team_type: Some(1), position: Some(2),
+                    current_hp: Some(100_000), ex_point: Some(5), ex_skill: Some(30030131),
+                    attr: Some(HeroAttribute { hp: Some(100_000), attack: Some(1_000), ..Default::default() }),
+                    ..Default::default()
+                },
+            ], ..Default::default() }),
+            defender: Some(FightTeam { entitys: vec![FightEntityInfo {
+                uid: Some(-1), team_type: Some(2), position: Some(1), current_hp: Some(100_000),
+                attr: Some(HeroAttribute { hp: Some(100_000), ..Default::default() }),
+                ..Default::default()
+            }], ..Default::default() }),
+            ..Default::default()
+        };
+        let pool = TargetPool::from_fight(&fight);
+        let mut managers = BattleManagers::seeded(&fight);
+        let catalog = SkillEffectCatalog::from_fight(config::configs::get(), &fight);
+        let mut random = RoundDeterminism::with_seed(42);
+        run_start(managers.catalog(), &mut managers, &pool, &catalog, &mut random,
+            TargetContext::default(), CardSetup { hand: vec![], draw_pile: vec![], deck_num: 0 }, 0).unwrap();
+        assert_eq!(managers.ex_point.get(10), 3, "passive {passive}");
+        managers.execute_card(CardCommand::Setup(CardSetup {
+            hand: vec![CardInfo { uid: Some(11), skill_id: Some(30030131), ..Default::default() }],
+            draw_pile: vec![], deck_num: 0,
+        })).unwrap();
+        run_player_action_queue(&mut managers, &pool, &catalog, &mut random, TargetContext::default(),
+            [CardPlay { origin: CARD_PLAY_ORIGIN, hand_index: 0, target_uid: Some(-1),
+                chosen_skill_id: None, choice: None, recorded_skill: None }],
+            1, crate::engine::manager::emitter::UID).unwrap();
+        assert_eq!(managers.buff.buff_id_amount(10, direction), 1, "passive {passive}");
+    }
+}
+
+#[test]
+fn noire_euphoria_four_boosts_real_repeated_rituals() {
+    init_config();
+    let run = |skill_id, repeat_id| {
+        let fight = Fight {
+            version: Some(7),
+            attacker: Some(FightTeam { entitys: vec![FightEntityInfo {
+                uid: Some(10), model_id: Some(3111), team_type: Some(1), position: Some(1),
+                current_hp: Some(100_000), ex_skill: Some(skill_id),
+                attr: Some(HeroAttribute { hp: Some(100_000), attack: Some(1_000), ..Default::default() }),
+                buffs: vec![BuffInfo { uid: Some(100), buff_id: Some(31110201), from_uid: Some(10),
+                    layer: Some(3), duration: Some(2), ..Default::default() }],
+                ..Default::default()
+            }], ..Default::default() }),
+            defender: Some(FightTeam { entitys: vec![FightEntityInfo {
+                uid: Some(-1), team_type: Some(2), position: Some(1), current_hp: Some(1_000_000),
+                attr: Some(HeroAttribute { hp: Some(1_000_000), ..Default::default() }),
+                buffs: vec![
+                    BuffInfo { uid: Some(201), buff_id: Some(4150001), from_uid: Some(10), layer: Some(1), duration: Some(3), ..Default::default() },
+                    BuffInfo { uid: Some(202), buff_id: Some(31110143), from_uid: Some(10), layer: Some(1), duration: Some(3), ..Default::default() },
+                ], ..Default::default()
+            }], ..Default::default() }),
+            ..Default::default()
+        };
+        let pool = TargetPool::from_fight(&fight);
+        let mut managers = BattleManagers::seeded(&fight);
+        let catalog = SkillEffectCatalog::from_fight(config::configs::get(), &fight);
+        let result = drain::run_action(&mut managers, &pool, &catalog, &mut RoundDeterminism::with_seed(42),
+            TargetContext::default(), [], SkillInvocation::from(SkillRequest { source_uid: 10, skill_id })).unwrap();
+        let repeats = result.events.iter().filter(|event| matches!(event,
+            BattleEvent::SkillAction(action) if action.skill_id == repeat_id
+                && action.phase == crate::engine::skill::action::SkillPhase::AfterHit)).count();
+        assert_eq!(repeats, 3, "skill {skill_id}");
+        assert_eq!(managers.buff.buff_id_amount(10, 31110201), 0);
+        1_000_000 - managers.hp.current(-1)
+    };
+    let rank_three = run(311101313, 311101323);
+    let rank_four = run(311101314, 311101324);
+    assert!(rank_four > rank_three, "rank three {rank_three}, rank four {rank_four}");
+}
+
+#[test]
+fn noire_passive_gets_moxie_and_inspiration_when_spotlight_is_given() {
+    init_config();
+    for dedicated in [false, true] {
+        let fight = Fight {
+            version: Some(7),
+            attacker: Some(FightTeam {
+                entitys: vec![FightEntityInfo {
+                    uid: Some(10),
+                    model_id: Some(3111),
+                    team_type: Some(1),
+                    position: Some(1),
+                    current_hp: Some(100_000),
+                    attr: Some(HeroAttribute {
+                        hp: Some(100_000),
+                        ..Default::default()
+                    }),
+                    passive_skill: if dedicated {
+                        vec![31110141, 31110143]
+                    } else {
+                        vec![31110141]
+                    },
+                    buffs: if dedicated {
+                        vec![]
+                    } else {
+                        vec![BuffInfo {
+                            uid: Some(100),
+                            buff_id: Some(31110142),
+                            from_uid: Some(10),
+                            ..Default::default()
+                        }]
+                    },
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }),
+            defender: Some(FightTeam {
+                entitys: vec![FightEntityInfo {
+                    uid: Some(-1),
+                    team_type: Some(2),
+                    position: Some(1),
+                    current_hp: Some(100_000),
+                    attr: Some(HeroAttribute {
+                        hp: Some(100_000),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let pool = TargetPool::from_fight(&fight);
+        let mut managers = BattleManagers::seeded(&fight);
+        let catalog = SkillEffectCatalog::from_fight(config::configs::get(), &fight);
+        run_start(
+            managers.catalog(),
+            &mut managers,
+            &pool,
+            &catalog,
+            &mut RoundDeterminism::with_seed(42),
+            TargetContext::default(),
+            CardSetup {
+                hand: vec![],
+                draw_pile: vec![],
+                deck_num: 0,
+            },
+            0,
+        )
+        .unwrap();
+        assert_eq!(managers.buff.buff_id_amount(-1, 31110141), 1);
+        assert_eq!(managers.ex_point.get(10), 1);
+        assert_eq!(managers.buff.buff_id_amount(10, 31110161), 2);
+    }
+}
+
+#[test]
+fn noire_original_ritual_repeat_consumes_five_inspiration() {
+    init_config();
+    let fight = Fight {
+        version: Some(7),
+        attacker: Some(FightTeam {
+            entitys: vec![FightEntityInfo {
+                uid: Some(10),
+                model_id: Some(3111),
+                team_type: Some(1),
+                position: Some(1),
+                current_hp: Some(100_000),
+                ex_skill: Some(31110131),
+                attr: Some(HeroAttribute {
+                    hp: Some(100_000),
+                    attack: Some(1_000),
+                    ..Default::default()
+                }),
+                buffs: vec![BuffInfo {
+                    uid: Some(100),
+                    buff_id: Some(31110161),
+                    from_uid: Some(10),
+                    layer: Some(8),
+                    duration: Some(2),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }],
+            ..Default::default()
+        }),
+        defender: Some(FightTeam {
+            entitys: vec![FightEntityInfo {
+                uid: Some(-1),
+                team_type: Some(2),
+                position: Some(1),
+                current_hp: Some(100_000),
+                attr: Some(HeroAttribute {
+                    hp: Some(100_000),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            }],
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let pool = TargetPool::from_fight(&fight);
+    let mut managers = BattleManagers::seeded(&fight);
+    let catalog = SkillEffectCatalog::from_fight(config::configs::get(), &fight);
+    let mut random = RoundDeterminism::with_seed(42);
+    random.enqueue_permille_rolls([0, 999]);
+    let action = SkillInvocation::from(SkillRequest {
+        source_uid: 10,
+        skill_id: 31110131,
+    });
+    let result = drain::run_action(
+        &mut managers,
+        &pool,
+        &catalog,
+        &mut random,
+        TargetContext::default(),
+        [],
+        action,
+    )
+    .unwrap();
+    assert!(result.events.iter().any(|event| matches!(event, BattleEvent::SkillAction(action)
+        if action.skill_id == 31110132 && action.phase == crate::engine::skill::action::SkillPhase::AfterHit)));
+    assert_eq!(managers.buff.buff_id_amount(10, 31110161), 3);
+}
+
+#[test]
+fn noire_focus_moves_poison_before_the_hit_and_preserves_duration_and_source() {
+    init_config();
+    let fight = Fight {
+        version: Some(7),
+        attacker: Some(FightTeam {
+            entitys: vec![FightEntityInfo {
+                uid: Some(10),
+                model_id: Some(3111),
+                team_type: Some(1),
+                position: Some(1),
+                current_hp: Some(100_000),
+                skill_group1: vec![31110111],
+                attr: Some(HeroAttribute {
+                    hp: Some(100_000),
+                    attack: Some(1_000),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            }],
+            ..Default::default()
+        }),
+        defender: Some(FightTeam {
+            entitys: vec![
+                FightEntityInfo {
+                    uid: Some(-1),
+                    team_type: Some(2),
+                    position: Some(1),
+                    current_hp: Some(100_000),
+                    attr: Some(HeroAttribute {
+                        hp: Some(100_000),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                },
+                FightEntityInfo {
+                    uid: Some(-2),
+                    team_type: Some(2),
+                    position: Some(2),
+                    current_hp: Some(100_000),
+                    attr: Some(HeroAttribute {
+                        hp: Some(100_000),
+                        ..Default::default()
+                    }),
+                    buffs: vec![BuffInfo {
+                        uid: Some(200),
+                        buff_id: Some(31110143),
+                        from_uid: Some(11),
+                        duration: Some(1),
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let pool = TargetPool::from_fight(&fight);
+    let mut managers = BattleManagers::seeded(&fight);
+    let catalog = SkillEffectCatalog::from_fight(config::configs::get(), &fight);
+    let mut action = SkillInvocation::from(SkillRequest {
+        source_uid: 10,
+        skill_id: 31110111,
+    });
+    action.mode = SkillExecutionMode::Active;
+    action.target = SkillTarget::Explicit(-1);
+    drain::run_action(
+        &mut managers,
+        &pool,
+        &catalog,
+        &mut RoundDeterminism::with_seed(42),
+        TargetContext::default(),
+        [],
+        action,
+    )
+    .unwrap();
+    assert!(!managers.buff.has_active_buff_id(-2, 31110143));
+    let uid = managers.buff.buff_id_uid(-1, 31110143).unwrap();
+    let moved = managers.buff.snapshot(-1, uid).unwrap();
+    assert_eq!(moved.duration, Some(1));
+    assert_eq!(moved.from_uid, Some(11));
+}
+
+#[test]
+fn cold_saturday_consumes_nest_now_and_deals_snakes_at_round_end() {
+    init_config();
+    let mut fight = cold_fight(0, false);
+    let hero = &mut fight.attacker.as_mut().unwrap().entitys[0];
+    hero.passive_skill.clear();
+    hero.buffs = vec![BuffInfo {
+        uid: Some(100),
+        buff_id: Some(31160099),
+        from_uid: Some(10),
+        layer: Some(4),
+        ..Default::default()
+    }];
+    let pool = TargetPool::from_fight(&fight);
+    let mut managers = BattleManagers::seeded(&fight);
+    let catalog = SkillEffectCatalog::from_fight(config::configs::get(), &fight);
+    let mut random = RoundDeterminism::with_seed(42);
+    let mut action = SkillInvocation::from(SkillRequest {
+        source_uid: 10,
+        skill_id: 31160121,
+    });
+    action.target = SkillTarget::Explicit(10);
+    drain::run_action(
+        &mut managers,
+        &pool,
+        &catalog,
+        &mut random,
+        TargetContext::default(),
+        [],
+        action,
+    )
+    .unwrap();
+    assert_eq!(managers.buff.buff_id_amount(10, 31160099), 2);
+    assert_eq!(
+        managers
+            .card
+            .hand()
+            .iter()
+            .filter(|c| c.skill_id == Some(31160101))
+            .count(),
+        0
+    );
+    run_attacker_round_end(
+        &mut managers,
+        &pool,
+        &catalog,
+        &mut random,
+        TargetContext::default(),
+    )
+    .unwrap();
+    assert_eq!(
+        managers
+            .card
+            .hand()
+            .iter()
+            .filter(|c| c.uid == Some(10) && c.skill_id == Some(31160101))
+            .count(),
+        2
+    );
+}
+
+#[test]
+fn noire_last_euphoria_scales_by_distinct_status_types_at_second_repeat() {
+    use crate::engine::{
+        entity::attr::AttrId,
+        skill::{
+            action::SkillModifiers,
+            behavior::{AttackModifierContext, BehaviorOpContext},
+        },
+    };
+    init_config();
+    let fight = Fight {
+        version: Some(7),
+        attacker: Some(FightTeam {
+            entitys: vec![FightEntityInfo {
+                uid: Some(10),
+                model_id: Some(3111),
+                team_type: Some(1),
+                current_hp: Some(100_000),
+                buffs: vec![BuffInfo {
+                    uid: Some(100),
+                    buff_id: Some(31110204),
+                    from_uid: Some(10),
+                    layer: Some(2),
+                    duration: Some(2),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }],
+            ..Default::default()
+        }),
+        defender: Some(FightTeam {
+            entitys: vec![FightEntityInfo {
+                uid: Some(-1),
+                team_type: Some(2),
+                current_hp: Some(100_000),
+                buffs: vec![
+                    BuffInfo {
+                        uid: Some(201),
+                        buff_id: Some(31110143),
+                        from_uid: Some(10),
+                        duration: Some(2),
+                        ..Default::default()
+                    },
+                    BuffInfo {
+                        uid: Some(202),
+                        buff_id: Some(4150001),
+                        from_uid: Some(10),
+                        layer: Some(5),
+                        ..Default::default()
+                    },
+                ],
+                ..Default::default()
+            }],
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let pool = TargetPool::from_fight(&fight);
+    let managers = BattleManagers::seeded(&fight);
+    let behavior = ParsedBehavior::new(
+        60337,
+        "SkillRateAttrByTargetBuffType",
+        vec![31110204, 2, 6, 1, 10, 500, 213, 15],
+    );
+    let mut random = RoundDeterminism::with_seed(42);
+    let mut modifiers = SkillModifiers::default();
+    let mut target = TargetContext {
+        runtime_target_uid: -1,
+        ..Default::default()
+    };
+    let handler = crate::engine::skill::behavior::registry::find(&behavior)
+        .unwrap()
+        .collect_attack_modifier
+        .unwrap();
+    assert!(handler(
+        AttackModifierContext {
+            owner_skill_id: 311101314,
+            conditions: &[],
+            operation: BehaviorOpContext {
+                source_uid: 10,
+                source_team: 1,
+                target_uid: -1,
+                active_skill_id: 311101314,
+                transfer_count: 1,
+                event: None,
+                managers: &managers,
+                pool: &pool,
+                determinism: &mut random,
+                modifiers: &mut modifiers,
+                target: &mut target,
+            }
+        },
+        &behavior
+    ));
+    assert_eq!(modifiers.rates.len(), 1);
+    assert_eq!(modifiers.rates[0].fixed_value(), Some(1_000));
+    assert!(
+        modifiers
+            .attack_attributes
+            .contains(&(AttrId::Penetration, 30))
+    );
+}
+
+#[test]
+fn cold_saturday_scales_move_to_the_highest_attack_enemy_on_death() {
+    init_config();
+    let mut fight = cold_fight(3, false);
+    fight.attacker.as_mut().unwrap().entitys[0].skill_group1 = vec![31110111];
+    let foes = &mut fight.defender.as_mut().unwrap().entitys;
+    foes[0].current_hp = Some(1);
+    for (uid, position, attack) in [(-2, 2, 100), (-3, 3, 300)] {
+        foes.push(FightEntityInfo {
+            uid: Some(uid),
+            team_type: Some(2),
+            position: Some(position),
+            current_hp: Some(100_000),
+            attr: Some(HeroAttribute {
+                hp: Some(100_000),
+                attack: Some(attack),
+                ..Default::default()
+            }),
+            ..Default::default()
+        });
+    }
+    let pool = TargetPool::from_fight(&fight);
+    let mut managers = BattleManagers::seeded(&fight);
+    let catalog = SkillEffectCatalog::from_fight(config::configs::get(), &fight);
+    let mut action = SkillInvocation::from(SkillRequest {
+        source_uid: 10,
+        skill_id: 31110111,
+    });
+    action.mode = SkillExecutionMode::Active;
+    action.target = SkillTarget::Explicit(-1);
+    drain::run_action(
+        &mut managers,
+        &pool,
+        &catalog,
+        &mut RoundDeterminism::with_seed(42),
+        TargetContext::default(),
+        [],
+        action,
+    )
+    .unwrap();
+    assert_eq!(managers.hp.current(-1), 0);
+    assert_eq!(managers.buff.buff_id_amount(-2, 31160100), 0);
+    assert_eq!(managers.buff.buff_id_amount(-3, 31160100), 3);
+}
+
+#[test]
+fn cold_saturday_lethal_settlement_does_not_transfer_returned_scales() {
+    init_config();
+    for enhanced in [false, true] {
+        let mut fight = cold_fight(3, enhanced);
+        let foes = &mut fight.defender.as_mut().unwrap().entitys;
+        foes[0].current_hp = Some(1_000);
+        foes.push(FightEntityInfo {
+            uid: Some(-2),
+            team_type: Some(2),
+            position: Some(2),
+            current_hp: Some(100_000),
+            attr: Some(HeroAttribute {
+                hp: Some(100_000),
+                attack: Some(100),
+                ..Default::default()
+            }),
+            ..Default::default()
+        });
+        let pool = TargetPool::from_fight(&fight);
+        let mut managers = BattleManagers::seeded(&fight);
+        let catalog = SkillEffectCatalog::from_fight(config::configs::get(), &fight);
+        let mut random = RoundDeterminism::with_seed(42);
+        random.enqueue_hidden_crits(31160100, 10, [false]);
+        run_after_ai_round_end(
+            &mut managers,
+            &pool,
+            &catalog,
+            &mut random,
+            TargetContext::default(),
+        )
+        .unwrap();
+        assert_eq!(managers.hp.current(-1), 0);
+        assert_eq!(
+            managers.buff.buff_id_amount(-2, 31160100),
+            if enhanced { 0 } else { 2 }
+        );
+        assert_eq!(
+            managers.buff.buff_id_amount(10, 31160099),
+            if enhanced { 0 } else { 1 }
+        );
+    }
+}
+
+#[test]
+fn cold_saturday_scale_damage_uses_ultimate_might() {
+    init_config();
+    let fight = cold_fight(3, false);
+    let pool = TargetPool::from_fight(&fight);
+    let mut managers = BattleManagers::seeded(&fight);
+    managers
+        .attribute
+        .add(10, crate::engine::entity::attr::AttrId::UltimateMight, 500);
+    let catalog = SkillEffectCatalog::from_fight(config::configs::get(), &fight);
+    let mut random = RoundDeterminism::with_seed(42);
+    random.enqueue_hidden_crits(31160100, 10, [false]);
+    run_after_ai_round_end(
+        &mut managers,
+        &pool,
+        &catalog,
+        &mut random,
+        TargetContext::default(),
+    )
+    .unwrap();
+    assert_eq!(managers.hp.current(-1), 98_350);
+}
+
+#[test]
+fn cold_saturday_euphoria_debuff_pool_prefers_missing_types() {
+    use crate::engine::skill::{action::SkillModifiers, behavior::BehaviorOpContext};
+    init_config();
+    for present in [5, 6] {
+        let mut fight = cold_fight(1, false);
+        let foe = &mut fight.defender.as_mut().unwrap().entitys[0];
+        for index in 0..present {
+            foe.buffs.push(BuffInfo {
+                uid: Some(300 + i64::from(index)),
+                buff_id: Some(311602431 + index),
+                from_uid: Some(10),
+                duration: Some(2),
+                layer: Some(1),
+                ..Default::default()
+            });
+        }
+        let pool = TargetPool::from_fight(&fight);
+        let managers = BattleManagers::seeded(&fight);
+        let behavior = ParsedBehavior::new(20022, "AddBuffRanTypeId", vec![31160243, 2]);
+        let mut random = RoundDeterminism::with_seed(42);
+        random.enqueue_random_buffs([311602431, 311602432]);
+        let mut modifiers = SkillModifiers::default();
+        let mut target = TargetContext::default();
+        let ops = crate::engine::skill::behavior::rule_ops(
+            BehaviorOpContext {
+                source_uid: 10,
+                source_team: 1,
+                target_uid: -1,
+                active_skill_id: 31160243,
+                transfer_count: 1,
+                event: None,
+                managers: &managers,
+                pool: &pool,
+                determinism: &mut random,
+                modifiers: &mut modifiers,
+                target: &mut target,
+            },
+            &behavior,
+        )
+        .unwrap();
+        let ids: Vec<i32> = ops
+            .iter()
+            .filter_map(|op| match op {
+                RuleOp::Command(BattleCommand::Buff(BuffCommand::Grant(grant))) => {
+                    Some(grant.buff_id)
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(ids.len(), 2);
+        assert_ne!(ids[0], ids[1]);
+        assert_eq!(ids[0], if present == 5 { 311602436 } else { 311602431 });
+    }
+}

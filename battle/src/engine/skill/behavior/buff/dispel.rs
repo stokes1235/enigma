@@ -117,6 +117,14 @@ pub(super) fn damage_window_remove_ops(
             .into_iter()
             .filter(|buff_id| *buff_id > 0)
             .map(|buff_id| {
+                if matches!(buff_id, 31110202 | 31110203) {
+                    if let Some(uid) = context.managers.buff.active_for(context.target_uid)
+                        .find_map(|buff| (buff.buff_id == Some(buff_id)).then_some(buff.uid).flatten()) {
+                        return RuleOp::Command(BattleCommand::Buff(BuffCommand::SetInternalState(
+                            crate::engine::manager::buff::BuffSetState{origin,target_uid:context.target_uid,buff_uid:uid,ex_info:Some(1),params:None,act_info:None}
+                        )));
+                    }
+                }
                 if let Some(spec) = crate::engine::skill::buff_act::shell::resolve_process_spec(
                     context.managers.catalog(),
                     buff_id,
@@ -196,6 +204,13 @@ pub(in crate::engine::skill::behavior) fn supports_disperse_force3(
 pub(in crate::engine::skill::behavior) fn supports_exact_buff_dispel(
     behavior: &ParsedBehavior,
 ) -> bool {
+    if !behavior.raw_args.is_empty() {
+        return behavior
+            .raw_args
+            .iter()
+            .all(|raw| raw.parse::<i32>().is_ok_and(|buff_id| buff_id > 0));
+    }
+
     !behavior.args.is_empty() && behavior.args.iter().all(|buff_id| *buff_id > 0)
 }
 

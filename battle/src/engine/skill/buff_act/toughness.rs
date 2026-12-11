@@ -2,32 +2,117 @@ use crate::engine::{
     event::payload::BattleEvent,
     manager::{
         BattleManagers,
-        buff::ActiveBuffFeature,
+        buff::{ActiveBuffFeature, BuffActInfoMarkerResult, BuffCommand, BuffSetState},
         toughness::{STANDARD_DAMAGE_RATE_PERMILLE, ToughnessRecord, ToughnessRecover},
     },
     skill::{
         behavior::{classify::BehaviorKind, registry as behavior_registry},
         buff_act::registry::BuffActKind,
         rule::{
-            RuleDomain,
+            CommandOrigin, RuleDomain,
             output::{BattleCommand, RuleOp},
         },
+        subscriber::BuffActSubscriber,
     },
 };
 
-pub fn recover_rule_ops(
-    subscriber: &crate::engine::skill::subscriber::BuffActSubscriber,
+pub(super) fn on_break(
+    managers: &BattleManagers,
+    subscriber: &BuffActSubscriber,
+    event: &BattleEvent,
 ) -> Option<Vec<RuleOp>> {
-    let [config_effect] = subscriber.args.as_slice() else {
+    let BattleEvent::ToughnessBroken { target_uid, .. } = event else {
         return None;
     };
-    Some(vec![RuleOp::Command(BattleCommand::ToughnessRecover(
-        ToughnessRecover {
-            origin: super::command_origin(subscriber)?,
-            target_uid: subscriber.owner_uid,
-            config_effect: *config_effect,
-        },
-    ))])
+    if !subscriber.owner_alive
+        || subscriber.owner_uid != *target_uid
+        || !managers.toughness.is_broken(*target_uid)
+    {
+        return Some(Vec::new());
+    }
+    timer_ops(
+        managers,
+        super::command_origin(subscriber)?,
+        *target_uid,
+        subscriber.buff_uid,
+        0,
+    )
+}
+
+pub(super) fn recover_rule_ops(
+    managers: &BattleManagers,
+    feature: &ActiveBuffFeature,
+) -> Option<Vec<RuleOp>> {
+    let [_, config_effect] = feature.values.as_slice() else {
+        return None;
+    };
+    let target_uid = feature.owner_uid;
+    if !feature.owner_alive || !managers.toughness.is_broken(target_uid) {
+        return Some(Vec::new());
+    }
+
+    // If the bar broke before the defender's actions, its round-start skills
+    // still see the break. A break after those actions can recover at the next
+    // defender start. An extra player round leaves the displayed round unchanged.
+    let wait = managers.toughness.broke_this_round(target_uid);
+    let origin = super::feature_command_origin(feature)?;
+    let mut ops = timer_ops(
+        managers,
+        origin,
+        target_uid,
+        feature.buff_uid,
+        i32::from(wait),
+    )?;
+    if !wait {
+        ops.push(RuleOp::Command(BattleCommand::ToughnessRecover(
+            ToughnessRecover {
+                origin,
+                target_uid,
+                config_effect: *config_effect,
+            },
+        )));
+    }
+    Some(ops)
+}
+
+fn timer_ops(
+    managers: &BattleManagers,
+    origin: CommandOrigin,
+    target_uid: i64,
+    buff_uid: i64,
+    timer: i32,
+) -> Option<Vec<RuleOp>> {
+    let act_id = origin.key.opcode;
+    let mut info = managers.buff.snapshot(target_uid, buff_uid)?.act_info;
+    let row = sonettobuf::BuffActInfo {
+        act_id: Some(act_id),
+        param: vec![timer],
+        str_param: Some(String::new()),
+    };
+    match info.iter_mut().find(|row| row.act_id == Some(act_id)) {
+        Some(existing) => *existing = row,
+        None => info.push(row),
+    }
+    Some(vec![
+        RuleOp::Command(BattleCommand::Buff(BuffCommand::SetInternalState(
+            BuffSetState {
+                origin,
+                target_uid,
+                buff_uid,
+                ex_info: None,
+                params: None,
+                act_info: Some(info),
+            },
+        ))),
+        RuleOp::BuffActInfoMarker(BuffActInfoMarkerResult {
+            target_uid,
+            buff_uid,
+            act_id,
+            params: vec![timer],
+            str_param: Some(String::new()),
+            team_type: 0,
+        }),
+    ])
 }
 
 pub fn transaction_rule_ops(
@@ -116,6 +201,7 @@ mod tests {
             skill_id: 116_362_200,
             target_uid: -1,
             amount: 203_000,
+            from_attack: false,
             buff_uid: None,
         }
     }
@@ -155,35 +241,35 @@ mod tests {
     }
 
     #[test]
-    fn recovery_buff_act_emits_the_existing_toughness_command() {
-        let subscriber = crate::engine::skill::subscriber::BuffActSubscriber {
-            owner_uid: -1,
-            source_uid: -1,
-            buff_uid: 10,
-            buff_id: 118350001,
-            team_type: 2,
-            owner_alive: true,
-            amount: 1,
-            key: crate::engine::event::subscription::SubscriptionKey::new(
-                crate::engine::event::kind::EventKind::RoundStart,
-                DefinitionKey::new(1102, "ToughnessRecover"),
-            ),
-            act_type: "ToughnessRecover".into(),
-            effect_time: 101,
-            effect_condition: 0,
-            args: vec![0],
-            raw: "1102#0".into(),
-        };
+    fn automatic_recovery_waits_until_the_round_after_break() {
+        let mut managers = managers();
+        managers.buff.add(&managers.hp, -1, -1, 118350001, 1);
+        let feature = managers
+            .buff
+            .active_features_for_owner(&managers.hp, -1)
+            .into_iter()
+            .find(|feature| feature.act_id() == Some(1102))
+            .unwrap();
 
+        let same_round = recover_rule_ops(&managers, &feature).unwrap();
+        assert!(matches!(same_round.as_slice(), [
+            RuleOp::Command(BattleCommand::Buff(BuffCommand::SetInternalState(_))),
+            RuleOp::BuffActInfoMarker(marker),
+        ] if marker.params == [1]));
+
+        managers.toughness.begin_round(2);
+        let next_round = recover_rule_ops(&managers, &feature).unwrap();
         assert!(matches!(
-            recover_rule_ops(&subscriber).as_deref(),
-            Some([RuleOp::Command(BattleCommand::ToughnessRecover(
-                ToughnessRecover {
+            next_round.as_slice(),
+            [
+                RuleOp::Command(BattleCommand::Buff(BuffCommand::SetInternalState(_))),
+                RuleOp::BuffActInfoMarker(marker),
+                RuleOp::Command(BattleCommand::ToughnessRecover(ToughnessRecover {
                     target_uid: -1,
                     config_effect: 0,
                     ..
-                }
-            ))])
+                })),
+            ] if marker.params == [0]
         ));
     }
 }

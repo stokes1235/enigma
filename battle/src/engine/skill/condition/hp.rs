@@ -17,6 +17,35 @@ pub fn per_lost_hp(_: i32, _: &str, args: &[String]) -> Option<ParsedConditionKi
     (interval_permille > 0).then_some(ParsedConditionKind::PerLostHp { interval_permille })
 }
 
+pub fn hit_damage_percent_more_than(
+    _: i32,
+    _: &str,
+    args: &[String],
+) -> Option<ParsedConditionKind> {
+    let [threshold_permille] = parse_fixed(args)?;
+    (threshold_permille > 0)
+        .then_some(ParsedConditionKind::HitDamagePercentMoreThan { threshold_permille })
+}
+
+pub fn per_hp_lost_by_hit(_: i32, _: &str, args: &[String]) -> Option<ParsedConditionKind> {
+    let [mode, interval_permille] = parse_fixed(args)?;
+    (mode == 1 && interval_permille > 0)
+        .then_some(ParsedConditionKind::PerHpLostByHit { interval_permille })
+}
+
+pub fn hp_lost_by_hit_count(
+    target_uid: i64,
+    hp_loss: i32,
+    interval_permille: i32,
+    managers: &BattleManagers,
+) -> i32 {
+    let max = managers.hp.max(target_uid);
+    if max <= 0 || interval_permille <= 0 || hp_loss <= 0 {
+        return 0;
+    }
+    (i64::from(hp_loss.min(max)) * 1000 / (i64::from(max) * i64::from(interval_permille))) as i32
+}
+
 pub fn lost_hp_interval_count(uid: i64, interval_permille: i32, managers: &BattleManagers) -> i32 {
     let max = managers.hp.max(uid);
     if max <= 0 || interval_permille <= 0 {

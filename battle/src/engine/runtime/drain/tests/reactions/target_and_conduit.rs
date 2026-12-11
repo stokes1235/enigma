@@ -222,8 +222,8 @@ fn be_attacked_reaction_commits_before_same_hit_threshold() {
         &mut RoundDeterminism::default(),
         TargetContext::default(),
         BattleEvent::SkillAction(crate::engine::skill::action::SkillActionEvent {
-            card_index: 0,
             source_uid: 10,
+            card_index: 0,
             skill_id: 1163855063,
             target_uid: -1,
             target_uids: vec![-1],
@@ -364,7 +364,7 @@ fn twins_conduit_activation_consumes_chirp_signal_through_the_captured_passive()
 }
 
 #[test]
-fn allied_conduit_activation_adds_configured_cost_to_passive_buff_layers() {
+fn allied_conduit_activation_keeps_each_behavior_frame_owner() {
     crate::test_support::init_config();
     let fight = Fight {
         attacker: Some(FightTeam {
@@ -390,6 +390,17 @@ fn allied_conduit_activation_adds_configured_cost_to_passive_buff_layers() {
                     current_hp: Some(100),
                     ..Default::default()
                 },
+                FightEntityInfo {
+                    uid: Some(12),
+                    model_id: Some(3156),
+                    team_type: Some(1),
+                    current_hp: Some(100),
+                    ex_point_type: Some(4),
+                    ex_point: Some(0),
+                    ex_point_max: Some(100),
+                    passive_skill: vec![31560172],
+                    ..Default::default()
+                },
             ],
             ..Default::default()
         }),
@@ -398,13 +409,7 @@ fn allied_conduit_activation_adds_configured_cost_to_passive_buff_layers() {
     let pool = TargetPool::from_fight(&fight);
     let mut managers = BattleManagers::seeded(&fight);
     let catalog = SkillEffectCatalog::from_fight(config::configs::get(), &fight);
-
-    run_event(
-        &mut managers,
-        &pool,
-        &catalog,
-        &mut RoundDeterminism::default(),
-        TargetContext::default(),
+    let event =
         BattleEvent::ConduitActivated(crate::engine::event::payload::ConduitActivatedEvent {
             source_uid: 11,
             team: 1,
@@ -412,11 +417,62 @@ fn allied_conduit_activation_adds_configured_cost_to_passive_buff_layers() {
             power_id: 1,
             activation_cost: 3,
             spent: 2,
-        }),
+        });
+    let dispatched = dispatcher::dispatch_owner_event(
+        &pool,
+        &managers,
+        &catalog,
+        &mut RoundDeterminism::default(),
+        &event,
+        &[10, 12],
+    )
+    .unwrap();
+    let queued = queued_reactions(
+        &pool,
+        &catalog,
+        dispatched,
+        &event,
+        Some(&[0]),
+        Some(&[0]),
+        None,
+        None,
+        None,
+        None,
+    )
+    .unwrap();
+    let reaction = |skill_id| {
+        queued
+            .iter()
+            .find(|queued| {
+                queued
+                    .subscriber
+                    .as_ref()
+                    .is_some_and(|subscriber| subscriber.skill_id == Some(skill_id))
+            })
+            .unwrap()
+    };
+    assert_eq!(
+        reaction(31560172).frame_path.as_deref(),
+        Some([0].as_slice())
+    );
+    assert!(reaction(31440141).frame_path.is_none());
+    assert_eq!(
+        reaction(31440141).parent_path.as_deref(),
+        Some([0].as_slice())
+    );
+
+    run_event(
+        &mut managers,
+        &pool,
+        &catalog,
+        &mut RoundDeterminism::default(),
+        TargetContext::default(),
+        event,
     )
     .unwrap();
 
     assert_eq!(managers.buff.buff_id_amount(10, 31440112), 13);
+    assert_eq!(managers.ex_point.get(12), 3);
 }
 
 #[test]
@@ -506,8 +562,8 @@ fn contract_psychube_buffs_the_owner_then_the_selected_bound_ally() {
         &mut RoundDeterminism::default(),
         TargetContext::default(),
         BattleEvent::SkillAction(crate::engine::skill::action::SkillActionEvent {
-            card_index: 0,
             source_uid: 10,
+            card_index: 0,
             skill_id: 31000451,
             target_uid: -1,
             target_uids: vec![-1],
@@ -634,6 +690,260 @@ fn received_skill_rank_applies_only_its_configured_extra_burn() {
     assert_eq!(burn_layers(30020111), (3, 3));
     assert_eq!(burn_layers(30020112), (8, 3));
     assert_eq!(burn_layers(30020113), (8, 3));
+}
+
+#[test]
+fn mane_extra_action_bond_marks_hit_targets_at_its_configured_tier() {
+    crate::test_support::init_config();
+    let outcome = |passive, extra, skill_id| {
+        let entity = |uid, team_type| FightEntityInfo {
+            uid: Some(uid),
+            current_hp: Some(100_000),
+            team_type: Some(team_type),
+            attr: Some(HeroAttribute {
+                hp: Some(100_000),
+                attack: Some(1_000),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let fight = Fight {
+            attacker: Some(FightTeam {
+                entitys: vec![FightEntityInfo {
+                    model_id: Some(3120),
+                    passive_skill: vec![passive],
+                    ..entity(10, 1)
+                }],
+                ..Default::default()
+            }),
+            defender: Some(FightTeam {
+                entitys: vec![entity(-1, 2), entity(-2, 2)],
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let pool = TargetPool::from_fight(&fight);
+        let mut managers = BattleManagers::seeded(&fight);
+        let catalog =
+            SkillEffectCatalog::from_roots(config::configs::get(), [passive, skill_id], []);
+        let mut invocation: SkillInvocation = SkillRequest {
+            source_uid: 10,
+            skill_id,
+        }
+        .into();
+        if extra {
+            invocation.mode = SkillExecutionMode::NestedExtra;
+            invocation.extra_skill_kind =
+                Some(crate::engine::skill::condition::extra::ExtraSkillKind::ExtraAction);
+        } else {
+            invocation.mode = SkillExecutionMode::Active;
+        }
+        invocation.target = SkillTarget::Explicit(-1);
+        run(
+            &mut managers,
+            &pool,
+            &catalog,
+            &mut RoundDeterminism::default(),
+            TargetContext::default(),
+            [RuleOp::Skill(invocation)],
+        )
+        .unwrap();
+        let stacks = [10, -1, -2].map(|uid| managers.buff.buff_id_amount(uid, 7111));
+        let damage = 100_000 - managers.hp.current(-1);
+        (stacks, damage)
+    };
+    let (ordinary, ordinary_damage) = outcome(120390148, false, 31202114);
+    let (tier_two, tier_two_damage) = outcome(120390146, true, 31202114);
+    let (tier_three, tier_three_damage) = outcome(120390147, true, 31202114);
+    let (highest, highest_damage) = outcome(120390148, true, 31202114);
+    assert_eq!(ordinary, [0, 0, 0]);
+    assert_eq!(tier_two, [0, 1, 1]);
+    assert_eq!(tier_three, [0, 1, 1]);
+    assert_eq!(highest, [0, 2, 2]);
+    assert!(ordinary_damage < tier_two_damage);
+    assert!(tier_two_damage < tier_three_damage);
+    assert!(tier_three_damage < highest_damage);
+    assert_eq!(outcome(120390148, true, 31090127).0, [0, 0, 0]);
+}
+
+#[test]
+fn mane_pursuit_bond_wounds_actual_targets_at_both_tiers() {
+    crate::test_support::init_config();
+    let entity = |uid, team_type, position| FightEntityInfo {
+        uid: Some(uid),
+        team_type: Some(team_type),
+        position: Some(position),
+        current_hp: Some(100_000),
+        attr: Some(HeroAttribute {
+            hp: Some(100_000),
+            attack: Some(1_000),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    // The two psychube subskills grant allied buffs despite their attack tags.
+    let buff_skills = [436325, 434025];
+    let attack_skills = [(305301613, 1), (31414111, 2)];
+    for (passive, wound, duration) in [(120390183, 90061, 1), (120390184, 90062, 2)] {
+        let mut caster = entity(10, 1, 1);
+        caster.passive_skill = vec![passive];
+        let mut ally = entity(11, 1, 2);
+        ally.passive_skill = vec![passive];
+        let fight = Fight {
+            attacker: Some(FightTeam {
+                entitys: vec![caster, ally],
+                ..Default::default()
+            }),
+            defender: Some(FightTeam {
+                entitys: vec![entity(-1, 2, 1), entity(-2, 2, 2), entity(-3, 2, 3)],
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let pool = TargetPool::from_fight(&fight);
+        let catalog = SkillEffectCatalog::from_roots(
+            config::configs::get(),
+            [passive]
+                .into_iter()
+                .chain(buff_skills)
+                .chain(attack_skills.map(|(id, _)| id)),
+            [],
+        );
+        let cast = |managers: &mut BattleManagers, skill_id, target_uid, mode| {
+            let mut action: SkillInvocation = SkillRequest {
+                source_uid: 10,
+                skill_id,
+            }
+            .into();
+            action.mode = mode;
+            action.target = SkillTarget::Explicit(target_uid);
+            run(
+                managers,
+                &pool,
+                &catalog,
+                &mut RoundDeterminism::with_seed(42),
+                TargetContext::default(),
+                [RuleOp::Skill(action)],
+            )
+            .unwrap()
+        };
+        for skill_id in buff_skills {
+            let mut managers = BattleManagers::seeded(&fight);
+            cast(&mut managers, skill_id, 11, SkillExecutionMode::NestedExtra);
+            for uid in [10, 11, -1, -2, -3] {
+                assert!(
+                    !managers.buff.has_buff_id(uid, wound),
+                    "{skill_id} on {uid}"
+                );
+            }
+        }
+        for (skill_id, target_count) in attack_skills {
+            let mut managers = BattleManagers::seeded(&fight);
+            cast(&mut managers, skill_id, -2, SkillExecutionMode::Active);
+            let mut wounded = 0;
+            for uid in [10, 11, -1, -2, -3] {
+                let durations: Vec<_> = managers
+                    .buff
+                    .active_for(uid)
+                    .filter(|buff| buff.buff_id == Some(wound))
+                    .map(|buff| buff.duration)
+                    .collect();
+                if managers.hp.current(uid) < 100_000 {
+                    assert_eq!(durations, [Some(duration)], "{skill_id} on {uid}");
+                    wounded += 1;
+                } else {
+                    assert!(durations.is_empty(), "{skill_id} on {uid}");
+                }
+            }
+            assert_eq!(wounded, target_count, "{skill_id}");
+        }
+    }
+}
+
+#[test]
+fn prisoner_removes_answers_for_the_incoming_attack_shape() {
+    crate::test_support::init_config();
+    let outcome = |skill_id, target_uid| {
+        let entity = |uid, team_type, buff_id| FightEntityInfo {
+            uid: Some(uid),
+            current_hp: Some(100_000),
+            team_type: Some(team_type),
+            attr: Some(HeroAttribute {
+                hp: Some(100_000),
+                ..Default::default()
+            }),
+            buffs: vec![BuffInfo {
+                uid: Some(100 + uid),
+                buff_id: Some(buff_id),
+                from_uid: Some(uid),
+                layer: Some(6),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let fight = Fight {
+            attacker: Some(FightTeam {
+                entitys: vec![FightEntityInfo {
+                    model_id: Some(3109),
+                    ex_skill: Some(31090134),
+                    ..entity(10, 1, 109320255)
+                }],
+                ..Default::default()
+            }),
+            defender: Some(FightTeam {
+                entitys: vec![
+                    FightEntityInfo {
+                        passive_skill: vec![103360254, 103360256],
+                        ..entity(-1, 2, 90091)
+                    },
+                    entity(-2, 2, 90091),
+                ],
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let pool = TargetPool::from_fight(&fight);
+        let mut managers = BattleManagers::seeded(&fight);
+        let catalog = SkillEffectCatalog::from_roots(
+            config::configs::get(),
+            [103360254, 103360256, skill_id],
+            [],
+        );
+        run_event(
+            &mut managers,
+            &pool,
+            &catalog,
+            &mut RoundDeterminism::default(),
+            TargetContext::default(),
+            BattleEvent::Hit(crate::engine::event::payload::HitEvent {
+                origin: CommandOrigin {
+                    domain: RuleDomain::Behavior,
+                    key: DefinitionKey::new(10005, "Damage"),
+                },
+                source_uid: 10,
+                target_uid,
+                skill_id,
+                amount: 100,
+                resolved_damage: 100,
+                shield_absorbed: 0,
+                career_restraint: false,
+                damage_from: crate::engine::manager::hp::HurtDamageFromType::Skill,
+                share_count: 0,
+                assassinate: false,
+                ignore_riposte: false,
+            }),
+        )
+        .unwrap();
+        (
+            managers.buff.buff_id_amount(10, 109320255),
+            managers.buff.buff_id_amount(-1, 90091),
+        )
+    };
+
+    assert_eq!(outcome(31260114, -1), (4, 6));
+    assert_eq!(outcome(31202114, -1), (5, 6));
+    assert_eq!(outcome(31090134, -1), (4, 1));
+    assert_eq!(outcome(31260114, -2), (6, 6));
 }
 
 #[test]

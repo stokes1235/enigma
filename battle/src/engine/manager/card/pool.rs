@@ -39,7 +39,7 @@ pub(crate) fn normal_player_candidate_pool_with(
         return Vec::new();
     };
 
-    let active = main_alive_ordered(&attacker.entitys);
+    let active = player_card_owners(attacker);
     active
         .iter()
         .filter_map(|entity| card_for(entity, first_skill(entity, can_use_ex_skill(entity))))
@@ -91,7 +91,7 @@ pub fn active_player_uids(fight: &Fight) -> Vec<i64> {
         .attacker
         .as_ref()
         .map(|team| {
-            main_alive_ordered(&team.entitys)
+            player_card_owners(team)
                 .into_iter()
                 .filter_map(|entity| entity.uid)
                 .collect()
@@ -130,13 +130,17 @@ pub fn card_for(entity: &FightEntityInfo, skill_id: Option<i32>) -> Option<CardI
 }
 
 pub fn card_for_target(entity: &TargetEntity, skill_id: i32) -> Option<CardInfo> {
+    card_for_owner(entity.uid, entity.model_id, skill_id)
+}
+
+pub fn card_for_owner(owner_uid: i64, hero_id: i32, skill_id: i32) -> Option<CardInfo> {
     (skill_id > 0).then(|| CardInfo {
-        uid: Some(entity.uid),
+        uid: Some(owner_uid),
         skill_id: Some(skill_id),
         card_effect: None,
         temp_card: Some(false),
         card_type: Some(0),
-        hero_id: Some(entity.model_id),
+        hero_id: Some(hero_id),
         status: Some(0),
         target_uid: Some(0),
         energy: Some(0),
@@ -151,6 +155,12 @@ fn first_skill(entity: &FightEntityInfo, can_use_ex_skill: bool) -> Option<i32> 
         Some(skill_id) if can_use_ex_skill && skill_id > 0 => Some(skill_id),
         _ => entity.skill_group1.first().copied(),
     }
+}
+
+fn player_card_owners(team: &sonettobuf::FightTeam) -> Vec<&FightEntityInfo> {
+    let mut owners=main_alive_ordered(&team.entitys);
+    owners.extend(team.sp_entitys.iter().filter(|entity| entity.model_id==Some(TOWER_250_RED_HOOD) && entity.current_hp.unwrap_or(1)>0));
+    owners
 }
 
 fn main_alive_ordered(entities: &[FightEntityInfo]) -> Vec<&FightEntityInfo> {
@@ -262,3 +272,5 @@ mod tests {
         assert_eq!(count(11, 3025, 31447002), 1);
     }
 }
+
+pub(crate) const TOWER_250_RED_HOOD: i32 = 900030304;

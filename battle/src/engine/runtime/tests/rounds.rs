@@ -1,29 +1,176 @@
 use super::*;
 
 #[test]
-fn instruction_coop_allows_two_complete_action_rounds() {
+fn enemy_116360141_targets_highest_urgency_during_real_round() {
     crate::test_support::init_config();
-    let entity = |uid, team_type| FightEntityInfo {
-        uid: Some(uid), team_type: Some(team_type), position: Some(1),
-        current_hp: Some(1_000_000),
-        attr: Some(sonettobuf::HeroAttribute { hp: Some(1_000_000), ..Default::default() }),
+    let hero = |uid, layer| FightEntityInfo {
+        uid: Some(uid),
+        team_type: Some(1),
+        position: Some((uid - 9) as i32),
+        current_hp: Some(100_000),
+        attr: Some(sonettobuf::HeroAttribute {
+            hp: Some(100_000),
+            attack: Some(1_000),
+            ..Default::default()
+        }),
+        skill_group1: vec![30980111],
+        skill_group2: vec![30980121],
+        buffs: vec![sonettobuf::BuffInfo {
+            uid: Some(uid * 10),
+            buff_id: Some(116360001),
+            layer: Some(layer),
+            ..Default::default()
+        }],
         ..Default::default()
     };
     let fight = Fight {
-        battle_id: Some(5126), episode_id: Some(110601), cur_wave: Some(1), cur_round: Some(1),
-        max_round: Some(2), version: Some(6),
-        attacker: Some(FightTeam { entitys: vec![entity(10, 1)], ..Default::default() }),
-        defender: Some(FightTeam { entitys: vec![entity(-1, 2)], ..Default::default() }),
+        version: Some(7),
+        cur_round: Some(1),
+        max_round: Some(20),
+        attacker: Some(FightTeam {
+            entitys: vec![hero(10, 1), hero(11, 3)],
+            ..Default::default()
+        }),
+        defender: Some(FightTeam {
+            entitys: vec![FightEntityInfo {
+                uid: Some(-1),
+                team_type: Some(2),
+                position: Some(1),
+                current_hp: Some(100_000),
+                attr: Some(sonettobuf::HeroAttribute {
+                    hp: Some(100_000),
+                    attack: Some(1_000),
+                    ..Default::default()
+                }),
+                ex_point: Some(5),
+                ex_skill: Some(116360141),
+                ..Default::default()
+            }],
+            ..Default::default()
+        }),
         ..Default::default()
     };
-    let mut battle = runtime(fight);
-    let first = battle.build_begin_round_from_schedule(&BeginRoundRequest::default()).unwrap();
-    assert_eq!(first.cur_round, Some(2));
-    assert_eq!(first.is_finish, Some(false));
-    let second = battle.build_begin_round_from_schedule(&BeginRoundRequest::default()).unwrap();
-    assert_eq!(second.cur_round, Some(3));
-    assert_eq!(second.is_finish, Some(true));
-    assert_eq!(battle.outcome(), crate::engine::round::outcome::BattleOutcome::OutOfRounds);
+    let mut runtime = runtime(fight);
+    runtime.start_round().expect("battle opening must succeed");
+    let ultimate = runtime
+        .managers
+        .card
+        .ai_queue()
+        .iter()
+        .find(|card| card.skill_id == Some(116360141))
+        .expect("enemy ultimate must be queued");
+    assert_eq!(ultimate.target_uid, Some(11));
+    runtime
+        .advance_round(BeginRoundRequest::default())
+        .expect("round with enemy ultimate must not reconnect");
+}
+
+#[test]
+fn mixed_bloodtithe_tags_create_pool_before_opening_skills_change_its_maximum() {
+    crate::test_support::init_config();
+    let hero = |uid, model_id, position, passive_skill| FightEntityInfo {
+        uid: Some(uid),
+        model_id: Some(model_id),
+        position: Some(position),
+        team_type: Some(1),
+        current_hp: Some(20_000),
+        attr: Some(sonettobuf::HeroAttribute {
+            hp: Some(20_000),
+            ..Default::default()
+        }),
+        passive_skill: vec![passive_skill],
+        ..Default::default()
+    };
+    let fight = Fight {
+        cur_round: Some(1),
+        version: Some(7),
+        attacker: Some(FightTeam {
+            entitys: vec![hero(10, 3120, 1, 31200146), hero(11, 3125, 2, 31250141)],
+            ..Default::default()
+        }),
+        defender: Some(FightTeam {
+            entitys: vec![FightEntityInfo {
+                uid: Some(-1),
+                team_type: Some(2),
+                current_hp: Some(100),
+                ..Default::default()
+            }],
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let mut runtime = runtime(fight);
+    runtime
+        .start_round()
+        .expect("mixed bloodtithe team must enter battle");
+    assert!(runtime.managers.buff.has_buff_id(10, 6270501));
+    assert!(runtime.managers.buff.has_buff_id(11, 31250131));
+    let pool = runtime
+        .managers
+        .gauge
+        .get(crate::engine::mechanic::bloodtithe::rule::key(1))
+        .expect("bloodtithe gauge must exist");
+    assert!(pool.max.unwrap_or_default() >= 16);
+}
+
+#[test]
+fn tower_skill_212000242_opens_and_fires_after_every_second_round() {
+    crate::test_support::init_config();
+    let fight = Fight {
+        cur_round: Some(1),
+        version: Some(7),
+        attacker: Some(FightTeam {
+            entitys: vec![FightEntityInfo {
+                uid: Some(10),
+                current_hp: Some(100),
+                passive_skill: vec![212000242],
+                ..Default::default()
+            }],
+            ..Default::default()
+        }),
+        defender: Some(FightTeam {
+            entitys: vec![FightEntityInfo {
+                uid: Some(-1),
+                current_hp: Some(100),
+                ..Default::default()
+            }],
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+
+    fn has_302_update(steps: &[sonettobuf::FightStep]) -> bool {
+        steps.iter().any(|step| {
+            step.act_effect.iter().any(|effect| {
+                let update = effect.effect_type
+                    == Some(sonettobuf::effect_type_enum::EffectType::Buffadd as i32)
+                    || effect.effect_type
+                        == Some(sonettobuf::effect_type_enum::EffectType::Buffupdate as i32);
+                (update && effect.buff.as_ref().and_then(|buff| buff.buff_id) == Some(302))
+                    || effect
+                        .fight_step
+                        .as_ref()
+                        .is_some_and(|nested| has_302_update(std::slice::from_ref(nested)))
+            })
+        })
+    }
+
+    let mut runtime = runtime(fight);
+    let opening = runtime.start_round().expect("tower fight must start");
+    assert!(!has_302_update(&opening.fight_step));
+
+    for (destination_round, should_trigger) in [(2, false), (3, true), (4, false), (5, true)] {
+        let round = runtime
+            .advance_round(BeginRoundRequest::default())
+            .expect("tower fight must advance");
+        assert_eq!(round.cur_round, Some(destination_round));
+        let triggered =
+            has_302_update(&round.fight_step) || has_302_update(&round.next_round_begin_step);
+        assert_eq!(
+            triggered, should_trigger,
+            "destination round {destination_round}"
+        );
+    }
 }
 
 #[test]
@@ -141,6 +288,41 @@ fn destination_begin_round_owns_the_round_transition_and_reply_buckets() {
 }
 
 #[test]
+fn disposable_round_candidate_matches_transactional_advance() {
+    crate::test_support::init_config();
+    let fight = Fight {
+        cur_round: Some(1),
+        version: Some(7),
+        attacker: Some(FightTeam {
+            entitys: vec![FightEntityInfo {
+                uid: Some(10),
+                current_hp: Some(100),
+                ..Default::default()
+            }],
+            ..Default::default()
+        }),
+        defender: Some(FightTeam {
+            entitys: vec![FightEntityInfo {
+                uid: Some(-1),
+                current_hp: Some(100),
+                ..Default::default()
+            }],
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let request = BeginRoundRequest::default();
+    let mut transactional = runtime(fight.clone());
+    let mut candidate = runtime(fight);
+
+    let expected = transactional.advance_round(request.clone()).unwrap();
+    let actual = candidate.advance_round_candidate(request).unwrap();
+
+    assert_eq!(actual, expected);
+    assert_eq!(candidate.reconnect_state(), transactional.reconnect_state());
+}
+
+#[test]
 fn advance_round_discards_state_after_late_projection_failure() {
     crate::test_support::init_config();
     let fight = Fight {
@@ -173,7 +355,7 @@ fn advance_round_discards_state_after_late_projection_failure() {
 }
 
 #[test]
-fn no_conduit_round_clears_card_energy_once() {
+fn enabled_impromptu_gauge_without_tag_keeps_the_generic_card_clear() {
     crate::test_support::init_config();
     let fight = Fight {
         version: Some(7),
@@ -196,6 +378,21 @@ fn no_conduit_round_clears_card_energy_once() {
         ..Default::default()
     };
     let mut runtime = runtime(fight);
+    let origin = crate::engine::skill::buff_act::configured_command_origin(
+        875,
+        crate::engine::skill::buff_act::registry::BuffActKind::EmitterTag,
+    )
+    .unwrap();
+    runtime
+        .managers
+        .execute_gauge(crate::engine::manager::gauge::GaugeCommand::new(
+            origin,
+            crate::engine::mechanic::impromptu::inspiration_key(
+                crate::engine::manager::emitter::UID,
+            ),
+            crate::engine::manager::gauge::GaugeOperation::Enable { max: None },
+        ))
+        .unwrap();
     runtime
         .managers
         .execute_card(crate::engine::manager::card::CardCommand::Setup(
@@ -215,6 +412,13 @@ fn no_conduit_round_clears_card_energy_once() {
         .unwrap();
 
     assert_eq!(runtime.managers.card.hand()[0].energy, Some(0));
+    assert!(
+        round
+            .before_cards2
+            .iter()
+            .chain(&round.team_a_cards2)
+            .all(|card| card.energy == Some(0))
+    );
     assert_eq!(
         round
             .fight_step
@@ -866,6 +1070,93 @@ fn begin_round_projects_the_canonical_hand_after_the_deal_composes() {
 }
 
 #[test]
+fn phase_two_snapshot_precedes_hedone_energy_absorption() {
+    crate::test_support::init_config();
+    let fight = Fight {
+        version: Some(7),
+        attacker: Some(FightTeam {
+            entitys: vec![FightEntityInfo {
+                uid: Some(10),
+                model_id: Some(3156),
+                team_type: Some(1),
+                current_hp: Some(100),
+                buffs: vec![sonettobuf::BuffInfo {
+                    uid: Some(20),
+                    buff_id: Some(31560185),
+                    from_uid: Some(10),
+                    act_info: vec![sonettobuf::BuffActInfo {
+                        act_id: Some(1159),
+                        param: vec![0, 10, 0],
+                        str_param: Some(String::new()),
+                    }],
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }],
+            ..Default::default()
+        }),
+        defender: Some(FightTeam {
+            entitys: vec![FightEntityInfo {
+                uid: Some(-1),
+                team_type: Some(2),
+                current_hp: Some(100),
+                ..Default::default()
+            }],
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let card = |skill_id| CardInfo {
+        uid: Some(10),
+        skill_id: Some(skill_id),
+        temp_card: Some(false),
+        ..Default::default()
+    };
+    let hand = vec![
+        card(31446012),
+        card(31446022),
+        card(31446062),
+        CardInfo {
+            hero_id: Some(3156),
+            extra_infos: [5, 8]
+                .into_iter()
+                .map(|key| sonettobuf::CardExtraInfo {
+                    key: Some(key),
+                    values: vec!["HedoneCard".to_owned()],
+                })
+                .collect(),
+            ..card(31560181)
+        },
+    ];
+    let mut runtime = runtime(fight);
+    runtime
+        .managers
+        .execute_card(crate::engine::manager::card::CardCommand::Setup(
+            CardSetup {
+                hand: hand.clone(),
+                draw_pile: vec![card(31446012), card(31446022), card(31446062)],
+                deck_num: 3,
+            },
+        ))
+        .unwrap();
+
+    let round = runtime
+        .build_begin_round_from_schedule(&BeginRoundRequest::default())
+        .unwrap();
+
+    assert_eq!(
+        round
+            .before_cards2
+            .iter()
+            .filter_map(|card| card.skill_id)
+            .collect::<Vec<_>>(),
+        hand.iter()
+            .filter_map(|card| card.skill_id)
+            .collect::<Vec<_>>()
+    );
+}
+
+#[test]
 fn opening_random_pool_never_contains_an_ultimate() {
     crate::test_support::init_config();
     let fight = Fight {
@@ -940,4 +1231,92 @@ fn finished_round_does_not_promote_reserves_and_still_projects_the_next_round() 
             effect.effect_type != Some(sonettobuf::effect_type_enum::EffectType::Changehero as i32)
         })
     }));
+}
+
+#[test]
+fn rouge_team_action_points_are_used_on_the_next_round_once() {
+    crate::test_support::init_config();
+    let fight = Fight {
+        cur_round: Some(1),
+        version: Some(6),
+        attacker: Some(FightTeam {
+            entitys: vec![FightEntityInfo {
+                uid: Some(10),
+                current_hp: Some(100),
+                ..Default::default()
+            }],
+            ..Default::default()
+        }),
+        defender: Some(FightTeam {
+            entitys: vec![FightEntityInfo {
+                uid: Some(-1),
+                current_hp: Some(100),
+                ..Default::default()
+            }],
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let run = || {
+        let mut rt = runtime(fight.clone());
+        rt.configure_rouge(crate::rouge::RougeContext::default());
+        rt.start_round_with_determinism(
+            crate::engine::runtime::determinism::RoundDeterminism::with_seed(17),
+        )
+        .unwrap();
+        let base = rt.round_state.act_point;
+        crate::rouge::queue_next_round_action_points(&mut rt.managers, 4);
+        let next = rt.advance_round(BeginRoundRequest::default()).unwrap();
+        assert_eq!(rt.round_state.act_point, base + 4);
+        assert_eq!(crate::rouge::pending_action_point_bonus(&rt.managers), 0);
+        let following = rt.advance_round(BeginRoundRequest::default()).unwrap();
+        assert_eq!(rt.round_state.act_point, base);
+        (next, following)
+    };
+    assert_eq!(run(), run());
+}
+
+#[test]
+fn fish_glasses_have_persistent_action_point_only_in_danger_or_crisis() {
+    crate::test_support::init_config();
+    for danger in [false, true] {
+        let fight = Fight {
+            cur_round: Some(1),
+            version: Some(6),
+            attacker: Some(FightTeam {
+                entitys: vec![FightEntityInfo {
+                    uid: Some(10),
+                    current_hp: Some(100),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }),
+            defender: Some(FightTeam {
+                entitys: vec![FightEntityInfo {
+                    uid: Some(-1),
+                    current_hp: Some(100),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let mut rt = runtime(fight);
+        rt.configure_rouge(crate::rouge::RougeContext {
+            danger_or_crisis: danger,
+            artefacts: vec![crate::rouge::Artefact {
+                uid: 1,
+                item_id: 8330417,
+                ..Default::default()
+            }],
+            ..Default::default()
+        });
+        rt.start_round_with_determinism(
+            crate::engine::runtime::determinism::RoundDeterminism::with_seed(17),
+        )
+        .unwrap();
+        assert_eq!(rt.round_state.act_point, if danger { 2 } else { 1 });
+        rt.advance_round(BeginRoundRequest::default()).unwrap();
+        assert_eq!(rt.round_state.act_point, if danger { 2 } else { 1 });
+    }
 }

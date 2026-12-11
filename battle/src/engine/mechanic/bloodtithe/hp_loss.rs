@@ -1,6 +1,6 @@
-const BASE_MAX: i32 = 24;
-const DAMAGE_PER_POINT: i32 = 3000;
+// fight_xcjl_const rows 3 and 5. Keep tenths of HP so small attacks accumulate.
+pub const POINT_COST_TENTHS: i32 = 3_000 * 10;
 
-pub fn threshold(max: i32) -> i32 {
-    (DAMAGE_PER_POINT - (max - BASE_MAX).max(0)).max(1)
+pub fn contribution_tenths(loss: i32, from_attack: bool) -> i32 {
+    loss.saturating_mul(if from_attack { 3 } else { 10 })
 }

@@ -60,6 +60,17 @@ pub fn period_then_start(_: i32, _: &str, args: &[String]) -> Option<ParsedCondi
     })
 }
 
+// 45102 has one legacy one-argument form. Preserve its existing parsing
+// while using the same period/start ordering as the other two-argument
+// HeroRoundInterval conditions.
+pub fn transition_round_interval(opcode: i32, name: &str, args: &[String]) -> Option<ParsedConditionKind> {
+    if args.len() == 1 {
+        round_interval(opcode, name, args)
+    } else {
+        period_then_start(opcode, name, args)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum LifecycleMode {
     BattleStart,

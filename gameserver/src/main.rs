@@ -4,6 +4,7 @@ mod gm;
 mod handlers;
 mod net;
 mod player;
+mod rouge;
 mod session;
 mod tower;
 mod tower_compose;
@@ -19,20 +20,15 @@ use tracing::info;
 
 use crate::net::{app::AppState, session::handle_client};
 
-// Battle resolution can nest many rule frames. Keep the worker stack consistent
-// with the isolated battle replay and regression-test workers.
-const BATTLE_WORKER_STACK_SIZE: usize = 32 * 1024 * 1024;
-
-fn main() -> anyhow::Result<()> {
-    tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .thread_stack_size(BATTLE_WORKER_STACK_SIZE)
-        .build()?
-        .block_on(run())
-}
-
-async fn run() -> anyhow::Result<()> {
+#[tokio::main]
+async fn main() -> anyhow::Result<()> {
     init_tracing();
+    player::battle::capture::init();
+
+    info!(
+        executable = ?std::env::current_exe().ok(),
+        "Build: 3.9-handoff-weekwalk-access-20261212"
+    );
 
     let cfg = load_config()?;
     init_config(cfg.clone());

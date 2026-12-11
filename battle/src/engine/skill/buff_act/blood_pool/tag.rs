@@ -64,6 +64,7 @@ pub fn rule_ops(
             skill_id,
             target_uid,
             amount,
+            from_attack,
             buff_uid,
             ..
         } if managers.buff.team_type(*target_uid) == Some(subscriber.team_type) => {
@@ -90,6 +91,7 @@ pub fn rule_ops(
                 subscriber.team_type,
                 *target_uid,
                 observed,
+                *from_attack,
                 *skill_id,
             )
         }

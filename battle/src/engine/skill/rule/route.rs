@@ -150,13 +150,6 @@ fn compile_branch(
 ) -> Result<ConditionBranchRoute, RouteError> {
     let mut driver = None;
     let mut descriptors = Vec::with_capacity(conditions.len());
-    // The configured post-hit effect-tag trigger can be qualified by
-    // "not an ultimate". The latter is a predicate on the same action,
-    // rather than a second post-hit subscription with a different phase.
-    let has_post_hit_tag = conditions.iter().any(|condition| {
-        condition.opcode == 34210 && condition.type_name == "UseSkillEffectTag"
-            && !matches!(condition.kind, ParsedConditionKind::Not(_))
-    });
 
     for condition in conditions {
         let definition =
@@ -168,19 +161,19 @@ fn compile_branch(
             })?;
         descriptors.push(RuleDescriptor::new(RuleDomain::Condition, definition.key));
 
-        if predicate_only {
-            continue;
-        }
-
-        if has_post_hit_tag && condition.opcode == 25210
-            && condition.type_name == "UseExSkill"
-            && matches!(condition.kind, ParsedConditionKind::Not(_))
-        {
-            continue;
-        }
-        if has_post_hit_tag && condition.opcode == 502210
-            && condition.type_name == "ActiveUseSkill"
-        {
+        // In Noire's fallback listener the self-buff condition guards the
+        // spotlight grant; the BuffAdded event drives the combined route.
+        let event_guard = condition.opcode == 19100
+            && conditions.iter().any(|other| {
+                other.opcode == 704100 && other.type_name == "HaveTriggerBuff"
+            });
+        // The interval owns the round-start timing; 19102 only checks the
+        // prerequisite state for the delayed self-destruct and similar skills.
+        let interval_guard = condition.opcode == 19102
+            && conditions.iter().any(|other| {
+                other.opcode == 45102 && other.type_name == "HeroRoundInterval"
+            });
+        if predicate_only || event_guard || interval_guard {
             continue;
         }
 
@@ -231,6 +224,16 @@ fn merge_driver(
                 // Both events carry the same action context; the pre-effect event owns
                 // a combined route when they describe the same explicit phase.
                 match (first.event, second.event) {
+                    (EventKind::ConduitActivated, EventKind::SkillAction)
+                        if second.phase == Some(SkillPhase::AfterDamage) =>
+                    {
+                        Some(ConditionDriver::Trigger(first))
+                    }
+                    (EventKind::SkillAction, EventKind::ConduitActivated)
+                        if first.phase == Some(SkillPhase::AfterDamage) =>
+                    {
+                        Some(ConditionDriver::Trigger(second))
+                    }
                     (EventKind::SkillEffectStarted, EventKind::SkillAction)
                         if first.phase.is_some() && first.phase == second.phase =>
                     {
@@ -259,6 +262,18 @@ fn merge_driver(
                     first
                 },
             ))
+        }
+        (ConditionDriver::Trigger(trigger), ConditionDriver::Setup(setup))
+        | (ConditionDriver::Setup(setup), ConditionDriver::Trigger(trigger))
+            if trigger.key.matches(24102, "TeammateAlive")
+                && trigger.event == EventKind::RoundStart
+                && trigger.phase.is_none()
+                && setup.key.matches(45102, "HeroRoundInterval")
+                && setup.stage == SetupStage::RoundTransitionStart =>
+        {
+            // The interval owns the transition timing; teammate availability
+            // remains a live predicate evaluated when that stage is run.
+            Some(ConditionDriver::Setup(setup))
         }
         _ => None,
     }
@@ -368,20 +383,6 @@ mod tests {
             ConditionRoute::compile(&conditions),
             Err(RouteError::ConflictingConditionDrivers { .. })
         ));
-    }
-
-    #[test]
-    fn post_hit_tag_with_negated_ultimate_keeps_one_driver() {
-        init_config();
-        for raw in ["34210#9&25210!&502210#0", "25210!&34210#9&502210#0"] {
-            let route = ConditionRoute::compile(&parse_conditions(config::configs::get(), raw)).unwrap();
-            assert_eq!(route.branches[0].driver, Some(ConditionDriver::Trigger(ConditionTrigger {
-                key: crate::engine::skill::rule::DefinitionKey::new(34210, "UseSkillEffectTag"),
-                event: EventKind::SkillAction,
-                phase: Some(SkillPhase::HitPassives),
-            })));
-            assert_eq!(route.branches[0].conditions.len(), 3);
-        }
     }
 
     #[test]
@@ -573,6 +574,42 @@ mod tests {
                 phase: None,
             }))
         );
+    }
+
+    #[test]
+    fn teammate_alive_gates_the_round_transition_interval_in_either_order() {
+        init_config();
+        let expected = Some(ConditionDriver::Setup(ConditionSetup {
+            key: crate::engine::skill::rule::DefinitionKey::new(45102, "HeroRoundInterval"),
+            stage: SetupStage::RoundTransitionStart,
+            priority: 0,
+        }));
+        for raw in ["24102&45102#2#2", "45102#2#2&24102"] {
+            let conditions = parse_conditions(config::configs::get(), raw);
+            let route = ConditionRoute::compile(&conditions).unwrap();
+            assert_eq!(route.branches[0].driver, expected);
+            assert_eq!(route.branches[0].conditions.len(), 2);
+            assert!(route.branches[0].subscriptions().is_empty());
+        }
+    }
+
+    #[test]
+    fn round_interval_owns_old_answers_buff_guard_in_either_order() {
+        init_config();
+        let expected = Some(ConditionDriver::Setup(ConditionSetup {
+            key: crate::engine::skill::rule::DefinitionKey::new(45102, "HeroRoundInterval"),
+            stage: SetupStage::RoundTransitionStart,
+            priority: 0,
+        }));
+        for raw in ["45102#1#3&19102#6190533", "19102#6190533&45102#1#3"] {
+            let conditions = parse_conditions(config::configs::get(), raw);
+            let route = ConditionRoute::compile(&conditions).unwrap();
+            assert_eq!(route.branches[0].driver, expected);
+            assert_eq!(route.branches[0].conditions.len(), 2);
+        }
+        let interval = parse_conditions(config::configs::get(), "45102#1#3");
+        assert!(matches!(interval[0].kind,
+            ParsedConditionKind::RoundInterval { start_round: 3, period: 1 }));
     }
 
     #[test]

@@ -20,6 +20,14 @@ pub fn use_skill(_: i32, _: &str, args: &[String]) -> Option<ParsedConditionKind
     )?))
 }
 
+pub fn incantation_rank(_: i32, _: &str, args: &[String]) -> Option<ParsedConditionKind> {
+    let [raw_rank] = args else {
+        return None;
+    };
+    let rank = raw_rank.parse().ok()?;
+    matches!(rank, 2 | 3).then_some(ParsedConditionKind::UseSkillRank(vec![rank]))
+}
+
 pub fn hurt_skill(_: i32, _: &str, args: &[String]) -> Option<ParsedConditionKind> {
     args.is_empty().then_some(ParsedConditionKind::UseHurtSkill)
 }
@@ -41,7 +49,17 @@ pub fn can_use_skill(_: i32, _: &str, args: &[String]) -> Option<ParsedCondition
     )?))
 }
 
-pub fn specific_skill(_: i32, _: &str, args: &[String]) -> Option<ParsedConditionKind> {
+pub fn specific_skill(opcode: i32, _: &str, args: &[String]) -> Option<ParsedConditionKind> {
+    // Single-argument 66203 rows on "Self Help" select incantation rank;
+    // two-argument rows select a skill group and rank instead.
+    if opcode == 66203
+        && let [rank] = args
+    {
+        let rank = rank.parse::<i32>().ok()?;
+        if (1..=3).contains(&rank) {
+            return Some(ParsedConditionKind::UseSkillRank(vec![rank]));
+        }
+    }
     let (group, rank) = match args {
         [group] if group.parse::<i32>().ok() == Some(4) => (4, 0),
         [group, rank] => (group.parse().ok()?, rank.parse().ok()?),
@@ -85,6 +103,16 @@ pub fn effect_tags(_: i32, _: &str, args: &[String]) -> Option<ParsedConditionKi
     (!tags.is_empty()).then_some(ParsedConditionKind::ActiveSkillEffectTag(tags))
 }
 
+pub fn single_effect_tag(_: i32, _: &str, args: &[String]) -> Option<ParsedConditionKind> {
+    let [raw] = args else {
+        return None;
+    };
+    let tag = raw.parse().ok()?;
+    (1..=6)
+        .contains(&tag)
+        .then_some(ParsedConditionKind::ActiveSkillEffectTag(vec![tag]))
+}
+
 pub fn rank(_: i32, _: &str, args: &[String]) -> Option<ParsedConditionKind> {
     Some(ParsedConditionKind::ActiveSkillRank {
         compare: ConditionCompare::Equal,
@@ -98,6 +126,10 @@ mod tests {
 
     #[test]
     fn specific_skill_preserves_group_and_rank_selectors() {
+        assert_eq!(
+            specific_skill(66203, "UseSpecificSkill", &["2".into()]),
+            Some(ParsedConditionKind::UseSkillRank(vec![2]))
+        );
         assert_eq!(
             specific_skill(66203, "UseSpecificSkill", &["1".into(), "0".into()]),
             Some(ParsedConditionKind::SpecificSkill { group: 1, rank: 0 })

@@ -55,8 +55,8 @@ pub async fn on_finish_task(
     .await?;
     send_bp_task_red_dot_update(ctx, &finished_tasks).await?;
     notify_task_finish_events(ctx, player_id, &finished_task_ids).await?;
-    send_compose_research_updates(ctx, player_id, &finished_tasks).await?;
     send_task_update(ctx, claim.task_info, claim.activity_info).await?;
+    send_act220_task_red_dot_update(ctx, &finished_tasks).await?;
     send_act233_bp_score_updates(ctx, &act233_bp_scores).await?;
 
     ctx.send_reply(CmdId::FinishTaskCmd, claim.reply, 0, req.up_tag)
@@ -96,33 +96,12 @@ pub async fn on_finish_all_task(
     .await?;
     send_bp_task_red_dot_update(ctx, &finished_tasks).await?;
     notify_task_finish_events(ctx, player_id, &finished_task_ids).await?;
-    send_compose_research_updates(ctx, player_id, &finished_tasks).await?;
     send_task_update(ctx, claim.task_info, claim.activity_info).await?;
+    send_act220_task_red_dot_update(ctx, &finished_tasks).await?;
     send_act233_bp_score_updates(ctx, &act233_bp_scores).await?;
 
     ctx.send_reply(CmdId::FinishAllTaskCmd, claim.reply, 0, req.up_tag)
         .await
-}
-
-async fn send_compose_research_updates(
-    ctx: &mut ConnectionContext, player_id: i64, tasks: &[sonettobuf::Task],
-) -> Result<(), AppError> {
-    let mut themes = std::collections::BTreeSet::new();
-    for task in tasks {
-        if task.r#type != Some(database::db::game::tasks::TOWER_COMPOSE_TASK_TYPE) { continue; }
-        let Some(config) = config::configs::get().tower_compose_task.get(task.id) else { continue; };
-        if let Some((theme, _)) = config.point_bonus.split_once('#') {
-            if let Ok(theme) = theme.parse::<i32>() { themes.insert(theme); }
-        }
-    }
-    for theme_id in themes {
-        let state = database::db::game::tower_compose::get_theme_state(ctx.state.db, player_id, theme_id).await?;
-        ctx.notify(CmdId::TowerComposeResearchProgressUpdatePushCmd,
-            sonettobuf::TowerComposeResearchProgressUpdatePush {
-                theme_id: Some(theme_id), progress: Some(state.map_or(0, |state| state.research_progress)),
-            }).await?;
-    }
-    Ok(())
 }
 
 pub async fn on_get_task_activity_bonus(
@@ -291,4 +270,29 @@ async fn send_bp_task_red_dot_update(
         .battle_pass_groups(ctx.state.db)
         .await?;
     push::send_red_dot_groups(ctx, red_dot_groups).await
+}
+
+async fn send_act220_task_red_dot_update(
+    ctx: &mut ConnectionContext,
+    tasks: &[sonettobuf::Task],
+) -> Result<(), AppError> {
+    let activity_ids = tasks
+        .iter()
+        .filter(|task| task.r#type == Some(TaskType::Activity220.id()))
+        .filter_map(|task| {
+            config::configs::get()
+                .activity220_task
+                .get(task.id)
+                .map(|row| row.activity_id)
+        })
+        .collect::<std::collections::BTreeSet<_>>();
+    for activity_id in activity_ids {
+        let group = ctx
+            .player()?
+            .red_dot
+            .act220_group(ctx.state.db, activity_id)
+            .await?;
+        push::send_red_dot_groups(ctx, vec![group]).await?;
+    }
+    Ok(())
 }

@@ -40,11 +40,21 @@ pub fn setup_rule_ops(
             .collect(),
         ),
         SetupStage::OpeningBuffGate => {
-            Some(lingering_glow::round_start_attribute_rule_ops_for_team(
+            let mut ops = lingering_glow::enable_rule_ops(
+                &managers.gauge,
+                &managers.buff.active_features(&managers.hp),
+                catalog,
+            )
+            .into_iter()
+            .filter(|enable| enable.create.team == feature.team_type)
+            .map(|enable| enable.output)
+            .collect::<Vec<_>>();
+            ops.extend(lingering_glow::round_start_attribute_rule_ops_for_team(
                 managers,
                 catalog,
                 feature.team_type,
-            ))
+            ));
+            Some(ops)
         }
         SetupStage::RoundTransitionStart => Some(
             lingering_glow::round_transition_attribute_rule_ops_for_team(

@@ -17,7 +17,10 @@ use crate::engine::{
 #[derive(Debug, Clone, Default)]
 pub struct SkillEffectCatalog {
     effects: HashMap<i32, ParsedSkillEffect>,
-    subscription_lanes: HashMap<i32, Result<Vec<(usize, SubscriptionKey)>, crate::engine::skill::rule::route::RouteError>>,
+    subscription_lanes: HashMap<
+        i32,
+        Result<Vec<(usize, SubscriptionKey)>, crate::engine::skill::rule::route::RouteError>,
+    >,
     aliases: HashMap<i32, i32>,
     effect_tags: HashMap<i32, i32>,
     logic_targets: HashMap<i32, i32>,
@@ -52,6 +55,7 @@ pub(crate) enum SkillEffectTag {
     Buff = 4,
     CounterSpell = 5,
     Heal = 6,
+    Channel = 9,
     Device = 14,
 }
 
@@ -71,8 +75,18 @@ impl RuleIssueReason {
 }
 
 impl SkillEffectCatalog {
+    #[cfg(test)]
+    pub(crate) fn audit_reachable_ids(&self) -> (Vec<i32>, Vec<i32>) {
+        let mut skills = self.effects.keys().copied().collect::<Vec<_>>();
+        let mut buffs = self.reachable_buffs.iter().copied().collect::<Vec<_>>();
+        skills.sort_unstable();
+        buffs.sort_unstable();
+        (skills, buffs)
+    }
+
     pub fn insert(&mut self, effect: ParsedSkillEffect) {
-        self.subscription_lanes.insert(effect.skill_id, Self::compile_subscription_lanes(&effect));
+        self.subscription_lanes
+            .insert(effect.skill_id, Self::compile_subscription_lanes(&effect));
         self.effects.insert(effect.skill_id, effect);
     }
 
@@ -251,8 +265,20 @@ impl SkillEffectCatalog {
     }
 
     pub fn is_attack(&self, skill_id: i32) -> bool {
-        self.damage_rate(skill_id) > 0
-            || matches!(
+        if self.damage_rate(skill_id) > 0 {
+            return true;
+        }
+        // Auxiliary skills for some psychubes use a damage tag while their
+        // entire effect is granting a buff to the allied team.
+        let grants_only_allied_buffs = self.logic_target(skill_id) == 101
+            && self.get(skill_id).is_some_and(|effect| {
+                !effect.slots.is_empty()
+                    && effect.slots.iter().all(|slot| {
+                        slot.behavior.spec.kind == BehaviorKind::AddBuff && slot.target.code == 101
+                    })
+            });
+        !grants_only_allied_buffs
+            && matches!(
                 self.effect_tag(skill_id),
                 tag if tag == SkillEffectTag::RealityDamage as i32
                     || tag == SkillEffectTag::MentalDamage as i32
@@ -434,6 +460,9 @@ impl SkillEffectCatalog {
         };
         let mut subscriptions = Vec::new();
         for slot in &effect.slots {
+            if !crate::engine::skill::behavior::is_slot_supported(slot) {
+                continue;
+            }
             for subscription in slot.subscriptions() {
                 if !subscriptions.contains(&subscription) {
                     subscriptions.push(subscription);
@@ -452,6 +481,9 @@ impl SkillEffectCatalog {
         };
         let mut subscriptions = Vec::new();
         for slot in &effect.slots {
+            if !crate::engine::skill::behavior::is_slot_supported(slot) {
+                continue;
+            }
             for subscription in slot.compiled_subscriptions()? {
                 if !subscriptions.contains(&subscription) {
                     subscriptions.push(subscription);
@@ -468,7 +500,9 @@ impl SkillEffectCatalog {
         let Some(effect) = self.get(skill_id) else {
             return Ok(&[]);
         };
-        self.subscription_lanes[&effect.skill_id].as_deref().map_err(Clone::clone)
+        self.subscription_lanes[&effect.skill_id]
+            .as_deref()
+            .map_err(Clone::clone)
     }
 
     fn compile_subscription_lanes(
@@ -476,6 +510,9 @@ impl SkillEffectCatalog {
     ) -> Result<Vec<(usize, SubscriptionKey)>, crate::engine::skill::rule::route::RouteError> {
         let mut lanes = Vec::new();
         for (slot_index, slot) in effect.slots.iter().enumerate() {
+            if !crate::engine::skill::behavior::is_slot_supported(slot) {
+                continue;
+            }
             for subscription in slot.compiled_subscriptions()? {
                 if !lanes
                     .iter()

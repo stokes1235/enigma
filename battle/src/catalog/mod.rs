@@ -8,6 +8,7 @@ use std::sync::{OnceLock, RwLock};
 const BURN_BUFF_FIGHT_CONST: i32 = 29;
 const CONTRACT_OWNER_BUFF_MAP: i32 = 30;
 const CONTRACT_BOUND_BUFF_MAP: i32 = 31;
+const MECHANIC_TUTORIAL_EPISODE_TYPE: i32 = 37;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct MagicCircleDefinition {
@@ -16,9 +17,15 @@ pub(crate) struct MagicCircleDefinition {
     pub enemy_attributes: Vec<(i32, i32)>,
     pub allied_buffs: Vec<i32>,
     pub enemy_buffs: Vec<i32>,
+    pub linked_buffs: Vec<i32>,
     pub self_skills: Vec<i32>,
-    pub emitter_skills: Vec<i32>,
-    pub emitter_buffs: Vec<i32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct MagicCircleLevel {
+    pub definition: FieldDefinition,
+    pub level: i32,
+    pub linked_buffs: Vec<i32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -147,11 +154,18 @@ impl BattleCatalog {
         type Key = (usize, i32, i32);
         static CACHE: OnceLock<RwLock<HashMap<Key, Option<&'static Row>>>> = OnceLock::new();
         let cache = CACHE.get_or_init(|| RwLock::new(HashMap::new()));
-        let key = (self.game_data as *const config::GameDB as usize, hero_id, level);
+        let key = (
+            self.game_data as *const config::GameDB as usize,
+            hero_id,
+            level,
+        );
         if let Some(row) = cache.read().unwrap().get(&key).copied() {
             return row;
         }
-        let row = self.game_data.character_level.iter()
+        let row = self
+            .game_data
+            .character_level
+            .iter()
             .find(|row| row.hero_id == hero_id && row.level == level);
         cache.write().unwrap().entry(key).or_insert(row);
         row
@@ -166,6 +180,10 @@ impl BattleCatalog {
             impromptu_definition: impromptu_definition(game_data),
             lingering_glow_attribute_buff: lingering_glow_attribute_buff(game_data),
         }
+    }
+
+    pub(crate) fn cold_saturday_card_groups(self) -> impl Iterator<Item = [i32; 3]> {
+        [31160101, 31160104, 31160201, 31160204].into_iter().map(|first| [first, first+1, first+2])
     }
 
     pub(crate) fn game_data(self) -> &'static config::GameDB {
@@ -196,48 +214,6 @@ impl BattleCatalog {
         magic_circle_definition(self.game_data, circle_id)
     }
 
-    pub(crate) fn emitter_circle_references(self) -> (Vec<i32>, Vec<i32>) {
-        // A deployed circle can change level without another AddMagicCircle.
-        // Compile every configured emitter-circle level before combat starts.
-        let mut skills = Vec::new();
-        let mut buffs = Vec::new();
-        for circle in self.game_data.magic_circle.iter() {
-            let (circle_skills, circle_buffs) = parse_emitter_circle_effect(&circle.complex_effect);
-            skills.extend(circle_skills);
-            buffs.extend(circle_buffs);
-        }
-        skills.sort_unstable();
-        skills.dedup();
-        buffs.sort_unstable();
-        buffs.dedup();
-        (skills, buffs)
-    }
-
-    pub(crate) fn emitter_circle_family(self, circle_id: i32) -> Vec<i32> {
-        let Some(row) = self.game_data.magic_circle.get(circle_id) else { return Vec::new() };
-        if parse_emitter_circle_effect(&row.complex_effect).0.is_empty() {
-            return Vec::new();
-        }
-        let mut ids = self.game_data.magic_circle.iter()
-            .filter(|candidate| candidate.name == row.name && candidate.id / 1000 == row.id / 1000)
-            .filter(|candidate| !parse_emitter_circle_effect(&candidate.complex_effect).0.is_empty())
-            .map(|candidate| candidate.id).collect::<Vec<_>>();
-        ids.sort_unstable();
-        ids
-    }
-
-    pub(crate) fn magic_circle_matches(self, actual: i32, expected: i32) -> bool {
-        if actual == expected { return true; }
-        let Some(a) = self.game_data.magic_circle.get(actual) else { return false };
-        let Some(b) = self.game_data.magic_circle.get(expected) else { return false };
-        if a.name != b.name { return false; }
-        let actual_family = self.emitter_circle_family(actual);
-        let expected_family = self.emitter_circle_family(expected);
-        !actual_family.is_empty() && !expected_family.is_empty()
-            && actual_family.iter().position(|id| *id == actual)
-                == expected_family.iter().position(|id| *id == expected)
-    }
-
     pub(crate) fn magic_circle_thresholds(self) -> Vec<FieldThreshold> {
         self.game_data
             .fight_dnsz
@@ -254,6 +230,52 @@ impl BattleCatalog {
                 })
             })
             .collect()
+    }
+
+    pub(crate) fn uses_array_duration(self, circle_id: i32) -> bool {
+        self.game_data.fight_dnsz.get(circle_id).is_none()
+            && self.game_data.magic_wqsz.get(circle_id).is_none()
+            && self
+                .game_data
+                .magic_circle
+                .get(circle_id)
+                .is_some_and(|row| row.round > 0 && row.end_skills.is_empty())
+    }
+
+    pub(crate) fn next_magic_circle_level(self, circle_id: i32) -> Option<MagicCircleLevel> {
+        let current = self.game_data.magic_wqsz.get(circle_id)?;
+        let next = self
+            .game_data
+            .magic_wqsz
+            .iter()
+            .find(|row| row.group == current.group && row.level == current.level + 1)?;
+        let circle = self.magic_circle(next.id)?;
+        Some(MagicCircleLevel {
+            definition: FieldDefinition {
+                field_id: next.id,
+                duration: circle.duration,
+            },
+            level: next.level,
+            linked_buffs: circle.linked_buffs,
+        })
+    }
+
+    pub(crate) fn return_magic_circle_level(self, circle_id: i32) -> Option<MagicCircleLevel> {
+        let current = self.game_data.magic_wqsz.get(circle_id)?;
+        let returned = self
+            .game_data
+            .magic_wqsz
+            .iter()
+            .find(|row| row.group == current.group && row.level == current.return_level)?;
+        let circle = self.magic_circle(returned.id)?;
+        Some(MagicCircleLevel {
+            definition: FieldDefinition {
+                field_id: returned.id,
+                duration: circle.duration,
+            },
+            level: returned.level,
+            linked_buffs: circle.linked_buffs,
+        })
     }
 
     pub(crate) fn buff_has_effect_count(self, buff_id: i32) -> bool {
@@ -322,18 +344,6 @@ impl BattleCatalog {
             .into_iter()
             .flat_map(|buff| buff.features.split('|'))
             .collect()
-    }
-
-    pub(crate) fn buff_has_master_halo(self, buff_id: i32) -> bool {
-        self.buff_feature_rows(buff_id).into_iter().any(|feature| {
-            matches!(
-                feature
-                    .split('#')
-                    .next()
-                    .and_then(|value| value.parse().ok()),
-                Some(771 | 772 | 822)
-            )
-        })
     }
 
     pub(crate) fn buff_pool(self, buff_id: i32) -> Option<Vec<i32>> {
@@ -493,6 +503,11 @@ impl BattleCatalog {
             .unwrap_or_default()
     }
 
+    pub(crate) fn skill_moxie_exempt(self, skill_id: i32) -> bool {
+        self.skill_effect(skill_id)
+            .is_some_and(|effect| effect.need_ex_point == 1)
+    }
+
     pub(crate) fn skill_is_big(self, skill_id: i32) -> bool {
         self.skill_effect(skill_id)
             .is_some_and(|effect| effect.is_big_skill != 0)
@@ -502,6 +517,11 @@ impl BattleCatalog {
         self.skill_effect(skill_id)
             .map(|effect| effect.effect_tag)
             .unwrap_or_default()
+    }
+
+    pub(crate) fn skill_target_type(self, skill_id: i32) -> Option<i32> {
+        self.game_data
+            .skill_target_type(&self.skill_effect(skill_id)?.logic_target)
     }
 
     pub(crate) fn skill_extra_kind(self, skill_id: i32) -> i32 {
@@ -553,10 +573,6 @@ impl BattleCatalog {
         .into_iter()
         .filter(|skill| skill.skill_id != 0)
         .collect()
-    }
-
-    pub(crate) fn cloth_initial_power(self, cloth_id: Option<i32>) -> Option<i32> {
-        self.cloth(cloth_id).map(|cloth| cloth.initial)
     }
 
     pub(crate) fn cloth_power(self, fight: &sonettobuf::Fight) -> Option<ClothPower> {
@@ -691,6 +707,13 @@ impl BattleCatalog {
         configured_teaching_cards(self.game_data, episode_id)
     }
 
+    pub(crate) fn is_mechanic_tutorial(self, episode_id: i32) -> bool {
+        self.game_data
+            .episode
+            .get(episode_id)
+            .is_some_and(|episode| episode.r#type == MECHANIC_TUTORIAL_EPISODE_TYPE)
+    }
+
     pub(crate) fn device_card_weights(
         self,
         entity: &sonettobuf::FightEntityInfo,
@@ -794,6 +817,10 @@ impl BattleCatalog {
         configured_conduit_device(self.game_data, entity)
     }
 
+    pub(crate) fn is_regular_mane_episode(self, episode_id: i32) -> bool {
+        self.game_data.activity128_episode.iter().any(|row| row.episode_id == episode_id && row.activity_id == config::ACT128_CURRENT_REGULAR_ID)
+    }
+
     pub(crate) fn boss_rush_target_models(
         self,
         episode_id: i32,
@@ -818,7 +845,10 @@ impl BattleCatalog {
             .get(battle_id)?
             .win_condition
             .split('#');
-        if parts.next().and_then(|value| value.parse::<i32>().ok()) != Some(3) {
+        if !matches!(
+            parts.next().and_then(|value| value.parse::<i32>().ok()),
+            Some(3 | 9)
+        ) {
             return None;
         }
         parts.next().and_then(|value| value.parse::<i32>().ok())
@@ -979,7 +1009,12 @@ impl BattleCatalog {
         type Key = (usize, i32, Option<i32>, Option<i32>);
         static CACHE: OnceLock<RwLock<HashMap<Key, EntityExAttributes>>> = OnceLock::new();
         let cache = CACHE.get_or_init(|| RwLock::new(HashMap::new()));
-        let key = (self.game_data as *const config::GameDB as usize, model_id, level, entity_type);
+        let key = (
+            self.game_data as *const config::GameDB as usize,
+            model_id,
+            level,
+            entity_type,
+        );
         if let Some(value) = cache.read().unwrap().get(&key).copied() {
             return value;
         }
@@ -1133,28 +1168,56 @@ fn magic_circle_definition(
     circle_id: i32,
 ) -> Option<MagicCircleDefinition> {
     let row = game_data.magic_circle.get(circle_id)?;
-    let (emitter_skills, emitter_buffs) = parse_emitter_circle_effect(&row.complex_effect);
+    let (complex_skill, linked_buffs) = parse_magic_circle_complex_effect(&row.complex_effect)
+        .unwrap_or_else(|reason| {
+            panic!(
+                "invalid magic circle {circle_id} complexEffect {:?}: {reason}",
+                row.complex_effect
+            )
+        });
     Some(MagicCircleDefinition {
         duration: row.round,
         allied_attributes: parse_attribute_pairs(&row.self_attrs),
         enemy_attributes: parse_attribute_pairs(&row.enemy_attrs),
         allied_buffs: parse_positive_ids(&row.self_buff),
         enemy_buffs: parse_positive_ids(&row.enemy_buff),
-        self_skills: parse_positive_ids(&row.self_skills),
-        emitter_skills,
-        emitter_buffs,
+        linked_buffs,
+        self_skills: parse_positive_ids(&row.self_skills)
+            .into_iter()
+            .chain(complex_skill)
+            .collect(),
     })
 }
 
-fn parse_emitter_circle_effect(raw: &str) -> (Vec<i32>, Vec<i32>) {
-    let Some(effect) = raw.strip_prefix("1:") else {
-        return (Vec::new(), Vec::new());
-    };
-    let parts = effect.split(',').collect::<Vec<_>>();
-    let ["null", skills, buffs] = parts.as_slice() else {
-        return (Vec::new(), Vec::new());
-    };
-    (parse_positive_ids(skills), parse_positive_ids(buffs))
+fn parse_magic_circle_complex_effect(raw: &str) -> Result<(Option<i32>, Vec<i32>), &'static str> {
+    if raw.is_empty() {
+        return Ok((None, Vec::new()));
+    }
+    let (kind, payload) = raw.split_once(':').ok_or("missing kind separator")?;
+    if kind != "1" {
+        return Err("unsupported kind");
+    }
+    let mut fields = payload.split(',');
+    if fields.next() != Some("null") {
+        return Err("invalid marker");
+    }
+    let skill = fields
+        .next()
+        .and_then(|value| value.parse::<i32>().ok())
+        .filter(|id| *id > 0)
+        .ok_or("invalid skill")?;
+    let buffs = fields
+        .next()
+        .ok_or("missing buffs")?
+        .split('#')
+        .map(|value| value.parse::<i32>().ok().filter(|id| *id > 0))
+        .collect::<Option<Vec<_>>>()
+        .filter(|buffs| !buffs.is_empty())
+        .ok_or("invalid buffs")?;
+    if fields.next().is_some() {
+        return Err("unexpected field");
+    }
+    Ok((Some(skill), buffs))
 }
 
 fn parse_attribute_pairs(raw: &str) -> Vec<(i32, i32)> {
@@ -1290,6 +1353,12 @@ pub(crate) fn configured_teaching_cards(
     game_data: &config::GameDB,
     episode_id: i32,
 ) -> Option<ConfiguredTeachingCards> {
+    if let Some(row) = common::tutorial_card(episode_id) {
+        return Some(ConfiguredTeachingCards {
+            opening_cards: row.opening_cards.clone(),
+            refill_cards: row.refill_cards.clone(),
+        });
+    }
     let row = game_data.teaching_card.get(episode_id)?;
     Some(ConfiguredTeachingCards {
         opening_cards: row.opening_cards.clone(),

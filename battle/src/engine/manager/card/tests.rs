@@ -100,7 +100,10 @@ fn enemy_ai_selects_ultimates_from_current_resource_state() {
     let (mixed_ex_point, mixed_eureka) = resources(&mixed);
     let mut mixed_rng = StdRng::seed_from_u64(1);
     assert_eq!(
-        ai::generated_ai_action_count(&mixed, &mixed_ex_point, &mixed_eureka, 1),
+        ai::action_count(
+            ai::selectable_cards(None, &mixed, &mixed_ex_point, &mixed_eureka).len(),
+            1
+        ),
         2
     );
     assert_eq!(
@@ -140,8 +143,11 @@ fn enemy_ai_selects_ultimates_from_current_resource_state() {
 }
 
 #[test]
-fn enemy_ai_selects_boss_ultimate_from_full_named_power() {
-    let fight = |power| Fight {
+fn enemy_ai_applies_mane_round_rotation_and_prioritizes_full_boss_power() {
+    crate::test_support::init_config();
+    let fight = |power, battle_id, round, group2| Fight {
+        battle_id: Some(battle_id),
+        cur_round: Some(round),
         attacker: Some(FightTeam {
             entitys: vec![FightEntityInfo {
                 uid: Some(1),
@@ -155,8 +161,9 @@ fn enemy_ai_selects_boss_ultimate_from_full_named_power() {
                 uid: Some(-1),
                 current_hp: Some(100),
                 ex_point: Some(0),
-                ex_skill: Some(900),
-                skill_group1: vec![100],
+                ex_skill: Some(118353050),
+                skill_group1: vec![118353010],
+                skill_group2: group2,
                 power_infos: vec![sonettobuf::PowerInfo {
                     power_id: Some(
                         crate::engine::manager::eureka::PowerType::ZongMaoBossEnergy.id(),
@@ -171,8 +178,17 @@ fn enemy_ai_selects_boss_ultimate_from_full_named_power() {
         ..Default::default()
     };
 
-    for (power, expected) in [(2, 100), (3, 900)] {
-        let fight = fight(power);
+    for (battle_id, round, power, group2, expected) in [
+        (120395201, 1, 2, vec![118353020], 118353010),
+        (120395201, 2, 2, vec![118353020], 118353020),
+        (120395201, 3, 2, vec![118353020], 118353010),
+        (120395201, 4, 3, vec![118353020], 118353050),
+        (120395201, 5, 2, vec![118353020], 118353010),
+        (120395201, 6, 2, vec![], 118353010),
+        (116390003, 2, 2, vec![118353020], 118353010),
+        (116390003, 2, 3, vec![118353020], 118353050),
+    ] {
+        let fight = fight(power, battle_id, round, group2);
         let mut ex_point = crate::engine::manager::ex_point::ExPointManager::default();
         ex_point.seed(&fight);
         let mut eureka = crate::engine::manager::eureka::EurekaManager::default();
@@ -183,6 +199,100 @@ fn enemy_ai_selects_boss_ultimate_from_full_named_power() {
             Some(expected)
         );
     }
+}
+
+#[test]
+fn configured_enemy_ultimate_targets_most_urgency_layers() {
+    use crate::engine::{
+        manager::BattleManagers,
+        runtime::determinism::RoundDeterminism,
+        skill::{
+            effect::SkillEffectCatalog,
+            target::{TargetContext, TargetPool, TargetRequest, TargetResolver},
+        },
+    };
+    use sonettobuf::BuffInfo;
+
+    crate::test_support::init_config();
+    let hero = |uid, layer| FightEntityInfo {
+        uid: Some(uid),
+        current_hp: Some(100),
+        buffs: (layer > 0)
+            .then(|| BuffInfo {
+                uid: Some(uid * 10),
+                buff_id: Some(116360001),
+                layer: Some(layer),
+                ..Default::default()
+            })
+            .into_iter()
+            .collect(),
+        ..Default::default()
+    };
+    let mut fight = Fight {
+        attacker: Some(FightTeam {
+            entitys: vec![hero(10, 1), hero(11, 3), hero(12, 3)],
+            ..Default::default()
+        }),
+        defender: Some(FightTeam {
+            entitys: vec![hero(-1, 0)],
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let catalog = SkillEffectCatalog::from_game_db(config::configs::get());
+    assert_eq!(catalog.logic_target(116360141), 311);
+    assert_eq!(catalog.logic_target(116360142), 311);
+    let managers = BattleManagers::seeded(&fight);
+    let mut cards = [CardInfo {
+        uid: Some(-1),
+        skill_id: Some(116360141),
+        target_uid: Some(10),
+        ..Default::default()
+    }];
+    ai::resolve_configured_targets(
+        &fight,
+        &managers,
+        &catalog,
+        &RoundDeterminism::default(),
+        &mut cards,
+    )
+    .unwrap();
+    assert_eq!(cards[0].target_uid, Some(11));
+
+    // Target 0 in skill behaviors recursively uses the configured logic target.
+    let pool = TargetPool::from_fight(&fight);
+    assert_eq!(
+        TargetResolver::resolve_with_managers_and_context(
+            &TargetRequest::default(),
+            116360141,
+            -1,
+            &pool,
+            &mut RoundDeterminism::default(),
+            Some(&managers),
+            TargetContext {
+                logic_target: 311,
+                runtime_target_uid: 12,
+                ..Default::default()
+            },
+        ),
+        vec![12]
+    );
+
+    // No stacks is a tie at zero; retain an eligible selected target.
+    for entity in &mut fight.attacker.as_mut().unwrap().entitys {
+        entity.buffs.clear();
+    }
+    let managers = BattleManagers::seeded(&fight);
+    cards[0].target_uid = Some(12);
+    ai::resolve_configured_targets(
+        &fight,
+        &managers,
+        &catalog,
+        &RoundDeterminism::default(),
+        &mut cards,
+    )
+    .unwrap();
+    assert_eq!(cards[0].target_uid, Some(12));
 }
 
 #[test]
@@ -339,7 +449,9 @@ fn moves_cards_before_playing() {
         Some(PlayedCard {
             target_uid: Some(-1),
             card_index: 1,
+            hand_index: Some(0),
             skill_id: 200,
+            uses_action_point: false,
             rank_change_pending: false,
             rewritten: false,
             card: card(11, 200),
@@ -352,6 +464,14 @@ fn moves_cards_before_playing() {
         vec![Some(12), Some(10)]
     );
     assert_eq!(cards.played()[0].skill_id, 200);
+    assert_eq!(
+        cards
+            .committed_hand()
+            .iter()
+            .map(|card| card.uid)
+            .collect::<Vec<_>>(),
+        vec![Some(11), Some(12), Some(10)]
+    );
     assert_eq!(cards.played_skill_counts(11), vec![(200, 1)]);
 }
 
@@ -359,10 +479,11 @@ fn moves_cards_before_playing() {
 fn fight_step_card_index_is_play_order_not_hand_slot() {
     let mut cards = CardManager::new(vec![card(10, 100), card(11, 200), card(12, 300)]);
 
-    let first = cards.play_card(2, None, None, None).unwrap();
-    let second = cards.play_card(0, None, None, None).unwrap();
+    let first = cards.play_card(0, None, None, None).unwrap();
+    let second = cards.play_card(1, None, None, None).unwrap();
 
     assert_eq!((first.card_index, second.card_index), (1, 2));
+    assert_eq!((first.hand_index, second.hand_index), (Some(0), Some(2)));
 }
 
 #[test]

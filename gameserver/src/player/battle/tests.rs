@@ -6,6 +6,7 @@ fn runtime(fight: sonettobuf::Fight) -> ::battle::Battle {
         ::battle::catalog::BattleCatalog::new(config::configs::get()),
         fight,
     )
+    .unwrap()
 }
 
 #[test]
@@ -111,6 +112,19 @@ fn begin_round_steps_use_the_clients_compressed_framing() {
 }
 
 #[test]
+fn old_checkpoints_default_to_legacy_tuning() {
+    let checkpoint: BattleCheckpoint = serde_json::from_value(serde_json::json!({
+        "chapter_id": 1,
+        "start_request": {},
+        "seed": 1,
+        "tower_context": null,
+        "act229_context": null
+    }))
+    .unwrap();
+    assert!(checkpoint.legacy_tuning);
+}
+
+#[test]
 fn active_fight_reconnects_from_its_committed_checkpoint() {
     std::thread::Builder::new()
         .stack_size(32 * 1024 * 1024)
@@ -144,7 +158,7 @@ fn active_fight_reconnects_from_its_committed_checkpoint() {
                             chapter_id: Some(301),
                             episode_id: Some(10002),
                             fight_group: Some(sonettobuf::FightGroup {
-                                cloth_id: Some(7),
+                                cloth_id: Some(6),
                                 ..Default::default()
                             }),
                             multiplication: Some(1),
@@ -153,10 +167,23 @@ fn active_fight_reconnects_from_its_committed_checkpoint() {
                     )
                     .await
                     .unwrap();
+                    let weekwalk_context = logic::weekwalk::WeekwalkBattleContext {
+                        map_id: 10,
+                        element_id: 20,
+                        battle_id: 1002,
+                    };
+                    active.weekwalk_context = Some(weekwalk_context);
                     active
                         .activate(&pool, 9, &RewardSet::default())
                         .await
                         .unwrap();
+                    assert_eq!(
+                        serde_json::from_str::<serde_json::Value>(
+                            &active.checkpoint_json().unwrap()
+                        )
+                        .unwrap()["legacy_tuning"],
+                        false
+                    );
                     let fight_id = active.fight_id.unwrap();
                     let mut state = BattleState::default();
                     state.restore_active(active);
@@ -184,7 +211,7 @@ fn active_fight_reconnects_from_its_committed_checkpoint() {
                     let mut candidate = state.active_snapshot().unwrap();
                     candidate
                         .use_cloth_skill(UseClothSkillRequest {
-                            skill_id: Some(30010701),
+                            skill_id: Some(30010502),
                             from_id: Some(0),
                             r#type: Some(0),
                             ..Default::default()
@@ -233,6 +260,7 @@ fn active_fight_reconnects_from_its_committed_checkpoint() {
                     assert_eq!(restored.start_reply(), expected_start);
                     assert_eq!(restored.card_info_push(), expected_cards);
                     assert_eq!(restored.oper_records(), expected_records);
+                    assert_eq!(restored.weekwalk_context, Some(weekwalk_context));
                     battle::finish_fight_instance(&pool, 9, fight_id)
                         .await
                         .unwrap();
@@ -246,6 +274,76 @@ fn active_fight_reconnects_from_its_committed_checkpoint() {
         .unwrap()
         .join()
         .unwrap();
+}
+
+#[test]
+fn rouge_checkpoint_freezes_attributes_and_context_when_the_bag_changes() {
+    std::thread::Builder::new().stack_size(32*1024*1024).spawn(|| {
+        tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(async {
+            let data=format!("{}/../data/excel2json",env!("CARGO_MANIFEST_DIR"));config::init(&data).unwrap();
+            let pool=SqlitePool::connect("sqlite::memory:").await.unwrap();database::run_migrations(&pool).await.unwrap();
+            sqlx::query("INSERT INTO users (id,username,created_at,updated_at) VALUES (9,'rouge-reconnect',0,0)").execute(&pool).await.unwrap();
+            database::db::starter_data::load_all_starter_data(&pool,9).await.unwrap();
+            // Starter progression does not grant an owned hero roster.
+            sqlx::query("INSERT INTO heroes (uid,user_id,hero_id,create_time,level,exp,rank,breakthrough,skin,faith,active_skill_level,ex_skill_level) VALUES (9003003,9,3003,0,1,0,1,0,0,0,1,0),(9003051,9,3051,0,1,0,1,0,0,0,1,0)").execute(&pool).await.unwrap();
+            let hero=3003;
+            let uid:i64=sqlx::query_scalar("SELECT uid FROM heroes WHERE user_id=9 AND hero_id=?").bind(hero).fetch_one(&pool).await.unwrap();
+            let manager=crate::logic::rouge::RougeManager::new(9);
+            manager.select_difficulty(&pool,1,1,&[],false).await.unwrap();manager.select_style(&pool,1,1).await.unwrap();
+            manager.select_heroes(&pool,1,&[hero,3051],0).await.unwrap();
+            manager.group_change(&pool,1,&[sonettobuf::RougeBattleHero {
+                index:Some(1),hero_id:Some(hero),support_hero_id:Some(3051),support_hero_skill:Some(1),..Default::default()
+            }]).await.unwrap();
+            let before=database::db::game::rouge::get_run(&pool,9,1).await.unwrap().unwrap();
+            let mut after=before.clone();let mut bag=crate::logic::rouge::bag::RunBag::from_layout("8#8","").unwrap();
+            let heart=bag.add(8330020).unwrap();bag.place(heart.uid,0,0,0).unwrap();
+            after.bag=serde_json::to_string(&bag).unwrap();crate::logic::rouge::flow::save_action(&pool,&before,&mut after).await.unwrap();
+            let episode=config::configs::get().rouge_fight_episode(101104).unwrap();
+            let battle=config::configs::get().episode.get(episode).unwrap().battle_id;
+            let psychube = database::db::game::equipment::add_equipment(&pool, 9, 1501, 1)
+                .await.unwrap()[0];
+            let mut active=ActiveBattle::prepare(&pool,9,episode,battle,StartDungeonRequest {
+                chapter_id:Some(crate::rouge::fight::ROUGE_CHAPTER_ID),episode_id:Some(episode),
+                fight_group:Some(sonettobuf::FightGroup {hero_list:vec![uid],
+                    equips:vec![sonettobuf::FightEquip { hero_uid:Some(uid), equip_uid:vec![psychube], ..Default::default() }],
+                    ..Default::default()}),..Default::default()
+            }).await.unwrap();
+            assert!(active.rouge_snapshot.as_ref().unwrap().context.as_ref().unwrap().extra_attributes.contains(&(uid,217,1000)));
+            let supports=&active.rouge_snapshot.as_ref().unwrap().context.as_ref().unwrap().support_skills;
+            assert_eq!(supports.len(),1);assert_eq!(supports[0].owner_uid,uid);assert_eq!(supports[0].hero_id,3051);
+            assert_eq!(supports[0].skill_ids,::battle::hero::active_skills(config::configs::get(),3051,1,0).0);
+            let initial_fight=&active.rouge_snapshot.as_ref().unwrap().fight;
+            let ex=initial_fight.attacker.as_ref().unwrap().ex_team_str.as_deref().unwrap();
+            let projected:serde_json::Value=serde_json::from_str(ex.split('#').nth(3).unwrap()).unwrap();
+            assert_eq!(projected[uid.to_string()]["skill1"],serde_json::json!(supports[0].skill_ids));
+            active.activate(&pool,9,&RewardSet::default()).await.unwrap();
+            let expected=active.reconnect_reply();let start=active.start_reply();let cards=active.card_info_push();
+            let before=database::db::game::rouge::get_run(&pool,9,1).await.unwrap().unwrap();let mut after=before.clone();
+            bag.remove(heart.uid).unwrap();let basket=bag.add(8320049).unwrap();bag.place(basket.uid,0,0,0).unwrap();
+            after.bag=serde_json::to_string(&bag).unwrap();after.coin=10000;
+            crate::logic::rouge::flow::save_action(&pool,&before,&mut after).await.unwrap();
+            manager.group_change(&pool,1,&[sonettobuf::RougeBattleHero {
+                index:Some(1),hero_id:Some(hero),support_hero_id:Some(3051),support_hero_skill:Some(2),..Default::default()
+            }]).await.unwrap();
+            sqlx::query("DELETE FROM equipment WHERE user_id = 9 AND uid = ?")
+                .bind(psychube).execute(&pool).await.unwrap();
+            let record=battle::load_active_fight(&pool,9).await.unwrap().unwrap();
+            let restored=ActiveBattle::restore(&pool,9,record).await.unwrap();
+            assert_eq!(restored.reconnect_reply(),expected);assert_eq!(restored.start_reply(),start);assert_eq!(restored.card_info_push(),cards);
+            assert_eq!(restored.rouge_snapshot.as_ref().unwrap().context,active.rouge_snapshot.as_ref().unwrap().context);
+
+            // Old saves could delete the run while leaving its fight active.
+            let mut session = BattleState::default();
+            session.start_active(restored);
+            database::db::game::rouge::delete_run(&pool, 9, 1).await.unwrap();
+            assert!(matches!(
+                crate::dungeon::restore_active_fight(&pool, 9).await.unwrap(),
+                crate::dungeon::ActiveFightRestore::Missing
+            ));
+            session.discard_retired_rouge(&pool, 9).await.unwrap();
+            session.ensure_can_start(&pool, 9).await.unwrap();
+        });
+    }).unwrap().join().unwrap();
 }
 
 #[tokio::test]
@@ -358,83 +456,47 @@ async fn activation_rolls_back_cost_when_an_active_fight_already_exists() {
     assert_eq!(entry_cost.currencies, vec![(4, 3)]);
 }
 
-
-#[test]
-#[ignore = "requires an isolated user-provided battle database"]
-fn diagnostic_replay_saved_unfinished_tune_and_action() {
-    std::thread::Builder::new().stack_size(32 * 1024 * 1024).spawn(|| {
-        tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(async {
-            use std::{str::FromStr, time::Instant};
-            use sqlx::sqlite::SqliteConnectOptions;
-            let data = std::env::var("ENIGMA_BATTLE_DATA_DIR").unwrap();
-            let _ = config::init(&data);
-            let path = std::env::var("ENIGMA_DIAGNOSTIC_DB").unwrap();
-            let options = SqliteConnectOptions::from_str(&format!("sqlite:{path}"))
-                .unwrap().read_only(true).create_if_missing(false);
-            let pool = SqlitePool::connect_with(options).await.unwrap();
-            let player_id: i64 = sqlx::query_scalar("SELECT user_id FROM fight_instances WHERE active = 1 ORDER BY id DESC LIMIT 1")
-                .fetch_one(&pool).await.unwrap();
-            let mut record = battle::load_active_fight(&pool, player_id).await.unwrap().unwrap();
-            let mut checkpoint: BattleCheckpoint = serde_json::from_str(&record.checkpoint).unwrap();
-            let round = checkpoint.rounds[0].clone();
-            checkpoint.rounds.clear(); checkpoint.pending_cloth_skill_opers.clear();
-            record.checkpoint = serde_json::to_string(&checkpoint).unwrap();
-            let start = Instant::now();
-            let mut active = ActiveBattle::restore(&pool, player_id, record).await.unwrap();
-            println!("restore_opening_ms={}", start.elapsed().as_millis());
-            let show = |label: &str, active: &ActiveBattle| {
-                let cards = active.card_info_push().card_group;
-                println!("{label}: {:?}", cards.iter().map(|c| (c.uid, c.skill_id, c.energy)).collect::<Vec<_>>());
-            };
-            show("opening", &active);
-            for request in &round.cloth_skill_opers {
-                let start = Instant::now();
-                let (reply, _) = active.use_cloth_skill(*request).unwrap();
-                println!("cloth_ms={} steps={:?}", start.elapsed().as_millis(), reply.round.unwrap().fight_step.iter()
-                    .flat_map(|step| &step.act_effect).map(|effect| (effect.effect_type,effect.reserve_str.clone())).collect::<Vec<_>>());
-                show("after_cloth", &active);
-            }
-            let start = Instant::now();
-            let result = active.begin_round(round.request.clone());
-            println!("begin_round_ms={} result={:?}", start.elapsed().as_millis(), result.as_ref().map(|reply| {
-                reply.round.as_ref().map(|round| (round.total_step, round.fight_step_bytes.as_ref().map(Vec::len)))
-            }));
-            result.unwrap();
-            show("after_round", &active);
-        });
-    }).unwrap().join().unwrap();
-}
-
-#[test]
-#[ignore = "requires an isolated read-only copy of the player's database"]
-fn diagnostic_saved_party_battle_start() {
-    std::thread::Builder::new().stack_size(32 * 1024 * 1024).spawn(|| {
-        tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(async {
-            use std::{str::FromStr, time::Instant};
-            use sqlx::sqlite::SqliteConnectOptions;
-            let _ = config::init(&std::env::var("ENIGMA_BATTLE_DATA_DIR").unwrap());
-            let path = std::env::var("ENIGMA_DIAGNOSTIC_DB").unwrap();
-            let options = SqliteConnectOptions::from_str(&format!("sqlite:{path}"))
-                .unwrap().read_only(true).create_if_missing(false);
-            let pool = SqlitePool::connect_with(options).await.unwrap();
-            let heroes = [20000077_i64, 20000080, 20000081, 20000067];
-            let equips = [30000026_i64, 30000035, 30000036, 30000016];
-            let group = sonettobuf::FightGroup { hero_list: heroes.to_vec(), cloth_id: Some(6),
-                equips: heroes.iter().zip(equips).map(|(&uid,equip)| sonettobuf::FightEquip {
-                    hero_uid: Some(uid), equip_uid: vec![equip], ..Default::default()
-                }).collect(), ..Default::default() };
-            for (episode,battle) in [(3810103,119381010), (13500416,109380001)] {
-                let request = StartDungeonRequest { episode_id: Some(episode),
-                    fight_group: Some(group.clone()), ..Default::default() };
-                let t=Instant::now();
-                let result = ActiveBattle::prepare(&pool, 4313302, episode, battle, request).await;
-                println!("party_start episode={episode} battle={battle} elapsed_ms={} result={:?}",
-                    t.elapsed().as_millis(), result.as_ref().map(|active| {
-                        (active.start_reply().fight.as_ref().and_then(|f| f.attacker.as_ref())
-                            .map(|team| team.entitys.len()), active.card_info_push().card_group.len())
-                    }));
-                assert!(result.is_ok(), "party startup failed");
-            }
-        });
-    }).unwrap().join().unwrap();
+// Explicit opt-in benchmark against a disposable copy of the supplied save.
+#[tokio::test]
+#[ignore]
+async fn v66_mane_saved_checkpoint_benchmark() {
+    let cfg = ::common::load_config().unwrap();
+    let data_path = cfg.paths.excel_data.to_str().unwrap().to_owned();
+    ::common::init_config(cfg.clone());
+    config::configs::init(&data_path).unwrap();
+    let pool = sqlx::sqlite::SqlitePoolOptions::new()
+        .max_connections(4)
+        .connect(&format!("sqlite://{}", cfg.database.path.display()))
+        .await
+        .unwrap();
+    let record = database::db::game::battle::load_active_fight(&pool, 4313302)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        (record.id, record.episode_id, record.battle_id),
+        (388, 13500422, 109390001)
+    );
+    let started = std::time::Instant::now();
+    let active = ActiveBattle::restore(&pool, 4313302, record).await.unwrap();
+    let elapsed = started.elapsed();
+    assert_eq!(active.rounds.len(), 13);
+    assert!(active.legacy_tuning);
+    assert!(
+        serde_json::from_str::<BattleCheckpoint>(&active.checkpoint_json().unwrap())
+            .unwrap()
+            .legacy_tuning
+    );
+    let reply = active.reconnect_reply();
+    let bytes = prost::Message::encode_to_vec(&reply);
+    if let Ok(path) = std::env::var("ENIGMA_BENCH_OUTPUT") {
+        std::fs::write(path, &bytes).unwrap();
+    }
+    println!(
+        "REPLAY_BENCH elapsed_ms={} rounds={} reply_bytes={}",
+        elapsed.as_millis(),
+        active.rounds.len(),
+        bytes.len()
+    );
+    pool.close().await;
 }

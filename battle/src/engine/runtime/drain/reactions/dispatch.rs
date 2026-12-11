@@ -157,6 +157,10 @@ pub(in crate::engine::runtime::drain) fn dispatch_reactions(
     let runs_after = publication_phase.is_none_or(|phase| {
         phase == crate::engine::event::subscription::PublicationPhase::AfterPublish
     });
+    // A dispatch pass only queues work; the immutable battle state cannot
+    // change between timing lanes. Compile once and select each lane from it.
+    let compiled =
+        dispatcher::compiled_event_subscribers(pool, managers, catalog, event, owner_uids)?;
     if runs_before {
         reactions.before_publish.extend(queued_selected_timing(
             pool,
@@ -164,13 +168,13 @@ pub(in crate::engine::runtime::drain) fn dispatch_reactions(
             catalog,
             determinism,
             event,
+            &compiled,
             parent_path,
             reuse_path,
             action_path,
             reentry_skill,
             current_skill_target,
             lane,
-            owner_uids,
             crate::engine::event::subscription::PublicationPhase::BeforePublish,
             crate::engine::event::subscription::ReactionTiming::Immediate,
             multiplicity.as_deref_mut(),
@@ -230,13 +234,13 @@ pub(in crate::engine::runtime::drain) fn dispatch_reactions(
             catalog,
             determinism,
             event,
+            &compiled,
             parent_path,
             reuse_path,
             action_path,
             reentry_skill,
             current_skill_target,
             lane,
-            owner_uids,
             crate::engine::event::subscription::PublicationPhase::AfterPublish,
             crate::engine::event::subscription::ReactionTiming::Immediate,
             multiplicity.as_deref_mut(),
@@ -315,13 +319,13 @@ pub(in crate::engine::runtime::drain) fn dispatch_reactions(
                 catalog,
                 determinism,
                 event,
+                &compiled,
                 parent_path,
                 reuse_path,
                 action_path,
                 reentry_skill,
                 current_skill_target,
                 lane,
-                owner_uids,
                 publication,
                 timing,
                 multiplicity.as_deref_mut(),
@@ -411,13 +415,13 @@ fn queued_selected_timing(
     catalog: &SkillEffectCatalog,
     determinism: &mut RoundDeterminism,
     event: &BattleEvent,
+    compiled: &crate::engine::skill::subscriber::EventSubscribers,
     parent_path: Option<&[usize]>,
     reuse_path: Option<&[usize]>,
     action_path: Option<&[usize]>,
     reentry_skill: Option<(i64, i32, Option<i64>)>,
     current_skill_target: Option<i64>,
     lane: Option<ReactionLane>,
-    owner_uids: Option<&[i64]>,
     publication: crate::engine::event::subscription::PublicationPhase,
     timing: crate::engine::event::subscription::ReactionTiming,
     multiplicity: Option<&mut crate::engine::event::dispatcher::DispatchMultiplicity<'_>>,
@@ -434,8 +438,8 @@ fn queued_selected_timing(
         catalog,
         determinism,
         event,
+        compiled,
         dispatcher::DispatchSelection {
-            owner_uids,
             publication: Some(publication),
             lane,
             timing,
@@ -472,6 +476,7 @@ fn queued_selected_timing(
     }
     queued_reactions(
         pool,
+        catalog,
         dispatched,
         event,
         parent_path,
@@ -501,8 +506,9 @@ pub(in crate::engine::runtime::drain) fn dispatch_owner_reactions(
         event,
         &scoped_owner_uids,
     )?;
-    let mut reactions =
-        queued_reactions(pool, dispatched, event, None, None, None, None, None, None)?;
+    let mut reactions = queued_reactions(
+        pool, catalog, dispatched, event, None, None, None, None, None, None,
+    )?;
     if let Some(fanout) = queued_entity_entry_halo_fanout(event, None, None) {
         reactions.push(fanout);
     }

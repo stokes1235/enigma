@@ -8,7 +8,7 @@ use crate::engine::{
             ConduitPowerChangeKind,
         },
         eureka::{EUREKA_RESOURCE_ID, EurekaChange, EurekaCommand, EurekaProgress},
-        ex_point::{ExPointChange, ExPointCommand, ExPointKind},
+        ex_point::{ExPointChange, ExPointCommand, ExPointKind, ExPointTransfer},
         gauge::{GaugeCommand, GaugeOperation},
         hp::{CurrentHpSet, HpCommand},
     },
@@ -33,6 +33,10 @@ use crate::engine::manager::BattleManagers;
 use sonettobuf::effect_type_enum::EffectType;
 
 pub(super) struct Handler;
+
+pub(super) fn supports_ex_point_chance(behavior: &ParsedBehavior) -> bool {
+    matches!(behavior.args.as_slice(), [chance, amount] if (0..=1000).contains(chance) && *amount > 0)
+}
 
 fn greatest_common_divisor(mut left: i128, mut right: i128) -> i128 {
     while right != 0 {
@@ -314,6 +318,22 @@ pub fn rule_ops(context: BehaviorOpContext<'_>, behavior: &ParsedBehavior) -> Op
     };
 
     match behavior.spec.kind {
+        BehaviorKind::AddExPointByChance => {
+            let [chance, amount] = behavior.args.as_slice() else {
+                return None;
+            };
+            if ExPointKind::from_wire(context.managers.ex_point.kind(context.target_uid))
+                != ExPointKind::Common
+                || !context.determinism.roll_permille(*chance)
+            {
+                Some(Vec::new())
+            } else {
+                Some(vec![ex_point(
+                    context.target_uid,
+                    amount.saturating_mul(context.transfer_count),
+                )])
+            }
+        }
         BehaviorKind::AddExPoint
             if ExPointKind::from_wire(context.managers.ex_point.kind(context.target_uid))
                 != ExPointKind::Common =>
@@ -323,7 +343,6 @@ pub fn rule_ops(context: BehaviorOpContext<'_>, behavior: &ParsedBehavior) -> Op
         BehaviorKind::AddExPoint
         | BehaviorKind::AddAdrenalineExPoint
         | BehaviorKind::AddSynchronization
-        | BehaviorKind::AttrFixExPoint
         | BehaviorKind::AddConduitExPoint => behavior.arg(0).map(|delta| {
             vec![ex_point(
                 context.target_uid,
@@ -340,17 +359,17 @@ pub fn rule_ops(context: BehaviorOpContext<'_>, behavior: &ParsedBehavior) -> Op
             .map(|amount| vec![ex_point(context.target_uid, -amount.max(0))]),
         BehaviorKind::AbsorbExPoint => {
             let amount = behavior.arg(0)?;
-            let removed = amount
-                .max(0)
-                .min(context.managers.ex_point.get(context.target_uid));
-            Some(if removed > 0 {
-                vec![
-                    ex_point(context.target_uid, -removed),
-                    ex_point(context.source_uid, removed),
-                ]
-            } else {
-                Vec::new()
-            })
+            Some(vec![RuleOp::Command(BattleCommand::ExPoint(
+                ExPointCommand::Transfer(ExPointTransfer {
+                    origin,
+                    source_uid: context.source_uid,
+                    from_uid: context.target_uid,
+                    to_uid: context.source_uid,
+                    amount,
+                    config_effect: behavior.config_effect,
+                    effect_type: 0,
+                }),
+            ))])
         }
         BehaviorKind::AverageLife => {
             let [0] = behavior.args.as_slice() else {
@@ -386,8 +405,31 @@ pub fn rule_ops(context: BehaviorOpContext<'_>, behavior: &ParsedBehavior) -> Op
                     .collect(),
             )
         }
-        BehaviorKind::ChangePower | BehaviorKind::RecoverPower => {
+        BehaviorKind::ChangePower => {
             power_args(&behavior.args).map(|(power_id, delta)| vec![eureka(power_id, delta)])
+        }
+        BehaviorKind::RecoverPower => match behavior.args.as_slice() {
+            [-1] => {
+                let state = context
+                    .managers
+                    .eureka
+                    .get(context.target_uid, EUREKA_RESOURCE_ID);
+                let delta = state.max - state.current;
+                Some(
+                    (delta > 0)
+                        .then(|| eureka(EUREKA_RESOURCE_ID, delta))
+                        .into_iter()
+                        .collect(),
+                )
+            }
+            [amount] if *amount > 0 => Some(vec![eureka(EUREKA_RESOURCE_ID, *amount)]),
+            _ => None,
+        },
+        BehaviorKind::RougePowerChange => {
+            context.managers.rouge.context()?;
+            Some(vec![RuleOp::Command(BattleCommand::RougePowerChange(
+                behavior.arg(0)?,
+            ))])
         }
         BehaviorKind::RecoverPowerAndDelCardsUseSkill => {
             let [skill_id, target_rule] = behavior.args.as_slice() else {
@@ -515,10 +557,15 @@ pub fn rule_ops(context: BehaviorOpContext<'_>, behavior: &ParsedBehavior) -> Op
             let [color, count] = behavior.args.as_slice() else {
                 return None;
             };
-            let (buff_uid, act_id, _) = context.managers.buff.buff_act_carrier(
+            let Some((buff_uid, act_id, _)) = context.managers.buff.buff_act_carrier(
                 context.target_uid,
                 buff_act::registry::BuffActKind::RedOrBlueCount,
-            )?;
+            ) else {
+                // A resumed or partially initialized fight may retain the
+                // area without its counter. The cast remains valid; there is
+                // simply nowhere to record this extra point yet.
+                return Some(Vec::new());
+            };
             let current = context
                 .managers
                 .buff
@@ -741,7 +788,7 @@ pub(super) fn supports_power_change(behavior: &ParsedBehavior) -> bool {
 }
 
 pub(super) fn supports_recover_power(behavior: &ParsedBehavior) -> bool {
-    matches!(behavior.args.as_slice(), [amount] if *amount != 0)
+    matches!(behavior.args.as_slice(), [amount] if *amount == -1 || *amount > 0)
 }
 
 pub(super) fn supports_team_energy(behavior: &ParsedBehavior) -> bool {
@@ -793,6 +840,10 @@ pub(super) fn supports_emitter_energy(behavior: &ParsedBehavior) -> bool {
 
 pub(super) fn supports_ex_point_loss(behavior: &ParsedBehavior) -> bool {
     matches!(behavior.args.as_slice(), [amount] if *amount > 0)
+}
+
+pub(super) fn supports_ex_point_absorption(behavior: &ParsedBehavior) -> bool {
+    matches!(behavior.args.as_slice(), [amount, 0] if *amount > 0)
 }
 
 pub(super) fn supports_raspberry_add_count(behavior: &ParsedBehavior) -> bool {

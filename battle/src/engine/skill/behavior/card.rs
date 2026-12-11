@@ -19,29 +19,23 @@ use crate::engine::{
 };
 
 pub fn rule_op(behavior: &ParsedBehavior) -> Option<RuleOp> {
-    let [1, selector, amount] = behavior.args.as_slice() else {
+    let [1, -1, amount] = behavior.args.as_slice() else {
         return None;
     };
-    // In the configured form -1 selects all basic cards; it is not a delta.
-    let (delta, count) = if *selector == -1 {
-        (*amount, 1)
-    } else {
-        (*selector, *amount)
-    };
-    if delta == 0 || count <= 0 {
+    if *amount <= 0 {
         return None;
     }
     Some(RuleOp::Command(BattleCommand::Card(
         CardCommand::ChangeBasicEnergy(CardEnergyChange {
             origin: super::command_origin(behavior)?,
-            delta,
-            count,
+            delta: *amount,
+            count: 1,
         }),
     )))
 }
 
 pub(super) fn supports_basic_card_energy(behavior: &ParsedBehavior) -> bool {
-    matches!(behavior.args.as_slice(), [1, -1, count] if *count > 0)
+    matches!(behavior.args.as_slice(), [1, -1, amount] if *amount > 0)
 }
 
 pub(super) struct Handler;
@@ -49,7 +43,10 @@ pub(super) struct Handler;
 impl BehaviorHandler for Handler {
     fn references(behavior: &ParsedBehavior) -> RuleReferences {
         if behavior.spec.kind == BehaviorKind::RemoveBuffToEnchant {
-            return RuleReferences { buffs: behavior.arg(0).into_iter().collect(), ..Default::default() };
+            return RuleReferences {
+                buffs: behavior.args.first().copied().into_iter().collect(),
+                ..Default::default()
+            };
         }
         if matches!(
             behavior.spec.kind,
@@ -123,13 +120,25 @@ impl BehaviorHandler for Handler {
             let [skill_id] = behavior.args.as_slice() else {
                 return None;
             };
-            let reserve_id = i64::from(context.pool.entity(context.source_uid)?.model_id);
+            let reserve_id = match context.pool.entity(context.source_uid) {
+                Some(source) => i64::from(source.model_id),
+                None if behavior.spec.kind == BehaviorKind::AddSpTempCard2
+                    && matches!(
+                        context.source_uid,
+                        crate::engine::fight::rules::ATTACKER_SIDE_UID
+                            | crate::engine::fight::rules::DEFENDER_SIDE_UID
+                    ) =>
+                {
+                    0
+                }
+                None => return None,
+            };
             let kind = match behavior.spec.kind {
                 BehaviorKind::AddSpTempCard => {
                     crate::engine::manager::card::TemporaryCardKind::GenericSkill
                 }
                 BehaviorKind::AddSpTempCard2 => {
-                    crate::engine::manager::card::TemporaryCardKind::ConfiguredSkill
+                    crate::engine::manager::card::TemporaryCardKind::PrecastSkill
                 }
                 _ => unreachable!("temporary-card branch has an exact kind guard"),
             };
@@ -212,6 +221,7 @@ impl BehaviorHandler for Handler {
                         .iter()
                         .filter(|other| {
                             other.card_index != card.card_index
+                                && !context.managers.catalog().skill_is_big(other.skill_id)
                                 && context.managers.catalog().skill_effect_tag(other.skill_id)
                                     == effect_tag
                         })
@@ -259,7 +269,7 @@ impl BehaviorHandler for Handler {
         .collect::<Vec<_>>();
         (!changes.is_empty()).then(|| {
             vec![RuleOp::Command(BattleCommand::Card(
-                CardCommand::ChangeAroundQueuedRanks {
+                CardCommand::ChangeQueuedRanks {
                     origin: super::command_origin(behavior)
                         .expect("registered queue preparation has an origin"),
                     changes,
@@ -336,9 +346,12 @@ fn queued_skill_card_arguments(behavior: &ParsedBehavior) -> Option<(Vec<i32>, V
 }
 
 fn enchant_hand_ops(
-    context: BehaviorOpContext<'_>,
+    mut context: BehaviorOpContext<'_>,
     behavior: &ParsedBehavior,
 ) -> Option<Vec<RuleOp>> {
+    if !supports_enchant_hand(behavior) {
+        return None;
+    }
     let [enchant_id, duration, mode, count] = behavior.args.as_slice() else {
         return None;
     };
@@ -352,19 +365,113 @@ fn enchant_hand_ops(
         .filter(|(_, card)| !card.temp_card.unwrap_or_default())
         .map(|(index, _)| index)
         .collect::<Vec<_>>();
-    let mut indices = Vec::new();
-    if *mode == 1 && *count == -1 {
-        indices.append(&mut candidates);
-    } else if *mode != 3 || *count <= 0 {
-        return None;
+    let indices = match (*mode, *count) {
+        (1, -1) => candidates,
+        (1, 2) if *enchant_id == 10003 && *duration == -1 => {
+            let start = candidates.len().saturating_sub(2);
+            candidates[start..].to_vec()
+        }
+        (3, count) if count > 0 => choose_hand_indices(
+            &mut context,
+            behavior,
+            &mut candidates,
+            usize::try_from(count).ok()?,
+        )?,
+        _ => return None,
+    };
+    if indices.is_empty() {
+        return Some(Vec::new());
     }
-    for _ in 0..if *mode == 3 { usize::try_from(*count).ok()?.min(candidates.len()) } else { 0 } {
+    Some(vec![RuleOp::Command(BattleCommand::Card(
+        CardCommand::EnchantHand(CardEnchantHand {
+            origin: super::command_origin(behavior).expect("registered card enchant has an origin"),
+            indices,
+            enchant,
+            duration: *duration,
+            team_type: 1,
+        }),
+    ))])
+}
+
+fn remove_buff_to_enchant_ops(
+    mut context: BehaviorOpContext<'_>,
+    behavior: &ParsedBehavior,
+) -> Option<Vec<RuleOp>> {
+    let [buff_id, enchant_id, duration] = behavior.args.as_slice() else {
+        return None;
+    };
+    let enchant = EnchantedType::try_from(*enchant_id).ok()?;
+    let count = usize::try_from(
+        context
+            .managers
+            .buff
+            .buff_id_amount(context.source_uid, *buff_id),
+    )
+    .ok()?;
+    if count == 0 {
+        return Some(Vec::new());
+    }
+
+    let catalog = context.managers.catalog();
+    let hand = context.managers.card.hand();
+    let (mut owned, mut allied): (Vec<_>, Vec<_>) = hand
+        .iter()
+        .enumerate()
+        .filter(|(_, card)| {
+            !card.temp_card.unwrap_or_default()
+                && card
+                    .skill_id
+                    .is_some_and(|skill_id| !catalog.skill_is_big(skill_id))
+                && (1..=3).contains(&catalog.card_skill_rank(card))
+        })
+        .map(|(index, _)| index)
+        .partition(|index| hand[*index].uid == Some(context.source_uid));
+    let mut indices = choose_hand_indices(&mut context, behavior, &mut owned, count)?;
+    indices.extend(choose_hand_indices(
+        &mut context,
+        behavior,
+        &mut allied,
+        count.saturating_sub(indices.len()),
+    )?);
+
+    let origin = super::command_origin(behavior)?;
+    let mut ops = vec![RuleOp::Command(BattleCommand::Buff(BuffCommand::Consume(
+        BuffConsume {
+            origin,
+            target_uid: context.source_uid,
+            selector: BuffSelector::ExactId(*buff_id),
+            amount: i32::try_from(count).ok()?,
+            depleted: DepletedBuff::Remove,
+        },
+    )))];
+    if !indices.is_empty() {
+        ops.push(RuleOp::Command(BattleCommand::Card(
+            CardCommand::EnchantHand(CardEnchantHand {
+                origin,
+                indices,
+                enchant,
+                duration: *duration,
+                team_type: context.source_team,
+            }),
+        )));
+    }
+    Some(ops)
+}
+
+fn choose_hand_indices(
+    context: &mut BehaviorOpContext<'_>,
+    behavior: &ParsedBehavior,
+    candidates: &mut Vec<usize>,
+    count: usize,
+) -> Option<Vec<usize>> {
+    let mut indices = Vec::new();
+    for _ in 0..count.min(candidates.len()) {
         let hand_index = context
             .determinism
             .take_hand_card_choice(
                 context.active_skill_id,
                 behavior.spec.key.opcode,
-                &candidates,
+                candidates,
             )
             .or_else(|| {
                 context
@@ -378,68 +485,7 @@ fn enchant_hand_ops(
         candidates.swap_remove(selected);
         indices.push(hand_index);
     }
-    if indices.is_empty() { return Some(Vec::new()); }
-    Some(vec![RuleOp::Command(BattleCommand::Card(
-            CardCommand::EnchantHand(CardEnchantHand {
-                origin: super::command_origin(behavior)
-                    .expect("registered card enchant has an origin"),
-                indices,
-                enchant,
-                duration: *duration,
-                team_type: 1,
-            }),
-        ))])
-}
-
-fn remove_buff_to_enchant_ops(
-    context: BehaviorOpContext<'_>,
-    behavior: &ParsedBehavior,
-) -> Option<Vec<RuleOp>> {
-    let [buff_id, enchant_id, 1] = behavior.args.as_slice() else { return None; };
-    let enchant = EnchantedType::try_from(*enchant_id).ok()?;
-    let amount = context.managers.buff.buff_id_amount(context.source_uid, *buff_id);
-    if amount <= 0 { return Some(Vec::new()); }
-    let origin = super::command_origin(behavior)?;
-    let rejected = context.managers.catalog().card_enchant_rejected_ids(*enchant_id);
-    let mut preferred = Vec::new();
-    let mut other = Vec::new();
-    for (index, card) in context.managers.card.hand().iter().enumerate() {
-        let Some(uid) = card.uid else { continue; };
-        let Some(entity) = context.pool.entity(uid) else { continue; };
-        if context.managers.entity.team_type(uid) != Some(context.source_team)
-            || card.temp_card.unwrap_or_default()
-            || crate::engine::mechanic::card::CardMechanic.is_ultimate(context.managers, card, entity)
-            || card.enchants.iter().filter_map(|item| item.enchant_id)
-                .any(|id| id == *enchant_id || rejected.contains(&id))
-        { continue; }
-        if uid == context.source_uid { preferred.push(index); } else { other.push(index); }
-    }
-    let mut indices = Vec::new();
-    for _ in 0..amount {
-        let candidates = if !preferred.is_empty() { &mut preferred } else { &mut other };
-        if candidates.is_empty() { break; }
-        let index = context.determinism.take_hand_card_choice(
-            context.active_skill_id, behavior.spec.key.opcode, candidates,
-        ).or_else(|| context.determinism.lua_random_index(candidates.len()).map(|i| candidates[i]))?;
-        let position = candidates.iter().position(|candidate| *candidate == index)?;
-        candidates.swap_remove(position);
-        indices.push(index);
-    }
-    let mut ops = vec![RuleOp::Command(BattleCommand::Buff(BuffCommand::Consume(BuffConsume {
-        origin, target_uid: context.source_uid, selector: BuffSelector::ExactId(*buff_id),
-        amount, depleted: DepletedBuff::Remove,
-    })))];
-    if !indices.is_empty() {
-        ops.push(RuleOp::Command(BattleCommand::Card(CardCommand::EnchantHand(CardEnchantHand {
-            origin, indices, enchant, duration: 1, team_type: context.source_team,
-        }))));
-    }
-    Some(ops)
-}
-
-pub(super) fn supports_remove_buff_to_enchant(behavior: &ParsedBehavior) -> bool {
-    matches!(behavior.args.as_slice(), [buff_id, enchant_id, 1]
-        if *buff_id > 0 && EnchantedType::try_from(*enchant_id).is_ok())
+    Some(indices)
 }
 
 fn mark_hand_temporary_ops(
@@ -469,7 +515,7 @@ fn card_level_change_ops(
 ) -> Option<Vec<RuleOp>> {
     let (mode, count) = match behavior.args.as_slice() {
         [1, count, 1] if *count > 0 => (1, *count),
-        [3, 0 | 1, 1] => (3, 1),
+        [3, 1, 1] => (3, 1),
         _ => return None,
     };
     let owner = context.pool.entity(context.target_uid)?;
@@ -489,7 +535,7 @@ fn card_level_change_ops(
         return Some(Vec::new());
     }
     if mode == 3 {
-        let hand_index = candidates.pop()?;
+        let hand_index = *candidates.first()?;
         return Some(vec![RuleOp::Command(BattleCommand::Card(
             CardCommand::RankUpHand(HandCardRankUp {
                 origin,
@@ -648,12 +694,25 @@ pub(super) fn supports_around_change_rank(behavior: &ParsedBehavior) -> bool {
 }
 
 pub(super) fn supports_enchant_hand(behavior: &ParsedBehavior) -> bool {
-    matches!(
-        behavior.args.as_slice(),
-        [enchant_id, _, 3, count]
-            if EnchantedType::try_from(*enchant_id).is_ok() && *count > 0
-    ) || matches!(behavior.args.as_slice(), [enchant_id, _, 1, -1]
+    behavior.args.as_slice() == [10003, -1, 1, 2]
+        || matches!(
+            behavior.args.as_slice(),
+            [enchant_id, _, 3, count]
+                if EnchantedType::try_from(*enchant_id).is_ok() && *count > 0
+        )
+        || matches!(behavior.args.as_slice(), [enchant_id, _, 1, -1]
         if EnchantedType::try_from(*enchant_id).is_ok())
+}
+
+pub(super) fn supports_remove_buff_to_enchant(behavior: &ParsedBehavior) -> bool {
+    (behavior.raw_args.is_empty() || behavior.raw_args.len() == 3)
+        && matches!(
+            behavior.args.as_slice(),
+            [buff_id, enchant_id, duration]
+                if *buff_id > 0
+                    && *enchant_id == EnchantedType::Ramona.id()
+                    && matches!(*duration, 1 | 2)
+        )
 }
 
 pub(super) fn supports_mark_hand_temporary(behavior: &ParsedBehavior) -> bool {
@@ -663,7 +722,7 @@ pub(super) fn supports_mark_hand_temporary(behavior: &ParsedBehavior) -> bool {
 pub(super) fn supports_card_level_change(behavior: &ParsedBehavior) -> bool {
     match behavior.args.as_slice() {
         [1, count, 1] => *count > 0,
-        [3, 0 | 1, 1] => true,
+        [3, 1, 1] => true,
         _ => false,
     }
 }
@@ -708,29 +767,359 @@ mod tests {
     use super::*;
 
     #[test]
-    fn kiperina_bonus_increases_each_basic_card() {
-        use crate::engine::manager::card::CardManager;
-        use sonettobuf::CardInfo;
+    fn storm_enchant_selects_rightmost_eligible_cards_in_hand_order() {
+        use crate::engine::{
+            manager::card::CardManager, packet::card::CardPacket,
+            runtime::determinism::RoundDeterminism,
+        };
+        use sonettobuf::{CardEnchant, CardInfo, Fight, FightEntityInfo, FightTeam};
 
-        let make_card = |energy, temporary| CardInfo {
-            uid: Some(10),
-            skill_id: Some(100),
-            card_effect: Some(1),
-            energy: Some(energy),
-            temp_card: Some(temporary),
+        crate::test_support::init_config();
+        let fight = Fight {
+            attacker: Some(FightTeam {
+                entitys: vec![FightEntityInfo {
+                    uid: Some(10),
+                    team_type: Some(1),
+                    current_hp: Some(100),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }),
             ..Default::default()
         };
-        let mut cards = CardManager::new(vec![make_card(2, false), make_card(4, false), make_card(0, true)]);
-        let behavior = ParsedBehavior::new(60189, "AddEnergyToCard", vec![1, -1, 1]);
-        let Some(RuleOp::Command(BattleCommand::Card(command))) = rule_op(&behavior) else {
-            panic!("configured effect must produce a card command");
-        };
-        cards.execute_command(command).unwrap();
-        assert_eq!(cards.hand().iter().map(|card| card.energy).collect::<Vec<_>>(), vec![Some(3), Some(5), Some(0)]);
+        let pool = crate::engine::skill::target::TargetPool::from_fight(&fight);
+        let behavior = ParsedBehavior::new(60041, "Enchant", vec![10003, -1, 1, 2]);
+        assert!(supports_enchant_hand(&behavior));
+        // Other mode-1 combinations need separate evidence before being enabled.
+        assert!(!supports_enchant_hand(&ParsedBehavior::new(
+            60041,
+            "Enchant",
+            vec![10003, -1, 1, 1]
+        )));
+        assert!(supports_enchant_hand(&ParsedBehavior::new(
+            60041,
+            "Enchant",
+            vec![10002, -1, 3, 2]
+        )));
+
+        let cases = [
+            (vec![], vec![]),
+            (vec![false], vec![0]),
+            (vec![false, false], vec![0, 1]),
+            (vec![false, false, false, false], vec![2, 3]),
+            // Temporary-card exclusion follows existing mode 3, pending a
+            // capture that covers a temporary rightmost incantation.
+            (vec![false, false, false, true], vec![1, 2]),
+            (vec![true, true], vec![]),
+        ];
+        for (temporary, expected) in cases {
+            let mut hand = temporary
+                .iter()
+                .enumerate()
+                .map(|(index, temp)| CardInfo {
+                    uid: Some(10),
+                    skill_id: Some(100 + index as i32),
+                    temp_card: Some(*temp),
+                    ..Default::default()
+                })
+                .collect::<Vec<_>>();
+            if let Some(&index) = expected.last() {
+                // Reapplying Variable uses the shared merge behavior, without
+                // manufacturing a second copy of the same enchantment.
+                hand[index].enchants.push(CardEnchant {
+                    enchant_id: Some(10003),
+                    duration: Some(2),
+                    ..Default::default()
+                });
+            }
+            let mut managers = crate::engine::manager::BattleManagers::seeded(&fight);
+            managers.card = CardManager::new(hand);
+            let mut determinism = RoundDeterminism::default();
+            let mut modifiers = crate::engine::skill::action::SkillModifiers::default();
+            let mut target = crate::engine::skill::target::TargetContext::default();
+            let ops = Handler::emit_ops(
+                BehaviorOpContext {
+                    source_uid: 0,
+                    source_team: 1,
+                    target_uid: 0,
+                    active_skill_id: 8018104,
+                    transfer_count: 1,
+                    event: None,
+                    managers: &managers,
+                    pool: &pool,
+                    determinism: &mut determinism,
+                    modifiers: &mut modifiers,
+                    target: &mut target,
+                },
+                &behavior,
+            );
+            if expected.is_empty() {
+                assert!(matches!(ops.as_deref(), Some([])));
+                let random_behavior = ParsedBehavior::new(60041, "Enchant", vec![10003, -1, 3, 2]);
+                let random_ops = Handler::emit_ops(
+                    BehaviorOpContext {
+                        source_uid: 0,
+                        source_team: 1,
+                        target_uid: 0,
+                        active_skill_id: 8018104,
+                        transfer_count: 1,
+                        event: None,
+                        managers: &managers,
+                        pool: &pool,
+                        determinism: &mut determinism,
+                        modifiers: &mut modifiers,
+                        target: &mut target,
+                    },
+                    &random_behavior,
+                );
+                assert!(matches!(random_ops.as_deref(), Some([])));
+            } else {
+                let Some([RuleOp::Command(BattleCommand::Card(CardCommand::EnchantHand(command)))]) =
+                    ops.as_deref()
+                else {
+                    panic!("expected one card enchant command");
+                };
+                assert_eq!(command.indices, expected);
+                assert_eq!(command.enchant, EnchantedType::Chaos);
+                assert_eq!(command.duration, -1);
+                let changed = managers
+                    .card
+                    .execute_command(CardCommand::EnchantHand(command.clone()))
+                    .unwrap();
+                for (index, card) in managers.card.hand().iter().enumerate() {
+                    assert_eq!(card.enchants.len(), expected.contains(&index) as usize);
+                    if expected.contains(&index) {
+                        assert_eq!(card.enchants[0].enchant_id, Some(10003));
+                        assert_eq!(card.enchants[0].duration, Some(-1));
+                    }
+                }
+                let packet = CardPacket::from_change(changed.operation.unwrap());
+                let positions = expected
+                    .iter()
+                    .map(|index| (index + 1).to_string())
+                    .collect::<Vec<_>>()
+                    .join("#");
+                assert_eq!(packet.reserve_str.as_deref(), Some(positions.as_str()));
+                assert_eq!(packet.card_info_list.len(), expected.len());
+            }
+            // A positional choice must not advance the random stream.
+            assert_eq!(
+                determinism.lua_random_index(7),
+                RoundDeterminism::default().lua_random_index(7)
+            );
+        }
     }
 
     #[test]
-    fn special_temporary_card_uses_the_source_model_as_reserve_id() {
+    fn enchant_all_mode_targets_nontemporary_cards_and_accepts_empty_hand() {
+        use crate::engine::runtime::determinism::RoundDeterminism;
+        use crate::engine::skill::behavior::classify::BehaviorSpec;
+        use sonettobuf::{CardInfo, Fight, FightEntityInfo, FightTeam};
+        crate::test_support::init_config();
+        let fight = Fight {
+            attacker: Some(FightTeam {
+                entitys: vec![FightEntityInfo {
+                    uid: Some(10),
+                    current_hp: Some(100),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let mut managers = crate::engine::manager::BattleManagers::seeded(&fight);
+        managers.card = crate::engine::manager::card::CardManager::new(vec![
+            CardInfo {
+                uid: Some(10),
+                skill_id: Some(101),
+                temp_card: Some(false),
+                ..Default::default()
+            },
+            CardInfo {
+                uid: Some(10),
+                skill_id: Some(102),
+                temp_card: Some(true),
+                ..Default::default()
+            },
+            CardInfo {
+                uid: Some(10),
+                skill_id: Some(103),
+                temp_card: Some(false),
+                ..Default::default()
+            },
+        ]);
+        let pool = crate::engine::skill::target::TargetPool::from_fight(&fight);
+        let behavior = ParsedBehavior::from_spec(
+            BehaviorSpec::new(60041, "Enchant"),
+            vec![10011, 1, 1, -1],
+            Vec::new(),
+        );
+        assert!(supports_enchant_hand(&behavior));
+        let mut determinism = RoundDeterminism::default();
+        let mut modifiers = crate::engine::skill::action::SkillModifiers::default();
+        let mut target = crate::engine::skill::target::TargetContext::default();
+        let ops = Handler::emit_ops(
+            BehaviorOpContext {
+                source_uid: 10,
+                source_team: 1,
+                target_uid: 10,
+                active_skill_id: 31420151,
+                transfer_count: 1,
+                event: None,
+                managers: &managers,
+                pool: &pool,
+                determinism: &mut determinism,
+                modifiers: &mut modifiers,
+                target: &mut target,
+            },
+            &behavior,
+        )
+        .unwrap();
+        assert!(
+            matches!(ops.as_slice(), [RuleOp::Command(BattleCommand::Card(CardCommand::EnchantHand(value)))] if value.indices == [0, 2])
+        );
+        managers.card = crate::engine::manager::card::CardManager::new(Vec::new());
+        let ops = Handler::emit_ops(
+            BehaviorOpContext {
+                source_uid: 10,
+                source_team: 1,
+                target_uid: 10,
+                active_skill_id: 31420151,
+                transfer_count: 1,
+                event: None,
+                managers: &managers,
+                pool: &pool,
+                determinism: &mut determinism,
+                modifiers: &mut modifiers,
+                target: &mut target,
+            },
+            &behavior,
+        )
+        .unwrap();
+        assert!(ops.is_empty());
+    }
+
+    #[test]
+    fn buff_layers_enchant_owned_basic_cards_before_allied_cards() {
+        use crate::engine::runtime::determinism::{HandCardChoice, RoundDeterminism};
+        use sonettobuf::{BuffInfo, CardInfo, Fight, FightEntityInfo, FightTeam};
+
+        crate::test_support::init_config();
+        let fight = Fight {
+            attacker: Some(FightTeam {
+                entitys: vec![
+                    FightEntityInfo {
+                        uid: Some(10),
+                        model_id: Some(3142),
+                        team_type: Some(1),
+                        current_hp: Some(100),
+                        buffs: vec![BuffInfo {
+                            uid: Some(30),
+                            buff_id: Some(31420001),
+                            from_uid: Some(10),
+                            layer: Some(2),
+                            ..Default::default()
+                        }],
+                        ..Default::default()
+                    },
+                    FightEntityInfo {
+                        uid: Some(20),
+                        model_id: Some(3104),
+                        team_type: Some(1),
+                        current_hp: Some(100),
+                        ..Default::default()
+                    },
+                ],
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let card = |uid, skill_id, temp_card| CardInfo {
+            uid: Some(uid),
+            skill_id: Some(skill_id),
+            temp_card: Some(temp_card),
+            ..Default::default()
+        };
+        let mut managers = crate::engine::manager::BattleManagers::seeded(&fight);
+        managers.card = crate::engine::manager::card::CardManager::new(vec![
+            card(10, 31420131, false),
+            card(20, 31040121, false),
+            card(10, 31420111, false),
+            card(20, 31040111, true),
+            card(20, 31040111, false),
+        ]);
+        let pool = crate::engine::skill::target::TargetPool::from_fight(&fight);
+        let behavior = ParsedBehavior::new(60285, "RemoveBuffToEnchant", vec![31420001, 10011, 1]);
+        let mut determinism = RoundDeterminism::default();
+        determinism.enqueue_hand_card_choices([HandCardChoice {
+            skill_id: 31420151,
+            opcode: 60285,
+            hand_index: 1,
+        }]);
+        let mut modifiers = crate::engine::skill::action::SkillModifiers::default();
+        let mut target = crate::engine::skill::target::TargetContext::default();
+
+        let ops = Handler::emit_ops(
+            BehaviorOpContext {
+                source_uid: 10,
+                source_team: 1,
+                target_uid: 10,
+                active_skill_id: 31420151,
+                transfer_count: 1,
+                event: None,
+                managers: &managers,
+                pool: &pool,
+                determinism: &mut determinism,
+                modifiers: &mut modifiers,
+                target: &mut target,
+            },
+            &behavior,
+        )
+        .unwrap();
+
+        assert!(matches!(
+            ops.as_slice(),
+            [
+                RuleOp::Command(BattleCommand::Buff(BuffCommand::Consume(consume))),
+                RuleOp::Command(BattleCommand::Card(CardCommand::EnchantHand(enchant)))
+            ] if consume.target_uid == 10
+                && consume.selector == BuffSelector::ExactId(31420001)
+                && consume.amount == 2
+                && consume.depleted == DepletedBuff::Remove
+                && enchant.indices == [2, 1]
+                && enchant.enchant == EnchantedType::Ramona
+                && enchant.duration == 1
+                && enchant.team_type == 1
+        ));
+        assert_eq!(Handler::references(&behavior).buffs, vec![31420001]);
+
+        for op in ops {
+            match op {
+                RuleOp::Command(BattleCommand::Buff(command)) => {
+                    managers.execute_buff(command).unwrap();
+                }
+                RuleOp::Command(BattleCommand::Card(command)) => {
+                    managers.card.execute_command(command).unwrap();
+                }
+                _ => unreachable!("opcode emits only buff and card commands"),
+            }
+        }
+        assert_eq!(managers.buff.buff_id_amount(10, 31420001), 0);
+        for index in [1, 2] {
+            assert!(matches!(
+                managers.card.hand()[index].enchants.as_slice(),
+                [enchant]
+                    if enchant.enchant_id == Some(EnchantedType::Ramona.id())
+                        && enchant.duration == Some(1)
+            ));
+        }
+        for index in [0, 3, 4] {
+            assert!(managers.card.hand()[index].enchants.is_empty());
+        }
+    }
+
+    #[test]
+    fn special_temporary_card_uses_the_source_identity_as_reserve_id() {
         use sonettobuf::{Fight, FightEntityInfo, FightTeam};
 
         crate::test_support::init_config();
@@ -749,37 +1138,50 @@ mod tests {
         };
         let managers = crate::engine::manager::BattleManagers::seeded(&fight);
         let pool = crate::engine::skill::target::TargetPool::from_fight(&fight);
-        let mut determinism = crate::engine::runtime::determinism::RoundDeterminism::default();
-        let mut modifiers = crate::engine::skill::action::SkillModifiers::default();
-        let mut target = crate::engine::skill::target::TargetContext::default();
         let behavior = ParsedBehavior::new(60300, "AddSpTempCard2", vec![31446013]);
 
-        let ops = Handler::emit_ops(
-            BehaviorOpContext {
-                source_uid: 10,
-                source_team: 1,
-                target_uid: 10,
-                active_skill_id: 0,
-                transfer_count: 1,
-                event: None,
-                managers: &managers,
-                pool: &pool,
-                determinism: &mut determinism,
-                modifiers: &mut modifiers,
-                target: &mut target,
-            },
-            &behavior,
-        )
-        .unwrap();
+        for (source_uid, reserve_id) in [
+            (10, Some(3149)),
+            (crate::engine::fight::rules::ATTACKER_SIDE_UID, Some(0)),
+            (999, None),
+        ] {
+            let mut determinism = crate::engine::runtime::determinism::RoundDeterminism::default();
+            let mut modifiers = crate::engine::skill::action::SkillModifiers::default();
+            let mut target = crate::engine::skill::target::TargetContext::default();
+            let ops = Handler::emit_ops(
+                BehaviorOpContext {
+                    source_uid,
+                    source_team: 1,
+                    target_uid: 10,
+                    active_skill_id: 0,
+                    transfer_count: 1,
+                    event: None,
+                    managers: &managers,
+                    pool: &pool,
+                    determinism: &mut determinism,
+                    modifiers: &mut modifiers,
+                    target: &mut target,
+                },
+                &behavior,
+            );
 
-        assert!(matches!(
-            ops.as_slice(),
-            [RuleOp::Command(BattleCommand::Card(CardCommand::AddTemporary(add)))]
-                if add.target_uid == 10
-                    && add.skill_id == 31446013
-                    && add.reserve_id == 3149
-                    && add.team_type == 1
-        ));
+            let Some(reserve_id) = reserve_id else {
+                assert!(ops.is_none());
+                continue;
+            };
+            let ops = ops.unwrap();
+
+            assert!(matches!(
+                ops.as_slice(),
+                [RuleOp::Command(BattleCommand::Card(CardCommand::AddTemporary(add)))]
+                    if add.target_uid == 10
+                        && add.skill_id == 31446013
+                        && add.reserve_id == reserve_id
+                        && add.team_type == 1
+                        && add.kind
+                            == crate::engine::manager::card::TemporaryCardKind::PrecastSkill
+            ));
+        }
         assert_eq!(Handler::references(&behavior).skills, vec![31446013]);
     }
 
@@ -964,9 +1366,8 @@ mod tests {
         let ops = <Handler as BehaviorHandler>::collect_queue_preparation(6, &behavior).unwrap();
 
         let [
-            RuleOp::Command(BattleCommand::Card(CardCommand::ChangeAroundQueuedRanks {
-                changes,
-                ..
+            RuleOp::Command(BattleCommand::Card(CardCommand::ChangeQueuedRanks {
+                changes, ..
             })),
         ] = ops.as_slice()
         else {
@@ -1084,7 +1485,7 @@ mod tests {
     }
 
     #[test]
-    fn card_level_change_mode_three_selects_rightmost_owned_eligible_card_without_randomness() {
+    fn card_level_change_mode_three_selects_visual_rightmost_owned_card() {
         use crate::engine::runtime::determinism::{HandRankChoice, RoundDeterminism};
         use sonettobuf::{CardInfo, Fight, FightEntityInfo, FightTeam};
 
@@ -1162,7 +1563,7 @@ mod tests {
             [RuleOp::Command(BattleCommand::Card(
                 CardCommand::RankUpHand(HandCardRankUp {
                     owner_uid: 10,
-                    hand_index: 6,
+                    hand_index: 0,
                     ..
                 })
             ))]
@@ -1215,31 +1616,9 @@ mod tests {
     }
 
     #[test]
-    fn an_an_rank_up_is_a_noop_when_the_selected_ally_has_no_eligible_card() {
-        use sonettobuf::{Fight, FightEntityInfo, FightTeam};
-        use crate::engine::{manager::BattleManagers, runtime::determinism::RoundDeterminism,
-            skill::{action::SkillModifiers, target::{TargetContext, TargetPool}}};
-        crate::test_support::init_config();
-        let fight = Fight { attacker: Some(FightTeam { entitys: vec![FightEntityInfo {
-            uid: Some(10), team_type: Some(1), current_hp: Some(100),
-            skill_group1: vec![30390111, 30390112], ..Default::default()
-        }], ..Default::default() }), ..Default::default() };
-        let managers = BattleManagers::seeded(&fight);
-        let pool = TargetPool::from_fight(&fight);
-        for args in [vec![3, 0, 1], vec![3, 1, 1], vec![1, 1, 1]] {
-            let behavior = ParsedBehavior::new(50011, "CardLevelChange", args);
-            assert!(supports_card_level_change(&behavior));
-            let result = Handler::emit_ops(BehaviorOpContext { source_uid: 10, source_team: 1,
-                target_uid: 10, active_skill_id: 303901431, transfer_count: 1, event: None,
-                managers: &managers, pool: &pool, determinism: &mut RoundDeterminism::default(),
-                modifiers: &mut SkillModifiers::default(), target: &mut TargetContext::default() }, &behavior).unwrap();
-            assert!(result.is_empty());
-        }
-    }
-
-    #[test]
     fn card_level_change_rejects_unsupported_mode_three_variants() {
         for args in [
+            vec![3, 0, 1],
             vec![3, 2, 1],
             vec![3, 1, 0],
             vec![3, 1, 2],
@@ -1402,6 +1781,62 @@ mod tests {
         assert!(allows_recorded_skill(catalog, &feature, 31390111));
         assert!(allows_recorded_skill(catalog, &feature, 31390121));
         assert!(!allows_recorded_skill(catalog, &feature, 31390131));
+    }
+
+    #[test]
+    fn lorentz_card_rank_counts_other_normal_cards_but_not_ultimates() {
+        use crate::engine::{
+            manager::{BattleManagers, card::{CardPlay, CardSetup}},
+            runtime::determinism::RoundDeterminism,
+            skill::{action::SkillModifiers, behavior::BehaviorOpContext, target::{TargetContext, TargetPool}},
+        };
+        use sonettobuf::{CardInfo, Fight, FightEntityInfo, FightTeam};
+
+        crate::test_support::init_config();
+        for (include_normal, expected) in [(false, 0), (true, 1)] {
+            let fight = Fight {
+                attacker: Some(FightTeam { entitys: vec![
+                    FightEntityInfo { uid: Some(10), model_id: Some(3139), team_type: Some(1),
+                        current_hp: Some(100), ex_skill: Some(31390131), skill_group2: vec![31390121],
+                        ..Default::default() },
+                    FightEntityInfo { uid: Some(11), model_id: Some(3134), team_type: Some(1),
+                        current_hp: Some(100), skill_group2: vec![31340121], ..Default::default() },
+                ], ..Default::default() }), ..Default::default()
+            };
+            let pool = TargetPool::from_fight(&fight);
+            let mut managers = BattleManagers::seeded(&fight);
+            let mut hand = vec![
+                CardInfo { uid: Some(10), skill_id: Some(31390121), ..Default::default() },
+                CardInfo { uid: Some(10), skill_id: Some(31390131), ..Default::default() },
+            ];
+            if include_normal {
+                hand.push(CardInfo { uid: Some(11), skill_id: Some(31340121), ..Default::default() });
+            }
+            let count = hand.len();
+            managers.execute_card(CardCommand::Setup(CardSetup { hand, draw_pile: vec![], deck_num: 0 })).unwrap();
+            for _ in 0..count {
+                managers.execute_card(CardCommand::Play(CardPlay {
+                    origin: crate::engine::manager::card::CARD_PLAY_ORIGIN,
+                    hand_index: 0, target_uid: None, chosen_skill_id: None, choice: None, recorded_skill: None,
+                })).unwrap();
+            }
+            let behavior = ParsedBehavior::new(60281, "AddCardRankByEffectTag", vec![4, 2]);
+            let mut random = RoundDeterminism::default();
+            let mut modifiers = SkillModifiers::default();
+            let mut target = TargetContext::default();
+            let ops = Handler::emit_ops(BehaviorOpContext {
+                source_uid: 10, source_team: 1, target_uid: 10, active_skill_id: 31390141,
+                transfer_count: 1, event: None, managers: &managers, pool: &pool,
+                determinism: &mut random, modifiers: &mut modifiers, target: &mut target,
+            }, &behavior).unwrap();
+            if expected == 0 {
+                assert!(ops.is_empty(), "the ultimate must not count as another ordinary card");
+            } else {
+                assert!(matches!(ops.as_slice(),
+                    [RuleOp::Command(BattleCommand::Card(CardCommand::RankUpQueuedCards { upgrades, .. }))]
+                        if upgrades.len() == 1 && upgrades[0].levels == expected));
+            }
+        }
     }
 
     #[test]

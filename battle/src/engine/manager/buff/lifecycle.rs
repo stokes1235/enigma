@@ -128,8 +128,24 @@ impl BuffManager {
             .iter()
             .filter_map(|active| {
                 let definition = active.definition.as_ref()?;
-                if definition.keeps_permanent_instance() {
+                if definition.preserves_action_lifetime() {
                     return None;
+                }
+                // Bkornblume's euphoria marker is `takeAct = 2` (expire when
+                // attacked), rather than the slot-specific 10#... grammar.
+                // Handle this marker narrowly: other takeAct=2 buffs can be
+                // layered and need their own consume-one-layer semantics.
+                if active.buff.buff_id == Some(303020010) {
+                    return (action.is_attack
+                        && (action.target_uid == active.owner_uid
+                            || action.target_uids.contains(&active.owner_uid)))
+                        .then_some(BuffActionExpiry {
+                            owner_uid: active.owner_uid,
+                            source_uid: active.buff.from_uid.unwrap_or(active.owner_uid),
+                            buff_uid: active.buff.uid?,
+                            buff_id: 303020010,
+                            trigger: BuffTakeActionTrigger::OwnerAttackedBySkill,
+                        });
                 }
                 let take_action = definition.take_action()?;
                 if !take_action.skill_slots.contains(&action.skill_slot) {
@@ -203,6 +219,7 @@ impl BuffManager {
         self.act_states.clear();
         self.act_values.clear();
         self.grant_values.clear();
+        self.attr_snapshots.clear();
         self.mode_attributes = rouge2_attributes(fight);
         self.transition_progress.clear();
         let fight_version = fight.version.unwrap_or_default();
@@ -218,6 +235,7 @@ impl BuffManager {
         }
         self.reconcile_transition_progress();
         self.seed_grant_values();
+        self.restore_layer_bonus_params();
         self.seed_rouge2_hp_deltas();
     }
 
@@ -435,8 +453,7 @@ impl BuffManager {
                 let duration = active.buff.duration.unwrap_or_default();
                 let poison_locked = self.has_buff_act_kind(active.owner_uid, crate::engine::skill::buff_act::registry::BuffActKind::LockPoison)
                     && active.definition.as_ref().is_some_and(|definition| definition.features().iter().any(|feature|
-                        matches!(feature.kind, Some(crate::engine::skill::buff_act::registry::BuffActKind::Poison
-                            | crate::engine::skill::buff_act::registry::BuffActKind::PowerfulPoison)) && feature.arguments_supported));
+                        matches!(feature.kind, Some(crate::engine::skill::buff_act::registry::BuffActKind::Poison | crate::engine::skill::buff_act::registry::BuffActKind::PowerfulPoison)) && feature.arguments_supported));
                 (duration > 0
                     && !poison_locked
                     && active
@@ -542,6 +559,8 @@ impl BuffManager {
                 .map(BuffDefinition::effective_type_id)
                 .unwrap_or_else(|| fallback_type_id(&buff));
             self.buffs.push(ActiveBuff {
+                array_owner: None,
+                moxie_field: moxie_field::MoxieField::from_buff(&buff, definition.as_ref()),
                 owner_uid: uid,
                 team_type,
                 type_id,
@@ -582,6 +601,10 @@ impl BuffManager {
         });
     }
 }
+
+#[cfg(test)]
+#[path = "lifecycle/tests.rs"]
+mod tests;
 
 fn rouge2_attributes(fight: &Fight) -> HashMap<i32, i32> {
     #[derive(serde::Deserialize)]
