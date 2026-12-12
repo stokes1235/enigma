@@ -166,10 +166,12 @@ impl BattleRuntime {
     /// Returns the synchronized fight state and most recently committed round for reconnect.
     pub fn reconnect_state(&self) -> (Fight, Option<FightRound>) {
         let mut fight = self.fight.clone();
-        // The opening reply keeps its initial snapshot for playback. Reconnecting
-        // after a lethal opening effect needs the settled snapshot instead.
-        if self.round_state.is_finish && fight.is_finish != Some(true) {
+        // Opening playback needs the pre-effect Fight. A reconnect builds the UI
+        // from the settled snapshot, including nonlethal HP costs and team gauges.
+        if self.round.is_some() || self.round_state.is_finish {
             self.managers.sync_entities(&mut fight);
+        }
+        if self.round_state.is_finish {
             fight.is_finish = Some(true);
         }
         // Field updates are emitted as round effects, but a reconnect starts

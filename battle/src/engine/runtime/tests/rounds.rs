@@ -100,7 +100,7 @@ fn mixed_bloodtithe_tags_create_pool_before_opening_skills_change_its_maximum() 
         ..Default::default()
     };
     let mut runtime = runtime(fight);
-    runtime
+    let opening = runtime
         .start_round()
         .expect("mixed bloodtithe team must enter battle");
     assert!(runtime.managers.buff.has_buff_id(10, 6270501));
@@ -110,7 +110,216 @@ fn mixed_bloodtithe_tags_create_pool_before_opening_skills_change_its_maximum() 
         .gauge
         .get(crate::engine::mechanic::bloodtithe::rule::key(1))
         .expect("bloodtithe gauge must exist");
-    assert!(pool.max.unwrap_or_default() >= 16);
+    // 31200146 pays half of the first ally's HP and adds 16 capacity on
+    // top of the team's 40. Opening playback owns those changes exactly once.
+    assert_eq!(pool.max, Some(56));
+    assert!(pool.current >= 16);
+    let (restored, last_round) = runtime.reconnect_state();
+    assert_eq!(last_round.as_ref(), Some(&opening));
+    let team = restored.attacker.as_ref().unwrap();
+    assert_eq!(team.entitys[0].current_hp, Some(10_000));
+    let blood = team.blood_pool.as_ref().unwrap();
+    assert_eq!((blood.value, blood.max), (Some(pool.current), pool.max));
+    assert!(team.heat_scale.is_none());
+    assert!(restored.defender.as_ref().unwrap().blood_pool.is_none());
+    assert_eq!(runtime.reconnect_state(), (restored, last_round));
+
+    let (original, steps) = runtime.start_state();
+    let original = original.attacker.as_ref().unwrap();
+    assert_eq!(original.entitys[0].current_hp, Some(20_000));
+    assert!(original.blood_pool.is_none());
+    assert_eq!(steps, Some(&opening));
+}
+
+fn joint_boss_battle(
+    ids: [i32; 4],
+    equipment: [i32; 4],
+    destiny: (i32, i32),
+    rules: &[i32],
+) -> crate::Battle {
+    use crate::dungeon::{BattleFighter, BattleRoster, EquipmentBuildInput, HeroBuildInput};
+
+    let tables = crate::test_support::game_data();
+    let catalog = BattleCatalog::new(tables);
+    let roster = BattleRoster {
+        user_id: 1,
+        player_level: 80,
+        fighters: ids
+            .into_iter()
+            .zip(equipment)
+            .enumerate()
+            .map(|(index, (hero_id, equip_id))| {
+                let (destiny_stone, destiny_rank) = if index == 0 { destiny } else { (0, 0) };
+                BattleFighter {
+                    hero: HeroBuildInput {
+                        uid: 10 + index as i64,
+                        user_id: 1,
+                        hero_id,
+                        skin: hero_id * 100 + 1,
+                        level: 180,
+                        rank: 4,
+                        ex_skill_level: 5,
+                        destiny_stone,
+                        destiny_rank,
+                        ..Default::default()
+                    },
+                    equips: (equip_id != 0)
+                        .then_some(EquipmentBuildInput {
+                            uid: 100 + index as i64,
+                            equip_id,
+                            level: 60,
+                            break_level: 2,
+                            refine_level: 5,
+                        })
+                        .into_iter()
+                        .collect(),
+                }
+            })
+            .collect(),
+        ..Default::default()
+    };
+    let group = sonettobuf::FightGroup {
+        hero_list: roster.fighters.iter().map(|f| f.hero.uid).collect(),
+        ..Default::default()
+    };
+    let mut built = crate::dungeon::build_fight(
+        catalog,
+        &roster,
+        13500427,
+        120395301,
+        &group,
+        Default::default(),
+        None,
+    )
+    .unwrap();
+    built.apply_attacker_rules(tables, rules).unwrap();
+    crate::Battle::start(catalog, built, 42).unwrap()
+}
+
+#[test]
+fn reconnect_restores_bloodtithe_and_joint_boss_hp_after_a_played_card() {
+    use crate::engine::{
+        manager::card::{CardCommand, pool::card_for},
+        mechanic::bloodtithe,
+    };
+    let mut battle = joint_boss_battle(
+        [3120, 3126, 3146, 3109],
+        [1548, 1541, 1568, 1556],
+        (312001, 3),
+        &[120390123, 120390137, 120390148, 120390170],
+    );
+    let (opening, _) = battle.reconnect_state();
+    let boss_uid = opening.defender.unwrap().entitys[0].uid.unwrap();
+    let team = opening.attacker.unwrap();
+    let initial = team.blood_pool.unwrap();
+    assert!(initial.value.unwrap() > 0);
+    assert!(initial.max.unwrap() >= 32);
+    let hero = team.entitys.iter().find(|e| e.uid == Some(10)).unwrap();
+    for passive in [31201145, 31200146, 31201149, 434815, 120390148] {
+        assert!(hero.passive_skill.contains(&passive));
+    }
+
+    // Fix the card draw, keeping the configured HP cost, damage and enemy response.
+    assert_eq!(hero.skill_group1[0], 31202114);
+    let card = card_for(hero, Some(31202114)).unwrap();
+    let runtime = battle.runtime_mut();
+    runtime
+        .managers
+        .execute_card(CardCommand::Setup(CardSetup {
+            hand: vec![card],
+            draw_pile: vec![],
+            deck_num: 0,
+        }))
+        .unwrap();
+    let round = runtime
+        .advance_round(BeginRoundRequest {
+            opers: vec![BeginRoundOper {
+                oper_type: Some(2),
+                param1: Some(1),
+                to_id: Some(boss_uid),
+                ..Default::default()
+            }],
+            ..Default::default()
+        })
+        .unwrap();
+    let (fight, last_round) = runtime.reconnect_state();
+    assert_eq!(last_round, Some(round));
+    let blood = fight.attacker.unwrap().blood_pool.unwrap();
+    let gauge = runtime
+        .managers
+        .gauge
+        .get(bloodtithe::rule::key(1))
+        .unwrap();
+    assert_ne!(blood, initial);
+    assert_eq!((blood.value, blood.max), (Some(gauge.current), gauge.max));
+
+    let defender = fight.defender.unwrap();
+    assert!(defender.blood_pool.is_none());
+    let boss = defender
+        .entitys
+        .iter()
+        .find(|e| e.uid == Some(boss_uid))
+        .unwrap();
+    // 1#100000 is a UI segment size. Reconnecting needs the full HP totals.
+    let remaining = runtime.managers.hp.current(boss_uid);
+    assert!((1..200_000_000).contains(&remaining));
+    assert_eq!(boss.current_hp, Some(remaining));
+    assert_eq!(boss.attr.as_ref().unwrap().hp, Some(200_000_000));
+    assert_eq!(runtime.activity_score(), 200_000_000 - remaining);
+}
+
+#[test]
+fn joint_boss_finishes_on_the_last_real_hp_and_caps_overkill_score() {
+    use crate::engine::manager::card::{CardCommand, pool::card_for};
+    let mut battle = joint_boss_battle(
+        [3120, 3126, 3146, 3109],
+        [1548, 1541, 1568, 1556],
+        (312001, 3),
+        &[120390123, 120390137, 120390148, 120390170],
+    );
+    let (fight, _) = battle.reconnect_state();
+    let boss = fight.defender.unwrap().entitys[0].uid.unwrap();
+    let card = card_for(&fight.attacker.unwrap().entitys[0], Some(31202114)).unwrap();
+    let runtime = battle.runtime_mut();
+    // Start just before the killing blow, with HP and the score in balance.
+    let dealt = 199_999_999;
+    runtime.managers.hp.lose(boss, dealt, 0).unwrap();
+    runtime.managers.indicator.record_damage(boss, dealt).unwrap();
+    assert_eq!(runtime.managers.hp.current(boss), 1);
+    assert!(!runtime.is_finished());
+    runtime.managers.execute_card(CardCommand::Setup(CardSetup {
+        hand: vec![card],
+        draw_pile: vec![],
+        deck_num: 0,
+    })).unwrap();
+    let round = runtime.advance_round(BeginRoundRequest {
+        opers: vec![BeginRoundOper {
+            oper_type: Some(2),
+            param1: Some(1),
+            to_id: Some(boss),
+            ..Default::default()
+        }],
+        ..Default::default()
+    }).unwrap();
+    assert_eq!(runtime.managers.hp.current(boss), 0);
+    assert_eq!(runtime.activity_score(), 200_000_000);
+    assert_eq!(round.is_finish, Some(true));
+    assert_eq!(runtime.outcome(), crate::BattleOutcome::Victory);
+}
+
+#[test]
+fn joint_boss_bloodtithe_opening_respects_lingering_glow_exclusion_on_reconnect() {
+    for (ids, glow) in [
+        ([3120, 3051, 3109, 3127], true),
+        ([3120, 3088, 3051, 3109], false),
+    ] {
+        let battle = joint_boss_battle(ids, [0; 4], (0, 0), &[120390148]);
+        let team = battle.reconnect_state().0.attacker.unwrap();
+        assert_eq!(team.heat_scale.is_some(), glow);
+        assert_eq!(team.blood_pool.is_some(), !glow);
+        let hero = team.entitys.iter().find(|e| e.uid == Some(10)).unwrap();
+        assert!(hero.current_hp.unwrap() < hero.attr.as_ref().unwrap().hp.unwrap());
+    }
 }
 
 #[test]

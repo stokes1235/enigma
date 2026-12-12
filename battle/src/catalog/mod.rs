@@ -1169,11 +1169,14 @@ impl BattleCatalog {
     }
 
     pub(crate) fn global() -> Self {
-        Self::new(config::configs::get())
+        // The global GameDB is immutable. Skill lookups during a round must
+        // not scan the buff-act table to rediscover its emitter every time.
+        static CATALOG: OnceLock<BattleCatalog> = OnceLock::new();
+        *CATALOG.get_or_init(|| Self::new(config::configs::get()))
     }
 
     pub(crate) fn try_global() -> Option<Self> {
-        config::try_get().map(Self::new)
+        config::try_get().map(|_| Self::global())
     }
 }
 

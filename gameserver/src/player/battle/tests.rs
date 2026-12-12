@@ -229,6 +229,17 @@ fn active_fight_reconnects_from_its_committed_checkpoint() {
 
                     let active = state.active_snapshot().unwrap();
                     let expected = active.reconnect_reply();
+                    let last = active.runtime.reconnect_state().1.unwrap();
+                    let metadata = expected.last_round.as_ref().unwrap();
+                    assert!(!last.fight_step.is_empty() || !last.next_round_begin_step.is_empty());
+                    assert!(metadata.fight_step.is_empty());
+                    assert!(metadata.next_round_begin_step.is_empty());
+                    assert!(metadata.fight_step_bytes.is_none());
+                    assert_eq!(metadata.total_step, Some(0));
+                    assert_eq!(metadata.cur_round, last.cur_round);
+                    assert_eq!(metadata.ai_use_cards, last.ai_use_cards);
+                    assert_eq!(active.runtime.reconnect_state().1, Some(last));
+                    assert_eq!(state.reconnect_cards().unwrap().card_group, active.card_info_push().card_group);
                     let expected_start = active.start_reply();
                     let expected_cards = active.card_info_push();
                     let expected_records = active.oper_records();

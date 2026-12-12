@@ -240,12 +240,9 @@ fn route_shared_pool_change(
     command: GaugeCommand,
 ) -> Vec<RuleOp> {
     match command.key.kind {
-        GaugeKind::Bloodtithe
-            if matches!(command.operation, GaugeOperation::ChangeValue { .. })
-                && managers.gauge.get(command.key).is_none() =>
-        {
-            Vec::new()
-        }
+        // Lingering Glow can suppress Bloodtithe at setup. Both the capacity
+        // and the value changes then have no destination (e.g. skill 31200146).
+        GaugeKind::Bloodtithe if managers.gauge.get(command.key).is_none() => Vec::new(),
         GaugeKind::Bloodtithe => {
             crate::engine::mechanic::bloodtithe::rule::value_change_rule_ops(command)
         }

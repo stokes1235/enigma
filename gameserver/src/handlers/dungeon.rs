@@ -476,7 +476,11 @@ pub async fn on_reconnect_fight(
         ctx.notify(CmdId::Get128InfosCmd, info).await?;
     }
     ctx.send_reply(CmdId::ReconnectFightCmd, reply, 0, req.up_tag)
-        .await
+        .await?;
+    if let Some(cards) = ctx.player()?.battle.reconnect_cards() {
+        ctx.notify(CmdId::CardInfoPushCmd, cards).await?;
+    }
+    Ok(())
 }
 
 async fn send_active_battle_start(ctx: &mut ConnectionContext, up_tag: u8) -> Result<(), AppError> {
@@ -564,11 +568,22 @@ pub async fn on_instruction_dungeon_final_reward(
     .await
 }
 
+struct RoundTimings {
+    queue_ms: u64,
+    input_ms: u64,
+    simulation_ms: u64,
+    replay_ms: u64,
+    compression_ms: u64,
+    calculation_ms: u64,
+}
+
 pub async fn on_begin_round(
     ctx: &mut ConnectionContext,
     req: ClientPacket,
 ) -> Result<(), AppError> {
-    let started = std::time::Instant::now();
+    use std::time::Instant;
+
+    let started = Instant::now();
     let player_id = ctx.player()?.id;
     let request = BeginRoundRequest::decode(&req.data[..])?;
     let active = ctx
@@ -579,13 +594,32 @@ pub async fn on_begin_round(
     let snapshot_ms = started.elapsed().as_millis() as u64;
     let episode_id = active.episode_id;
     let round = active.current_round();
-    let attempt_id = capture::round_input(&active, &request);
-    let calculation_started = std::time::Instant::now();
-    let (active, reply) = active.advance_round_candidate(request)?;
-    let replay_record = capture::round_result(&active, attempt_id, round, reply.round.as_ref());
-    let reply = compress_round_steps(reply)?;
-    let calculation_ms = calculation_started.elapsed().as_millis() as u64;
-    let commit_started = std::time::Instant::now();
+    let queued = Instant::now();
+    // Work on the snapshot only. This session still awaits the same command
+    // before publishing its result or dispatching another battle operation.
+    let (active, reply, replay_record, timings) = tokio::task::spawn_blocking(move || {
+        let input = Instant::now();
+        let attempt_id = capture::round_input(&active, &request);
+        let simulation = Instant::now();
+        let (active, reply) = active.advance_round_candidate(request)?;
+        let replay = Instant::now();
+        let record = capture::round_result(&active, attempt_id, round, reply.round.as_ref());
+        let compression = Instant::now();
+        let reply = compress_round_steps(reply)?;
+        let finished = Instant::now();
+        let timings = RoundTimings {
+            queue_ms: input.duration_since(queued).as_millis() as u64,
+            input_ms: simulation.duration_since(input).as_millis() as u64,
+            simulation_ms: replay.duration_since(simulation).as_millis() as u64,
+            replay_ms: compression.duration_since(replay).as_millis() as u64,
+            compression_ms: finished.duration_since(compression).as_millis() as u64,
+            calculation_ms: finished.duration_since(simulation).as_millis() as u64,
+        };
+        Ok::<_, AppError>((active, reply, record, timings))
+    })
+    .await
+    .map_err(|error| AppError::Custom(format!("Battle round worker failed: {error}")))??;
+    let commit_started = Instant::now();
     let pool = ctx.state.db;
     ctx.player_mut()?
         .battle
@@ -598,8 +632,20 @@ pub async fn on_begin_round(
         round,
         finished = reply.round.as_ref().and_then(|value| value.is_finish),
         snapshot_ms,
-        calculation_ms,
+        queue_ms = timings.queue_ms,
+        input_ms = timings.input_ms,
+        simulation_ms = timings.simulation_ms,
+        replay_ms = timings.replay_ms,
+        compression_ms = timings.compression_ms,
+        calculation_ms = timings.calculation_ms,
         commit_ms = commit_started.elapsed().as_millis() as u64,
+        elapsed_ms = started.elapsed().as_millis() as u64,
+        step_count = reply.round.as_ref().and_then(|value| value.total_step),
+        compressed_bytes = reply
+            .round
+            .as_ref()
+            .and_then(|value| value.fight_step_bytes.as_ref())
+            .map(Vec::len),
         "Battle round processing time"
     );
 

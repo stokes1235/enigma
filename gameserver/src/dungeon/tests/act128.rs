@@ -676,12 +676,23 @@ async fn featured_reconnect_then_end_returns_the_score_and_acknowledges_a_retry(
     else {
         panic!("missing fight state")
     };
-    let team = ReconnectFightReply::decode(&*body)
-        .unwrap()
-        .fight
-        .unwrap()
-        .attacker
-        .unwrap();
+    let reply = ReconnectFightReply::decode(&*body).unwrap();
+    if let Some(round) = reply.last_round {
+        assert!(round.fight_step.is_empty());
+        assert!(round.next_round_begin_step.is_empty());
+        assert!(round.fight_step_bytes.is_none());
+    }
+    let CommandPacket::Push {
+        cmd_id: CmdId::CardInfoPushCmd,
+        body,
+        ..
+    } = packets.try_recv().unwrap()
+    else {
+        panic!("missing current cards on reconnect")
+    };
+    let cards = sonettobuf::CardInfoPush::decode(&*body).unwrap();
+    assert_eq!(cards.deal_card_group, cards.card_group);
+    let team = reply.fight.unwrap().attacker.unwrap();
     assert_eq!(
         team.indicators
             .iter()

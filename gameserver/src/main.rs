@@ -27,7 +27,7 @@ async fn main() -> anyhow::Result<()> {
 
     info!(
         executable = ?std::env::current_exe().ok(),
-        "Build: 3.9-handoff-weekwalk-battle-muip-20261213"
+        "Build: 3.9-handoff-mane-reconnect-20261213"
     );
 
     let cfg = load_config()?;

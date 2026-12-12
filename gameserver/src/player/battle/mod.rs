@@ -156,6 +156,14 @@ impl BattleState {
             .unwrap_or_default()
     }
 
+    pub fn reconnect_cards(&self) -> Option<CardInfoPush> {
+        let active = self.active.as_ref()?;
+        let mut cards = active.card_info_push();
+        // Opening deal cards can predate several plays and cloth operations.
+        cards.deal_card_group.clone_from(&cards.card_group);
+        Some(cards)
+    }
+
     pub fn replay_episode_id(&self) -> Result<i32, AppError> {
         self.active
             .as_ref()
@@ -703,6 +711,17 @@ impl ActiveBattle {
 
     pub fn reconnect_reply(&self) -> ReconnectFightReply {
         let (mut fight, last_round) = self.runtime.reconnect_state();
+        // Fight already contains the committed HP, statuses and indicators.
+        // The client plays both step lists on reconnect. Replaying the last
+        // turn here applies its score and damage twice. Keep planning state.
+        let last_round = last_round.map(|mut round| {
+            round.fight_step.clear();
+            round.next_round_begin_step.clear();
+            round.fight_step_bytes = None;
+            round.total_step = Some(0);
+            round.use_card_list.clear();
+            round
+        });
         fight.is_record = self.is_replay;
         let data = self
             .act229_context

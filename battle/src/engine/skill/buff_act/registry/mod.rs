@@ -2501,7 +2501,19 @@ pub fn destination_for_feature(
 /// Exact buff-act support and execution gateway.
 /// `effectTime` selects an event lane but never substitutes for this key.
 pub fn find(opcode: i32, type_name: &str) -> Option<&'static BuffActDefinition> {
-    definitions().find(|definition| definition.key.matches(opcode, type_name))
+    // Called for every active feature and event, including each hit in a
+    // multi-hit attack. Keep the exact name check even for a known opcode.
+    type Index = std::collections::HashMap<i32, Vec<&'static BuffActDefinition>>;
+    static BY_OPCODE: std::sync::LazyLock<Index> = std::sync::LazyLock::new(|| {
+        let mut index = Index::new();
+        for definition in definitions() {
+            index.entry(definition.key.opcode).or_default().push(definition);
+        }
+        index
+    });
+    BY_OPCODE.get(&opcode)?.iter().copied().find(|definition| {
+        definition.key.matches(opcode, type_name)
+    })
 }
 
 pub fn kind(opcode: i32, type_name: &str) -> Option<BuffActKind> {

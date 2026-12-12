@@ -1,4 +1,5 @@
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use sonettobuf::{BuffInfo, Fight, FightEntityInfo, FightTeam};
 
@@ -62,7 +63,7 @@ pub struct TargetEntity {
     pub destiny_stone: i32,
     pub destiny_rank: i32,
     pub battle_tags: Vec<i32>,
-    buffs: Vec<TargetBuff>,
+    buffs: Arc<[TargetBuff]>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -71,9 +72,10 @@ struct TargetBuff {
     type_id: i32,
     status: Option<crate::engine::manager::buff::BuffStatus>,
     source_uid: i64,
-    features: Vec<String>,
-    act_kinds: Vec<crate::engine::skill::buff_act::registry::BuffActKind>,
-    monster_labels: Vec<i32>,
+    #[cfg(test)]
+    features: Arc<[String]>,
+    act_kinds: Arc<[crate::engine::skill::buff_act::registry::BuffActKind]>,
+    monster_labels: Arc<[i32]>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -298,15 +300,27 @@ impl TargetPool {
         managers: &BattleManagers,
         included_uid: Option<i64>,
     ) -> Self {
-        let mut pool = self.clone();
+        // The main lines are rebuilt below. Copy only roster data that is
+        // still relevant after live HP, identity and buff projection.
+        let mut pool = Self {
+            catalog_data: self.catalog_data,
+            attacker_all: self.attacker_all.clone(),
+            defender_all: self.defender_all.clone(),
+            boss_model_ids: self.boss_model_ids.clone(),
+            assist_bosses: self.assist_bosses.clone(),
+            assist_boss_skills: self.assist_boss_skills.clone(),
+            reserve_uids: self.reserve_uids.clone(),
+            virtual_entities: self.virtual_entities.clone(),
+            teams: self.teams.clone(),
+            ..Self::default()
+        };
         let catalog = pool.catalog();
         for entities in [&mut pool.attacker_all, &mut pool.defender_all] {
             entities.retain_mut(|entity| {
                 if let Some(identity) =
                     managers
                         .entity
-                        .snapshot(entity.uid)
-                        .as_ref()
+                        .identity(entity.uid)
                         .and_then(|entity| {
                             TargetEntity::from_fight_entity_with_catalog(catalog, entity)
                         })
@@ -329,8 +343,7 @@ impl TargetPool {
         for entity in &mut pool.virtual_entities {
             if let Some(identity) = managers
                 .entity
-                .snapshot(entity.uid)
-                .as_ref()
+                .identity(entity.uid)
                 .and_then(|entity| TargetEntity::from_fight_entity_with_catalog(catalog, entity))
             {
                 *entity = identity;
@@ -358,7 +371,7 @@ impl TargetPool {
                 if current_hp <= 0 && included_uid != Some(uid) {
                     return None;
                 }
-                let mut entity = managers.entity.snapshot(uid).as_ref().and_then(|entity| {
+                let mut entity = managers.entity.identity(uid).and_then(|entity| {
                     TargetEntity::from_fight_entity_with_catalog(catalog, entity)
                 })?;
                 entity.current_hp = current_hp;
@@ -794,7 +807,8 @@ impl TargetBuff {
                 type_id: catalog.buff_type_id(id),
                 status: catalog.buff_status(id),
                 source_uid: 0,
-                features: features.clone(),
+                #[cfg(test)]
+                features: features.clone().into(),
                 act_kinds: features
                     .iter()
                     .filter_map(|feature| {

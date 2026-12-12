@@ -1830,11 +1830,18 @@ impl BattleManagers {
         self.fight_progress.sync_fight(fight);
         self.fight_task.sync_fight(fight);
         let features = self.buff.active_features(&self.hp);
-        if let Some(attacker) = fight.attacker.as_mut() {
-            attacker.heat_scale = self.heat_scale_snapshot(1, &features);
-        }
-        if let Some(defender) = fight.defender.as_mut() {
-            defender.heat_scale = self.heat_scale_snapshot(2, &features);
+        for (side, team) in [(1, fight.attacker.as_mut()), (2, fight.defender.as_mut())] {
+            let Some(team) = team else { continue };
+            // These gauges share change effects, but the client creates separate
+            // views from the presence of each field, even for an empty pool.
+            team.blood_pool = self
+                .gauge
+                .get(crate::engine::mechanic::bloodtithe::rule::key(side))
+                .map(|state| sonettobuf::FightBloodPool {
+                    value: Some(state.current),
+                    max: state.max,
+                });
+            team.heat_scale = self.heat_scale_snapshot(side, &features);
         }
     }
 

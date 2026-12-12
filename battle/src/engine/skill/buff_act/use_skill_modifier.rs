@@ -51,7 +51,10 @@ pub fn loss_rule_ops(
     {
         return Some(Vec::new());
     }
-    let amount = managers.hp.current(subscriber.owner_uid).max(0) * *rate / 1000;
+    let amount = crate::engine::damage::formula::scale_permille(
+        managers.hp.current(subscriber.owner_uid),
+        *rate,
+    );
     if amount <= 0 {
         return Some(Vec::new());
     }
@@ -192,6 +195,24 @@ mod tests {
             card_enchants: Vec::new(),
             buff_additions: Vec::new(),
         })
+    }
+
+    #[test]
+    fn active_hp_cost_scales_large_health_before_narrowing() {
+        let mut managers = managers();
+        managers.hp.register(&FightEntityInfo {
+            uid: Some(10),
+            current_hp: Some(200_000_000),
+            ..Default::default()
+        });
+        let ops = loss_rule_ops(&managers, &subscriber(), &event(SkillExecutionMode::Active))
+            .unwrap();
+        assert!(matches!(
+            ops.as_slice(),
+            [RuleOp::Command(BattleCommand::Hp(HpCommand::Lose(
+                HpLoss { amount: 10_000_000, .. }
+            )))]
+        ));
     }
 
     #[test]

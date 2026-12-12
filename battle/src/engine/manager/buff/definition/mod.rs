@@ -148,6 +148,9 @@ impl BuffDefinition {
     }
 
     pub(super) fn configured(game: &config::GameDB, buff_id: i32) -> Option<Self> {
+        if config::try_get().is_some_and(|global| std::ptr::eq(global, game)) {
+            return Self::get(buff_id);
+        }
         game.skill_buff
             .get(buff_id)
             .map(|row| Self::from_row(game, row))

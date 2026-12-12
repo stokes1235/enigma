@@ -117,7 +117,7 @@ fn project_frame(
     redeal_layout: RedealWireLayout,
     change_round_layout: ChangeRoundWireLayout,
 ) -> Result<Option<FightStep>, ProjectionError> {
-    let effects = project_frame_items(
+    let mut effects = project_frame_items(
         &frame.items,
         writes_reduce_hp,
         hurt_info_layout,
@@ -125,6 +125,9 @@ fn project_frame(
         redeal_layout,
         change_round_layout,
     )?;
+    if matches!(hurt_info_layout, HurtInfoWireLayout::Version7) {
+        pair_nautika_hits(&mut effects);
+    }
     if effects.is_empty()
         && !frame.items.iter().any(|item| {
             matches!(
@@ -297,6 +300,36 @@ fn project_child(
         change_round_layout,
     )?
     .map(EffectPacket::from_fight_step))
+}
+
+// The 341/342 effects animate the hit, including its critical flag in effectNum1.
+// The client pairs them only with subsequent DAMAGE/SHIELD records, never CRIT.
+// Keep the real hurt data (including its critical result) for HP and statistics.
+fn pair_nautika_hits(effects: &mut [ActEffect]) {
+    use sonettobuf::effect_type_enum::EffectType;
+
+    let mut pending = std::collections::HashMap::new();
+    for effect in effects {
+        let key = (effect.target_id, effect.config_effect);
+        match effect.effect_type {
+            Some(t) if t == EffectType::Nuodikarandomattack as i32
+                || t == EffectType::Nuodikateamattack as i32 =>
+            {
+                *pending.entry(key).or_insert(0usize) += 1;
+            }
+            Some(t) if (t == EffectType::Crit as i32 || t == EffectType::Damage as i32)
+                && effect.hurt_info.is_some() =>
+            {
+                if let Some(n) = pending.get_mut(&key)
+                    && *n > 0
+                {
+                    *n -= 1;
+                    effect.effect_type = Some(EffectType::Damage as i32);
+                }
+            }
+            _ => {}
+        }
+    }
 }
 
 fn normalize_framed_step(effect: ActEffect) -> FightStep {

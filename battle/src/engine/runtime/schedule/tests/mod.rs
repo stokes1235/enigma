@@ -42,6 +42,7 @@ mod kaalaa;
 mod lake_and_reed;
 mod loggerhead_balloon_eagle;
 mod marcus_experience;
+mod nautika;
 mod nora;
 mod synchronization;
 mod windsong;

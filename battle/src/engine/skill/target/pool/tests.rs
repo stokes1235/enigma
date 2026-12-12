@@ -21,7 +21,7 @@ fn target_buff_metadata_uses_configured_type_and_exact_feature_identities() {
     );
     assert_eq!(buff.source_uid, 42);
     assert_eq!(
-        buff.features,
+        buff.features.as_ref(),
         ["1037#104#0#2#-10#50", "1038#31320111#1#2#1", "720#3132#0",]
     );
     assert!(

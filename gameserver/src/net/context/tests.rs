@@ -43,7 +43,8 @@ async fn replacement_login_waits_for_active_battle_handoff_before_reconnect() {
     let replacement = tokio::spawn(async move {
         attempting_login.send(()).unwrap();
         let session_lock = app.lock_session(7).await;
-        let (outbound, packets) = mpsc::channel(1);
+        // This test drains the reconnect reply and hand push after dispatch.
+        let (outbound, packets) = mpsc::channel(2);
         let mut ctx = ConnectionContext::new(outbound, app);
         ctx.load_player(7).await.unwrap();
         ctx.register_with_session_lock(session_lock);
@@ -97,4 +98,8 @@ async fn replacement_login_waits_for_active_battle_handoff_before_reconnect() {
         CommandPacket::Push { .. } => panic!("expected reconnect reply"),
     };
     assert_eq!(actual, expected);
+    assert!(matches!(
+        packets.try_recv(),
+        Ok(CommandPacket::Push { cmd_id: CmdId::CardInfoPushCmd, .. })
+    ));
 }
