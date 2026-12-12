@@ -3,7 +3,10 @@ use sonettobuf::{CardInfo, FightEntityInfo};
 use crate::engine::skill::rule::{DefinitionKey, RuleDomain};
 use crate::engine::{event::payload::BattleEvent, skill::rule::CommandOrigin};
 
-use super::{CardChange, CardManager, CardPlayChoice, EnchantedType, PlayedCard};
+use super::{
+    CardChange, CardManager, CardPlayChoice, CardPrepareAiSkill, EnchantedType, PlayedCard,
+    PreparedAiSkill, SovereignEnhancement,
+};
 
 pub const CARD_PLAY_ORIGIN: CommandOrigin = CommandOrigin {
     domain: RuleDomain::Lifecycle,
@@ -26,8 +29,14 @@ pub struct CardSetup {
 pub enum TemporaryCardKind {
     GenericSkill,
     ConfiguredSkill,
+    PrecastSkill,
     ConfiguredSkill3,
     HeroSkill,
+    /// 3.9 Rouge catalyst adds an owner-attributed temporary normal card.
+    CatalystMasterSkill,
+    /// Same captured card and packet shape, but distinct unverified AP cost.
+    CatalystSyntonySkill,
+    SupportSkill,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -47,6 +56,42 @@ pub struct CardAddGenerated {
     pub target_uid: i64,
     pub skill_id: i32,
     pub hero_id: Option<i32>,
+    pub team_type: i32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CardAddHedone {
+    pub origin: CommandOrigin,
+    pub owner_uid: i64,
+    pub skill_id: i32,
+    pub hero_id: i32,
+    pub team_type: i32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CardInsertSovereign {
+    pub origin: CommandOrigin,
+    pub target_uid: i64,
+    pub skill_id: i32,
+    pub hero_id: i32,
+    pub max_position: usize,
+    pub team_type: i32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CardInitialSovereignBoost {
+    pub origin: CommandOrigin,
+    pub owner_uid: i64,
+    pub index: usize,
+    pub distance: usize,
+    pub team_type: i32,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct SovereignBoostChange {
+    pub from_index: usize,
+    pub to_index: usize,
+    pub card: CardInfo,
     pub team_type: i32,
 }
 
@@ -125,7 +170,7 @@ pub struct CardPersistTemporary {
 pub struct CardEnergyAllocation {
     pub origin: CommandOrigin,
     pub energies: Vec<i32>,
-    pub max_energy: i32,
+    pub limit: i32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -169,12 +214,6 @@ pub struct CardDraw {
     pub count: usize,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct CardPublishState {
-    pub origin: CommandOrigin,
-    pub team_type: i32,
-}
-
 #[derive(Debug, Clone, PartialEq)]
 pub struct CardOpeningDraw {
     pub origin: CommandOrigin,
@@ -186,8 +225,17 @@ pub struct CardOpeningDraw {
 pub struct CardRefillOne {
     pub origin: CommandOrigin,
     pub card: CardInfo,
+    pub replacement: Option<CardInfo>,
+    pub stage: CardRefillStage,
     pub consume_draw_pile: bool,
     pub consume_deck: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CardRefillStage {
+    Opening,
+    AfterActions,
+    RoundStart,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -357,6 +405,15 @@ pub enum CardConsumptionKind {
     #[default]
     Generic,
     PaperCircle,
+    Hedone,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CardUnlockHedone {
+    pub origin: CommandOrigin,
+    pub owner_uid: i64,
+    pub skill_id: i32,
+    pub team_type: i32,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -364,6 +421,7 @@ pub enum CardConsumptionKind {
 pub enum CardCommand {
     Setup(CardSetup),
     PreserveRefillFloor,
+    PreserveDeckCount,
     ConsumeForEffect(CardConsumeForEffect),
     Move {
         origin: CommandOrigin,
@@ -376,12 +434,29 @@ pub enum CardCommand {
         card_index: usize,
     },
     AddGenerated(CardAddGenerated),
+    AddHedone(CardAddHedone),
+    InsertSovereign(CardInsertSovereign),
+    InitialSovereignBoost(CardInitialSovereignBoost),
+    UnlockSovereign {
+        origin: CommandOrigin,
+        owner_uid: i64,
+        team_type: i32,
+    },
+    UnlockHedone(CardUnlockHedone),
+    ChargeSovereign {
+        origin: CommandOrigin,
+        owner_uid: i64,
+        kind: SovereignEnhancement,
+        team_type: i32,
+    },
     AddUniversal(CardAddUniversal),
     RedealKeepRanks {
         origin: CommandOrigin,
     },
     ApplyRedealKeepRanks(CardRedealKeepRanks),
     AddTemporary(CardAddTemporary),
+    AddSupportUltimate(CardAddPrecast),
+    AddRougeSpecial(CardAddPrecast),
     AddCrystal(CardAddCrystal),
     AddPrecast(CardAddPrecast),
     AddSelectedPrecast(CardAddPrecast),
@@ -393,7 +468,6 @@ pub enum CardCommand {
         origin: CommandOrigin,
     },
     Play(CardPlay),
-    PublishState(CardPublishState),
     Draw(CardDraw),
     DealOpening(CardOpeningDraw),
     RecycleDrawPile {
@@ -403,6 +477,7 @@ pub enum CardCommand {
     RefillOne(CardRefillOne),
     SetUltimateAvailability(CardSetUltimateAvailability),
     RefreshAiQueue(CardRefreshAiQueue),
+    PrepareAiSkill(CardPrepareAiSkill),
     SetAiQueue(CardSetAiQueue),
     SetTeamCards(CardSetTeamCards),
     RemoveOwner(CardRemoveOwner),
@@ -432,7 +507,7 @@ pub enum CardCommand {
         upgrades: Vec<QueuedCardRankUp>,
         rewritten: bool,
     },
-    ChangeAroundQueuedRanks {
+    ChangeQueuedRanks {
         origin: CommandOrigin,
         changes: Vec<QueuedCardRankChange>,
     },
@@ -442,6 +517,12 @@ pub enum CardCommand {
         team: i32,
         emitter_uid: i64,
         include_device_action: bool,
+    },
+    CompleteActionPhase {
+        origin: CommandOrigin,
+    },
+    BeginPostActionRefill {
+        origin: CommandOrigin,
     },
     ResolvePlayedRanks {
         origin: CommandOrigin,
@@ -459,6 +540,72 @@ pub enum CardCommand {
 }
 
 impl CardCommand {
+    pub(super) fn diagnostic_name(&self) -> &'static str {
+        match self {
+            Self::Setup(..) => "Setup",
+            Self::PreserveRefillFloor => "PreserveRefillFloor",
+            Self::PreserveDeckCount => "PreserveDeckCount",
+            Self::ConsumeForEffect(..) => "ConsumeForEffect",
+            Self::Move { .. } => "Move",
+            Self::UseUniversal(..) => "UseUniversal",
+            Self::Dissolve { .. } => "Dissolve",
+            Self::AddGenerated(..) => "AddGenerated",
+            Self::AddHedone(..) => "AddHedone",
+            Self::InsertSovereign(..) => "InsertSovereign",
+            Self::InitialSovereignBoost(..) => "InitialSovereignBoost",
+            Self::UnlockSovereign { .. } => "UnlockSovereign",
+            Self::UnlockHedone(..) => "UnlockHedone",
+            Self::ChargeSovereign { .. } => "ChargeSovereign",
+            Self::AddUniversal(..) => "AddUniversal",
+            Self::RedealKeepRanks { .. } => "RedealKeepRanks",
+            Self::ApplyRedealKeepRanks(..) => "ApplyRedealKeepRanks",
+            Self::AddTemporary(..) => "AddTemporary",
+            Self::AddCrystal(..) => "AddCrystal",
+            Self::AddPrecast(..) => "AddPrecast",
+            Self::AddSelectedPrecast(..) => "AddSelectedPrecast",
+            Self::AddSupportUltimate(..) => "AddSupportUltimate",
+            Self::AddRougeSpecial(..) => "AddRougeSpecial",
+            Self::ChangeToTemporary(..) => "ChangeToTemporary",
+            Self::EnchantHand(..) => "EnchantHand",
+            Self::MarkTemporary(..) => "MarkTemporary",
+            Self::PersistTemporary(..) => "PersistTemporary",
+            Self::ExpireTemporary { .. } => "ExpireTemporary",
+            Self::Play(..) => "Play",
+            Self::Draw(..) => "Draw",
+            Self::DealOpening(..) => "DealOpening",
+            Self::RecycleDrawPile { .. } => "RecycleDrawPile",
+            Self::RefillOne(..) => "RefillOne",
+            Self::SetUltimateAvailability(..) => "SetUltimateAvailability",
+            Self::RefreshAiQueue(..) => "RefreshAiQueue",
+            Self::PrepareAiSkill(..) => "PrepareAiSkill",
+            Self::SetAiQueue(..) => "SetAiQueue",
+            Self::SetTeamCards(..) => "SetTeamCards",
+            Self::RemoveOwner(..) => "RemoveOwner",
+            Self::InvalidateAiOwner(..) => "InvalidateAiOwner",
+            Self::ReplaceOwnerSkills(..) => "ReplaceOwnerSkills",
+            Self::InvalidatePlayed(..) => "InvalidatePlayed",
+            Self::ComposeAdjacent { .. } => "ComposeAdjacent",
+            Self::AllocateEnergy(..) => "AllocateEnergy",
+            Self::ChangeBasicEnergy(..) => "ChangeBasicEnergy",
+            Self::ClearEnergy { .. } => "ClearEnergy",
+            Self::ChangeHandLimit(..) => "ChangeHandLimit",
+            Self::ClearHandLimit { .. } => "ClearHandLimit",
+            Self::RankUpQueued { .. } => "RankUpQueued",
+            Self::RankUpQueuedCards { .. } => "RankUpQueuedCards",
+            Self::ChangeQueuedRanks { .. } => "ChangeQueuedRanks",
+            Self::RankUpHand(..) => "RankUpHand",
+            Self::RankUpDeckRange(..) => "RankUpDeckRange",
+            Self::CommitActionQueue { .. } => "CommitActionQueue",
+            Self::CompleteActionPhase { .. } => "CompleteActionPhase",
+            Self::BeginPostActionRefill { .. } => "BeginPostActionRefill",
+            Self::ResolvePlayedRanks { .. } => "ResolvePlayedRanks",
+            Self::RecordCastChannel(..) => "RecordCastChannel",
+            Self::ResolveCastChannel { .. } => "ResolveCastChannel",
+            Self::RemoveCastChannel { .. } => "RemoveCastChannel",
+            Self::QueueUseCard(..) => "QueueUseCard",
+        }
+    }
+
     pub const fn remove_owner(command: CardRemoveOwner) -> Self {
         Self::RemoveOwner(command)
     }
@@ -466,18 +613,25 @@ impl CardCommand {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CardChangeKind {
+    SovereignCharged,
+    SovereignUnlocked,
+    HedoneUnlocked,
+    InitialSovereignBoost,
+    SovereignInserted,
     Setup,
     ConsumedForEffect,
     Moved,
     Dissolved,
     GeneratedAdded,
     OwnedGeneratedAdded,
+    HedoneAdded,
     UniversalAdded,
     RedealtKeepRanks,
     GenericTemporaryAdded,
     TemporaryAdded,
     ConfiguredSkill3Added,
     HeroTemporaryAdded,
+    CatalystMasterAdded,
     CrystalAdded,
     PrecastAdded,
     TemporaryChanged,
@@ -485,13 +639,13 @@ pub enum CardChangeKind {
     TemporaryPersisted,
     TemporaryExpired,
     Played,
-    StatePublished,
     Drawn,
     OpeningDrawn,
     DrawPileRecycled,
     Refilled,
     UltimateAvailabilityChanged,
     AiQueueRefreshed,
+    AiSkillPrepared,
     AiQueueSet,
     TeamCardsSet,
     AiOwnerRemoved,
@@ -505,10 +659,12 @@ pub enum CardChangeKind {
     HandLimitChanged,
     HandLimitCleared,
     QueuedRankChanged,
-    AroundRanksChanged,
+    QueuedRanksChanged,
     HandRankChanged,
     DeckTopRanksChanged,
     ActionQueueCommitted,
+    ActionPhaseCompleted,
+    PostActionRefillStarted,
     PlayedRanksResolved,
     CastChannelRecorded,
     CastChannelResolved,
@@ -522,6 +678,7 @@ pub struct CardChanges {
     pub kind: CardChangeKind,
     pub before: Vec<CardInfo>,
     pub after: Vec<CardInfo>,
+    pub visible_after: Vec<CardInfo>,
     pub added: Option<CardInfo>,
     pub played: Option<PlayedCard>,
     pub drawn: Vec<CardInfo>,
@@ -537,6 +694,7 @@ pub struct CardChanges {
     pub entity: Option<FightEntityInfo>,
     pub hand_limit: Option<(i64, i32)>,
     pub owner_removal: Option<CardOwnerRemoval>,
+    pub sovereign_boost: Option<SovereignBoostChange>,
     pub ai_invalidations: Vec<CardInvalidatedAi>,
     pub ai_queue: Option<Vec<CardInfo>>,
     pub team_cards: Option<Vec<CardInfo>>,
@@ -551,7 +709,8 @@ impl CardChanges {
                 cards: queue.cards.clone(),
             }];
         }
-        self.origin
+        let mut events: Vec<_> = self
+            .origin
             .filter(|_| self.before != self.after)
             .map(|origin| {
                 BattleEvent::CardChanged(crate::engine::event::payload::CardChangeEvent {
@@ -564,16 +723,57 @@ impl CardChanges {
                 })
             })
             .into_iter()
-            .collect()
+            .collect();
+        if let (
+            Some(origin),
+            Some(CardChange::InsertHand {
+                target_uid,
+                index,
+                team_type,
+                ..
+            }),
+        ) = (self.origin, &self.operation)
+        {
+            events.push(BattleEvent::SovereignCardCreated(
+                crate::engine::event::payload::SovereignCardCreatedEvent {
+                    origin,
+                    owner_uid: *target_uid,
+                    index: *index,
+                    team_type: *team_type,
+                },
+            ));
+        }
+        events
     }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CardCommandError {
+    PlayForbidden,
     InvalidCommand,
     InvalidPlaySkill,
     InvalidPlayIndex,
     PlayedCardNotFound,
+}
+
+// Preserve the original error and all battle semantics, while recording which
+// validation failed. Construct the hand summary only on the error path.
+macro_rules! invalid_card_command {
+    ($manager:expr) => {{
+        tracing::warn!(
+            source_line = line!(),
+            hand = ?$manager.hand().iter().enumerate().map(|(index, card)| (
+                index,
+                card.uid,
+                card.skill_id,
+                card.temp_card,
+                card.energy,
+                card.status,
+            )).collect::<Vec<_>>(),
+            "card command validation failed; hand is shown at rejection"
+        );
+        CardCommandError::InvalidCommand
+    }};
 }
 
 pub(super) fn execute(
@@ -591,6 +791,7 @@ pub(super) fn execute(
     let mut consumption_kind = None;
     let mut hand_limit = None;
     let mut owner_removal = None;
+    let mut sovereign_boost = None;
     let mut ai_invalidations = Vec::new();
     let mut ai_queue = None;
     let mut team_cards = None;
@@ -602,7 +803,7 @@ pub(super) fn execute(
                     .iter()
                     .any(|card| card.temp_card.unwrap_or_default())
             {
-                return Err(CardCommandError::InvalidCommand);
+                return Err(invalid_card_command!(manager));
             }
             manager.reset_with_draw_pile(setup.hand, setup.draw_pile, setup.deck_num);
             (
@@ -625,9 +826,26 @@ pub(super) fn execute(
                 Vec::new(),
             )
         }
+        CardCommand::PreserveDeckCount => {
+            manager.preserve_deck_count();
+            (
+                None,
+                CardChangeKind::Setup,
+                None,
+                None,
+                Vec::new(),
+                Vec::new(),
+            )
+        }
         CardCommand::ConsumeForEffect(consume) => {
-            if !manager.consume_for_effect(consume.owner_uid, &consume.indices) {
-                return Err(CardCommandError::InvalidCommand);
+            let consumed = match consume.kind {
+                CardConsumptionKind::Hedone => manager.consume_conduit_energy(&consume.indices),
+                CardConsumptionKind::Generic | CardConsumptionKind::PaperCircle => {
+                    manager.consume_for_effect(consume.owner_uid, &consume.indices)
+                }
+            };
+            if !consumed {
+                return Err(invalid_card_command!(manager));
             }
             consumed_indices = consume.indices;
             consumed_owner_uid = Some(consume.owner_uid);
@@ -647,7 +865,7 @@ pub(super) fn execute(
             to_index,
         } => {
             if !manager.move_card(from_index, to_index) {
-                return Err(CardCommandError::InvalidCommand);
+                return Err(invalid_card_command!(manager));
             }
             (
                 Some(origin),
@@ -661,7 +879,7 @@ pub(super) fn execute(
         CardCommand::UseUniversal(use_card) => {
             let owner_uid = manager
                 .use_universal(use_card.universal_index, use_card.target_index)
-                .ok_or(CardCommandError::InvalidCommand)?;
+                .ok_or_else(|| invalid_card_command!(manager))?;
             (
                 Some(use_card.origin),
                 CardChangeKind::Composed,
@@ -674,10 +892,12 @@ pub(super) fn execute(
         CardCommand::Dissolve { origin, card_index } => {
             manager
                 .dissolve(card_index, None)
-                .ok_or(CardCommandError::InvalidCommand)?;
-            consumed_indices.push(card_index);
+                .ok_or_else(|| invalid_card_command!(manager))?;
+            if matches!(origin.key.opcode, 30010701 | 60031) {
+                consumed_indices.push(card_index);
+            }
             operation = Some(CardChange::CardsPush {
-                cards: manager.hand().to_vec(),
+                cards: manager.visible_cards(),
                 team_type: 1,
             });
             (
@@ -689,14 +909,82 @@ pub(super) fn execute(
                 Vec::new(),
             )
         }
+        CardCommand::InitialSovereignBoost(boost) => {
+            sovereign_boost = Some(manager.initial_sovereign_boost(boost)?);
+            (
+                Some(boost.origin),
+                CardChangeKind::InitialSovereignBoost,
+                None,
+                None,
+                Vec::new(),
+                Vec::new(),
+            )
+        }
+        CardCommand::UnlockSovereign {
+            origin,
+            owner_uid,
+            team_type,
+        } => {
+            operation = Some(manager.unlock_sovereign(owner_uid, team_type)?);
+            (
+                Some(origin),
+                CardChangeKind::SovereignUnlocked,
+                None,
+                None,
+                Vec::new(),
+                Vec::new(),
+            )
+        }
+        CardCommand::UnlockHedone(unlock) => {
+            operation = Some(manager.unlock_hedone(unlock)?);
+            (
+                Some(unlock.origin),
+                CardChangeKind::HedoneUnlocked,
+                None,
+                None,
+                Vec::new(),
+                Vec::new(),
+            )
+        }
+        CardCommand::ChargeSovereign {
+            origin,
+            owner_uid,
+            kind,
+            team_type,
+        } => {
+            operation = Some(manager.charge_sovereign(owner_uid, kind, team_type)?);
+            (
+                Some(origin),
+                CardChangeKind::SovereignCharged,
+                None,
+                None,
+                Vec::new(),
+                Vec::new(),
+            )
+        }
+        CardCommand::InsertSovereign(insert) => {
+            operation = manager.insert_sovereign(insert)?;
+            let added = operation.as_ref().and_then(|operation| match operation {
+                CardChange::InsertHand { card, .. } => Some(card.clone()),
+                _ => None,
+            });
+            (
+                Some(insert.origin),
+                CardChangeKind::SovereignInserted,
+                added,
+                None,
+                Vec::new(),
+                Vec::new(),
+            )
+        }
         CardCommand::AddGenerated(add) => {
             let owned = match (add.hero_id, add.team_type) {
                 (None, 0) => false,
                 (Some(hero_id), team_type) if hero_id > 0 && team_type != 0 => true,
-                _ => return Err(CardCommandError::InvalidCommand),
+                _ => return Err(invalid_card_command!(manager)),
             };
             if add.target_uid == 0 || add.skill_id <= 0 {
-                return Err(CardCommandError::InvalidCommand);
+                return Err(invalid_card_command!(manager));
             }
             let card = manager.add_to_hand_for(
                 add.target_uid,
@@ -732,12 +1020,27 @@ pub(super) fn execute(
                 Vec::new(),
             )
         }
+        CardCommand::AddHedone(add) => {
+            operation = Some(manager.add_hedone(add)?);
+            let card = operation.as_ref().and_then(|operation| match operation {
+                CardChange::HedoneAdd { card, .. } => Some(card.clone()),
+                _ => None,
+            });
+            (
+                Some(add.origin),
+                CardChangeKind::HedoneAdded,
+                card,
+                None,
+                Vec::new(),
+                Vec::new(),
+            )
+        }
         CardCommand::AddUniversal(add) => {
             let Some(skill) = super::UniversalCardSkill::from_rank(add.rank) else {
-                return Err(CardCommandError::InvalidCommand);
+                return Err(invalid_card_command!(manager));
             };
             if add.count <= 0 {
-                return Err(CardCommandError::InvalidCommand);
+                return Err(invalid_card_command!(manager));
             }
             manager.add_universal_cards(add.count, skill);
             (
@@ -749,10 +1052,10 @@ pub(super) fn execute(
                 Vec::new(),
             )
         }
-        CardCommand::RedealKeepRanks { .. } => return Err(CardCommandError::InvalidCommand),
+        CardCommand::RedealKeepRanks { .. } => return Err(invalid_card_command!(manager)),
         CardCommand::ApplyRedealKeepRanks(redeal) => {
             if redeal.replacements.len() != manager.redealable_count() {
-                return Err(CardCommandError::InvalidCommand);
+                return Err(invalid_card_command!(manager));
             }
             manager.redeal_keep_ranks(redeal.replacements);
             (
@@ -766,20 +1069,59 @@ pub(super) fn execute(
         }
         CardCommand::AddTemporary(add) => {
             if add.skill_id <= 0 || add.team_type == 0 {
+                return Err(invalid_card_command!(manager));
+            }
+            if add.kind == TemporaryCardKind::SupportSkill
+                && (add.target_uid == 0 || add.hero_id.is_none_or(|hero| hero <= 0))
+            {
                 return Err(CardCommandError::InvalidCommand);
             }
+            let hand_index = manager.hand().len();
             let card = match add.kind {
-                TemporaryCardKind::GenericSkill => manager.add_temp_card(add.skill_id),
-                TemporaryCardKind::ConfiguredSkill
-                | TemporaryCardKind::ConfiguredSkill3
-                | TemporaryCardKind::HeroSkill => manager.add_temp_card_for(
-                    add.target_uid,
-                    add.skill_id,
-                    add.hero_id,
-                    add.reserve_id,
-                    add.team_type,
-                ),
+                TemporaryCardKind::GenericSkill
+                | TemporaryCardKind::ConfiguredSkill
+                | TemporaryCardKind::PrecastSkill => manager.add_temp_card(add.skill_id),
+                TemporaryCardKind::SupportSkill => {
+                    manager.add_support_card_for(add.target_uid, add.skill_id, add.hero_id.unwrap())
+                }
+                TemporaryCardKind::CatalystMasterSkill
+                | TemporaryCardKind::CatalystSyntonySkill => {
+                    let hero_id = add
+                        .hero_id
+                        .filter(|id| *id > 0)
+                        .ok_or(CardCommandError::InvalidCommand)?;
+                    if add.target_uid == 0 {
+                        return Err(CardCommandError::InvalidCommand);
+                    }
+                    let card = manager.add_to_hand(super::selected_precast_card(
+                        add.target_uid,
+                        hero_id,
+                        add.skill_id,
+                    ));
+                    manager.track_temporary(hand_index);
+                    card
+                }
+                TemporaryCardKind::ConfiguredSkill3 | TemporaryCardKind::HeroSkill => manager
+                    .add_temp_card_for(
+                        add.target_uid,
+                        add.skill_id,
+                        add.hero_id,
+                        add.reserve_id,
+                        add.team_type,
+                    ),
             };
+            if matches!(
+                add.kind,
+                TemporaryCardKind::HeroSkill
+                    | TemporaryCardKind::CatalystMasterSkill
+                    | TemporaryCardKind::CatalystSyntonySkill
+            ) && matches!(add.origin.key.opcode, 739 | 60032)
+            {
+                manager.mark_hero_precast(hand_index);
+                if add.kind == TemporaryCardKind::CatalystSyntonySkill {
+                    manager.mark_syntony_precast(hand_index);
+                }
+            }
             operation = Some(CardChange::SpCardAdd {
                 target_uid: add.target_uid,
                 skill_id: add.skill_id,
@@ -790,10 +1132,83 @@ pub(super) fn execute(
                 Some(add.origin),
                 match add.kind {
                     TemporaryCardKind::GenericSkill => CardChangeKind::GenericTemporaryAdded,
-                    TemporaryCardKind::ConfiguredSkill => CardChangeKind::TemporaryAdded,
+                    TemporaryCardKind::ConfiguredSkill | TemporaryCardKind::PrecastSkill => {
+                        CardChangeKind::TemporaryAdded
+                    }
                     TemporaryCardKind::ConfiguredSkill3 => CardChangeKind::ConfiguredSkill3Added,
                     TemporaryCardKind::HeroSkill => CardChangeKind::HeroTemporaryAdded,
+                    TemporaryCardKind::CatalystMasterSkill
+                    | TemporaryCardKind::CatalystSyntonySkill => {
+                        CardChangeKind::CatalystMasterAdded
+                    }
+                    TemporaryCardKind::SupportSkill => CardChangeKind::HeroTemporaryAdded,
                 },
+                Some(card),
+                None,
+                Vec::new(),
+                Vec::new(),
+            )
+        }
+        CardCommand::AddSupportUltimate(add) => {
+            if add.card.uid.unwrap_or_default() <= 0
+                || add.card.hero_id.unwrap_or_default() <= 0
+                || add.card.skill_id.unwrap_or_default() <= 0
+                || add.card.card_type != Some(3)
+                || add.card.temp_card.unwrap_or_default()
+            {
+                return Err(CardCommandError::InvalidCommand);
+            }
+            if manager.hand().iter().any(|card| {
+                card.uid == add.card.uid
+                    && card.skill_id == add.card.skill_id
+                    && card.card_type == Some(3)
+            }) {
+                (
+                    Some(add.origin),
+                    CardChangeKind::UltimateAvailabilityChanged,
+                    None,
+                    None,
+                    Vec::new(),
+                    Vec::new(),
+                )
+            } else {
+                let card = manager.add_to_hand(add.card.clone());
+                operation = Some(CardChange::SpCardAdd {
+                    target_uid: card.uid.unwrap(),
+                    skill_id: card.skill_id.unwrap(),
+                    reserve_id: i64::from(card.hero_id.unwrap()),
+                    team_type: 1,
+                });
+                (
+                    Some(add.origin),
+                    CardChangeKind::HeroTemporaryAdded,
+                    Some(card),
+                    None,
+                    Vec::new(),
+                    Vec::new(),
+                )
+            }
+        }
+        CardCommand::AddRougeSpecial(add) => {
+            if add.card.uid != Some(0)
+                || add.card.card_type != Some(1)
+                || add.card.temp_card != Some(true)
+                || !matches!(add.card.skill_id, Some(800060003 | 800070003))
+            {
+                return Err(CardCommandError::InvalidCommand);
+            }
+            let index = manager.hand().len();
+            let card = manager.add_to_hand(add.card.clone());
+            manager.track_temporary(index);
+            operation = Some(CardChange::SpCardAdd {
+                target_uid: 0,
+                skill_id: card.skill_id.unwrap(),
+                reserve_id: 0,
+                team_type: 1,
+            });
+            (
+                Some(add.origin),
+                CardChangeKind::HeroTemporaryAdded,
                 Some(card),
                 None,
                 Vec::new(),
@@ -805,7 +1220,7 @@ pub(super) fn execute(
                 || add.card.skill_id.unwrap_or_default() <= 0
                 || !add.card.temp_card.unwrap_or_default()
             {
-                return Err(CardCommandError::InvalidCommand);
+                return Err(invalid_card_command!(manager));
             }
             manager.register_skill_group(add.card.uid.unwrap_or_default(), &add.rank_group);
             let card = manager.add_to_hand(add.card);
@@ -823,7 +1238,7 @@ pub(super) fn execute(
                 || add.card.skill_id.unwrap_or_default() <= 0
                 || !add.card.temp_card.unwrap_or_default()
             {
-                return Err(CardCommandError::InvalidCommand);
+                return Err(invalid_card_command!(manager));
             }
             let card = manager.add_to_hand(add.card);
             (
@@ -840,7 +1255,7 @@ pub(super) fn execute(
                 || add.card.skill_id.unwrap_or_default() <= 0
                 || !add.card.temp_card.unwrap_or_default()
             {
-                return Err(CardCommandError::InvalidCommand);
+                return Err(invalid_card_command!(manager));
             }
             let target_uid = add.card.uid.unwrap_or_default();
             let card = manager.add_pending_temporary(add.card);
@@ -860,7 +1275,7 @@ pub(super) fn execute(
         CardCommand::ChangeToTemporary(change) => {
             if change.skill_id <= 0 || change.team_type == 0 || change.index >= manager.hand().len()
             {
-                return Err(CardCommandError::InvalidCommand);
+                return Err(invalid_card_command!(manager));
             }
             let card = manager
                 .change_to_temp_card_for(
@@ -870,7 +1285,7 @@ pub(super) fn execute(
                     change.reserve.clone(),
                     change.team_type,
                 )
-                .ok_or(CardCommandError::InvalidCommand)?;
+                .ok_or_else(|| invalid_card_command!(manager))?;
             operation = Some(CardChange::ChangeToTemp {
                 target_uid: change.target_uid,
                 reserve_str: change.reserve,
@@ -888,7 +1303,7 @@ pub(super) fn execute(
         CardCommand::EnchantHand(change) => {
             let cards = manager
                 .enchant_hand(&change.indices, change.enchant, change.duration)
-                .ok_or(CardCommandError::InvalidCommand)?;
+                .ok_or_else(|| invalid_card_command!(manager))?;
             operation = Some(CardChange::Enchant {
                 cards,
                 indices: change.indices,
@@ -905,7 +1320,7 @@ pub(super) fn execute(
         }
         CardCommand::MarkTemporary(change) => {
             if !manager.mark_hand_temporary(&change.indices) {
-                return Err(CardCommandError::InvalidCommand);
+                return Err(invalid_card_command!(manager));
             }
             operation = Some(CardChange::MarkTemporary {
                 indices: change.indices,
@@ -923,7 +1338,7 @@ pub(super) fn execute(
         }
         CardCommand::PersistTemporary(change) => {
             if !manager.persist_temporary(&change.indices) {
-                return Err(CardCommandError::InvalidCommand);
+                return Err(invalid_card_command!(manager));
             }
             (
                 Some(change.origin),
@@ -955,6 +1370,7 @@ pub(super) fn execute(
             {
                 return Err(CardCommandError::InvalidPlaySkill);
             }
+            manager.check_play_permission(play.hand_index, play.choice.as_ref())?;
             let played = manager
                 .play_card_with_record(
                     play.hand_index,
@@ -973,31 +1389,14 @@ pub(super) fn execute(
                 Vec::new(),
             )
         }
-        CardCommand::PublishState(publish) => {
-            if publish.team_type == 0 {
-                return Err(CardCommandError::InvalidCommand);
-            }
-            operation = Some(CardChange::DeckCount {
-                deck_num: manager.deck_num(),
-                team_type: publish.team_type,
-            });
-            (
-                Some(publish.origin),
-                CardChangeKind::StatePublished,
-                None,
-                None,
-                Vec::new(),
-                Vec::new(),
-            )
-        }
         CardCommand::Draw(draw) => {
             if draw.count == 0 {
-                return Err(CardCommandError::InvalidCommand);
+                return Err(invalid_card_command!(manager));
             }
             let cards = manager.draw(draw.count);
             if !cards.is_empty() {
                 operation = Some(CardChange::CardsPush {
-                    cards: manager.hand().to_vec(),
+                    cards: manager.visible_cards(),
                     team_type: 1,
                 });
             }
@@ -1014,7 +1413,7 @@ pub(super) fn execute(
             if draw.cards.is_empty()
                 || !manager.deal_opening_cards(&draw.cards, draw.normal_deck_draws)
             {
-                return Err(CardCommandError::InvalidCommand);
+                return Err(invalid_card_command!(manager));
             }
             (
                 Some(draw.origin),
@@ -1027,11 +1426,11 @@ pub(super) fn execute(
         }
         CardCommand::RecycleDrawPile { origin, team_type } => {
             if team_type == 0 {
-                return Err(CardCommandError::InvalidCommand);
+                return Err(invalid_card_command!(manager));
             }
             let deck_num = manager
                 .recycle_draw_pile()
-                .ok_or(CardCommandError::InvalidCommand)?;
+                .ok_or_else(|| invalid_card_command!(manager))?;
             operation = Some(CardChange::DeckCount {
                 deck_num,
                 team_type,
@@ -1046,14 +1445,15 @@ pub(super) fn execute(
             )
         }
         CardCommand::RefillOne(refill) => {
-            if refill.card.skill_id.unwrap_or_default() <= 0 {
-                return Err(CardCommandError::InvalidCommand);
+            let dealt = refill.replacement.as_ref().unwrap_or(&refill.card);
+            if dealt.skill_id.unwrap_or_default() <= 0 {
+                return Err(invalid_card_command!(manager));
             }
             if refill.consume_draw_pile && !manager.consume_draw_card(&refill.card) {
-                return Err(CardCommandError::InvalidCommand);
+                return Err(invalid_card_command!(manager));
             }
-            manager.add_to_hand(refill.card.clone());
-            manager.record_refill(refill.card.clone());
+            manager.add_to_hand(dealt.clone());
+            manager.record_phase_refill(refill.stage, dealt.clone());
             let owners = manager.compose_adjacent();
             if refill.consume_deck {
                 manager.set_deck_num(manager.deck_num().saturating_sub(1));
@@ -1063,7 +1463,7 @@ pub(super) fn execute(
                 CardChangeKind::Refilled,
                 None,
                 None,
-                vec![refill.card],
+                vec![refill.replacement.unwrap_or(refill.card)],
                 owners,
             )
         }
@@ -1072,12 +1472,29 @@ pub(super) fn execute(
                 || set.card.skill_id.unwrap_or_default() <= 0
                 || !manager.set_ultimate_availability(set.card.clone(), set.available)
             {
-                return Err(CardCommandError::InvalidCommand);
+                return Err(invalid_card_command!(manager));
             }
             (
                 Some(set.origin),
                 CardChangeKind::UltimateAvailabilityChanged,
                 set.available.then_some(set.card),
+                None,
+                Vec::new(),
+                Vec::new(),
+            )
+        }
+        CardCommand::PrepareAiSkill(prepare) => {
+            if prepare.owner_uid == 0 || prepare.skill_id <= 0 {
+                return Err(invalid_card_command!(manager));
+            }
+            manager.prepared_ai_skills.push(PreparedAiSkill {
+                owner_uid: prepare.owner_uid,
+                skill_id: prepare.skill_id,
+            });
+            (
+                Some(prepare.origin),
+                CardChangeKind::AiSkillPrepared,
+                None,
                 None,
                 Vec::new(),
                 Vec::new(),
@@ -1120,7 +1537,7 @@ pub(super) fn execute(
         }
         CardCommand::RemoveOwner(remove) => {
             if remove.owner_uid == 0 || remove.team_type == 0 {
-                return Err(CardCommandError::InvalidCommand);
+                return Err(invalid_card_command!(manager));
             }
             let owners = manager.remove_owner_cards(remove.owner_uid, remove.team_type);
             if owners.is_some() {
@@ -1140,7 +1557,7 @@ pub(super) fn execute(
         }
         CardCommand::InvalidateAiOwner(invalidate) => {
             if invalidate.owner_uid == 0 || invalidate.team_type == 0 {
-                return Err(CardCommandError::InvalidCommand);
+                return Err(invalid_card_command!(manager));
             }
             ai_invalidations = manager
                 .invalidate_ai_owner(invalidate.owner_uid)
@@ -1163,7 +1580,7 @@ pub(super) fn execute(
         }
         CardCommand::ReplaceOwnerSkills(replace) => {
             if replace.owner_uid == 0 {
-                return Err(CardCommandError::InvalidCommand);
+                return Err(invalid_card_command!(manager));
             }
             manager.replace_owner_skills(
                 replace.owner_uid,
@@ -1212,13 +1629,14 @@ pub(super) fn execute(
             )
         }
         CardCommand::AllocateEnergy(allocation) => {
-            if allocation.energies.len() != manager.hand().len()
-                || allocation.max_energy <= 0
-                || allocation.energies.iter().zip(manager.hand()).any(|(value, card)| {
-                    *value < 0 || *value > allocation.max_energy.max(card.energy.unwrap_or_default())
-                })
+            if allocation.limit <= 0
+                || allocation.energies.len() != manager.hand().len()
+                || allocation
+                    .energies
+                    .iter()
+                    .any(|value| !(0..=allocation.limit).contains(value))
             {
-                return Err(CardCommandError::InvalidCommand);
+                return Err(invalid_card_command!(manager));
             }
             for (card, energy) in manager.hand_mut().iter_mut().zip(allocation.energies) {
                 card.energy = Some(energy);
@@ -1234,7 +1652,7 @@ pub(super) fn execute(
         }
         CardCommand::ChangeBasicEnergy(change) => {
             if change.delta == 0 || change.count <= 0 {
-                return Err(CardCommandError::InvalidCommand);
+                return Err(invalid_card_command!(manager));
             }
             manager.add_basic_card_energy(change.delta, change.count);
             (
@@ -1259,7 +1677,7 @@ pub(super) fn execute(
         }
         CardCommand::ChangeHandLimit(change) => {
             if change.delta == 0 || change.resulting_limit < 0 {
-                return Err(CardCommandError::InvalidCommand);
+                return Err(invalid_card_command!(manager));
             }
             manager.add_hand_limit_bonus(change.delta);
             hand_limit = Some((change.target_uid, change.resulting_limit));
@@ -1290,7 +1708,7 @@ pub(super) fn execute(
             levels,
         } => {
             if after_card_index <= 0 || count <= 0 || levels <= 0 {
-                return Err(CardCommandError::InvalidCommand);
+                return Err(invalid_card_command!(manager));
             }
             manager.rank_up_played_after(after_card_index, count, levels);
             (
@@ -1312,7 +1730,7 @@ pub(super) fn execute(
                     .iter()
                     .any(|upgrade| upgrade.card_index <= 0 || upgrade.levels <= 0)
             {
-                return Err(CardCommandError::InvalidCommand);
+                return Err(invalid_card_command!(manager));
             }
             for upgrade in upgrades {
                 manager.rank_up_played(upgrade.card_index, upgrade.levels, rewritten);
@@ -1326,13 +1744,13 @@ pub(super) fn execute(
                 Vec::new(),
             )
         }
-        CardCommand::ChangeAroundQueuedRanks { origin, changes } => {
+        CardCommand::ChangeQueuedRanks { origin, changes } => {
             if changes.is_empty()
                 || changes
                     .iter()
                     .any(|change| change.card_index <= 0 || change.levels == 0)
             {
-                return Err(CardCommandError::InvalidCommand);
+                return Err(invalid_card_command!(manager));
             }
             for change in changes {
                 match manager.change_played_rank(change.card_index, change.levels) {
@@ -1342,7 +1760,7 @@ pub(super) fn execute(
             }
             (
                 Some(origin),
-                CardChangeKind::AroundRanksChanged,
+                CardChangeKind::QueuedRanksChanged,
                 None,
                 None,
                 Vec::new(),
@@ -1408,7 +1826,7 @@ pub(super) fn execute(
                 });
             }
             if team == 0 || cards.is_empty() {
-                return Err(CardCommandError::InvalidCommand);
+                return Err(invalid_card_command!(manager));
             }
             action_queue = Some(CardActionQueue {
                 team,
@@ -1419,6 +1837,28 @@ pub(super) fn execute(
             (
                 None,
                 CardChangeKind::ActionQueueCommitted,
+                None,
+                None,
+                Vec::new(),
+                Vec::new(),
+            )
+        }
+        CardCommand::CompleteActionPhase { origin } => {
+            manager.complete_action_phase();
+            (
+                Some(origin),
+                CardChangeKind::ActionPhaseCompleted,
+                None,
+                None,
+                Vec::new(),
+                Vec::new(),
+            )
+        }
+        CardCommand::BeginPostActionRefill { origin } => {
+            manager.begin_post_action_refill();
+            (
+                Some(origin),
+                CardChangeKind::PostActionRefillStarted,
                 None,
                 None,
                 Vec::new(),
@@ -1443,7 +1883,7 @@ pub(super) fn execute(
         }
         CardCommand::RecordCastChannel(record) => {
             if record.buff_uid <= 0 {
-                return Err(CardCommandError::InvalidCommand);
+                return Err(invalid_card_command!(manager));
             }
             manager.record_cast_channel(record.buff_uid, record.cards);
             (
@@ -1457,7 +1897,7 @@ pub(super) fn execute(
         }
         CardCommand::ResolveCastChannel { origin, buff_uid } => {
             if buff_uid <= 0 || !manager.resolve_cast_channel(buff_uid) {
-                return Err(CardCommandError::InvalidCommand);
+                return Err(invalid_card_command!(manager));
             }
             (
                 Some(origin),
@@ -1470,7 +1910,7 @@ pub(super) fn execute(
         }
         CardCommand::RemoveCastChannel { origin, buff_uid } => {
             if buff_uid <= 0 || !manager.remove_cast_channel(buff_uid) {
-                return Err(CardCommandError::InvalidCommand);
+                return Err(invalid_card_command!(manager));
             }
             (
                 Some(origin),
@@ -1486,7 +1926,7 @@ pub(super) fn execute(
                 || queue.card.skill_id.unwrap_or_default() <= 0
                 || queue.team_type == 0
             {
-                return Err(CardCommandError::InvalidCommand);
+                return Err(invalid_card_command!(manager));
             }
             let queued = QueuedUseCard {
                 card_index: queue.card_index,
@@ -1511,11 +1951,13 @@ pub(super) fn execute(
     if kind == CardChangeKind::ActionQueueCommitted {
         after.extend_from_slice(manager.team_cards());
     }
+    manager.record_opening_deal_change(kind, &before, &after, added.as_ref(), &drawn);
     Ok(CardChanges {
         origin,
         kind,
         before,
         after,
+        visible_after: manager.visible_cards(),
         added,
         played,
         drawn,
@@ -1531,6 +1973,7 @@ pub(super) fn execute(
         entity: None,
         hand_limit,
         owner_removal,
+        sovereign_boost,
         ai_invalidations,
         ai_queue,
         team_cards,

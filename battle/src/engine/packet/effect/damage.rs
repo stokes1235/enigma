@@ -203,7 +203,8 @@ impl EffectPacket {
             damage: Some(hurt.display_amount.unwrap_or_else(|| change.delta.abs())),
             reduce_hp: Some(hurt.reduce_hp),
             career_restraint: match hurt.damage_from {
-                HurtDamageFromType::SkillEffect | HurtDamageFromType::Buff => None,
+                HurtDamageFromType::SkillEffect if toughness.is_none() => None,
+                HurtDamageFromType::Buff => None,
                 HurtDamageFromType::ShareHurt if hurt.effect_id != 0 || hurt.skill_id != 0 => None,
                 _ => Some(hurt.career_restraint),
             },

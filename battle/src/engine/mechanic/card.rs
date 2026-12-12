@@ -14,6 +14,23 @@ use crate::engine::{
 pub struct CardMechanic;
 
 impl CardMechanic {
+    pub(crate) fn uses_action_point(
+        &self,
+        card: &CardInfo,
+        owner_uid: i64,
+        skill_id: i32,
+        managers: &BattleManagers,
+        catalog: &crate::engine::skill::effect::catalog::SkillEffectCatalog,
+    ) -> bool {
+        (!card.temp_card.unwrap_or_default() || self.is_device_card(managers, card))
+            && crate::engine::manager::card::consumes_action_point(card)
+            && crate::engine::skill::buff_act::action_point::skill_uses_action_point(
+                &managers.buff.active_features(&managers.hp),
+                owner_uid,
+                catalog.is_big_skill(skill_id),
+            )
+    }
+
     pub fn boss_ultimate_power(
         &self,
         managers: &BattleManagers,
@@ -45,6 +62,8 @@ impl CardMechanic {
             (base as i32)
                 .saturating_add(modifier)
                 .saturating_add(managers.card.hand_limit_bonus())
+                .saturating_add(crate::rouge::hand_limit_bonus(managers))
+                .saturating_add(crate::rouge::old_bag_hand_limit_bonus(managers, pool))
                 .max(0),
         )
         .unwrap_or(usize::MAX)
@@ -61,6 +80,9 @@ impl CardMechanic {
                 owner_uid,
                 crate::engine::skill::buff_act::registry::BuffActKind::ExSkillPointChange,
             )
+            .saturating_add(crate::rouge::catalyst::ultimate_cost_offset(
+                managers, owner_uid,
+            ))
             .saturating_add(managers.buff.buff_act_argument_scalar(
                 owner_uid,
                 crate::engine::skill::buff_act::registry::BuffActKind::SpExPointMaxAdd,
@@ -86,6 +108,14 @@ impl CardMechanic {
         if entity.ex_skill <= 0 {
             return false;
         }
+        self.ultimate_resource_ready(managers, entity)
+    }
+
+    pub fn ultimate_resource_ready(
+        &self,
+        managers: &BattleManagers,
+        entity: &TargetEntity,
+    ) -> bool {
         if let Some(power) = self.boss_ultimate_power(managers, entity.uid) {
             return power.is_full()
                 && !managers
@@ -124,6 +154,13 @@ impl CardMechanic {
         entity: &TargetEntity,
     ) -> bool {
         skill_id == entity.ex_skill
+            || managers.rouge.context().is_some_and(|context| {
+                context.support_ultimates.iter().any(|mapping| {
+                    mapping.owner_uid == entity.uid
+                        && mapping.skill_id == skill_id
+                        && mapping.hero_id > 0
+                })
+            })
             || managers
                 .catalog()
                 .skill_is_ultimate_for_model(skill_id, entity.model_id)
@@ -131,6 +168,24 @@ impl CardMechanic {
                 .ex_point
                 .synchronization_definition(entity.uid)
                 .is_some_and(|definition| definition.skills.contains(&skill_id))
+    }
+
+    /// A selectable ultimate can resolve to a different configured skill ID.
+    /// Its original card still determines whether the action pays moxie.
+    pub(crate) fn is_ultimate_action(
+        &self,
+        managers: &BattleManagers,
+        skill_id: i32,
+        entity: &TargetEntity,
+        card_index: i32,
+    ) -> bool {
+        self.is_ultimate_skill(managers, skill_id, entity)
+            || managers.card.played().iter().any(|played| {
+                played.card_index == card_index
+                    && played.caster_uid == entity.uid
+                    && played.skill_id == skill_id
+                    && self.is_ultimate(managers, &played.card, entity)
+            })
     }
 
     pub fn can_add_normal_ultimate(
@@ -167,12 +222,12 @@ impl CardMechanic {
             && pool
                 .entity(card.uid.unwrap_or_default())
                 .is_none_or(|entity| {
-                    !self.is_ultimate(managers, card, entity)
-                        || !self.ultimate_ignores_limit(
-                            managers,
-                            entity.uid,
-                            card.skill_id.unwrap_or_default(),
-                        )
+                    !self.skill_ignores_limit(
+                        managers,
+                        entity.uid,
+                        card.skill_id.unwrap_or_default(),
+                        self.is_ultimate(managers, card, entity),
+                    )
                 })
     }
 
@@ -183,13 +238,18 @@ impl CardMechanic {
         })
     }
 
+    pub(crate) fn excludes_normal_draw(&self, managers: &BattleManagers, card: &CardInfo) -> bool {
+        if card.temp_card==Some(true) { return false; }
+        card.uid.is_some_and(|uid| managers.buff.active_features_for_owner(&managers.hp,uid).iter().any(|f|
+            crate::engine::skill::buff_act::is_kind(f,crate::engine::skill::buff_act::registry::BuffActKind::ReDealCardExclude)))
+    }
+
     pub fn normal_ultimate_cards(
         &self,
         pool: &TargetPool,
         managers: &BattleManagers,
     ) -> Vec<CardInfo> {
-        pool.attacker_main
-            .iter()
+        pool.attacker_card_owners()
             .filter(|entity| managers.hp.current(entity.uid) > 0)
             .filter(|entity| self.can_add_normal_ultimate(managers, entity))
             .filter_map(|entity| {
@@ -212,15 +272,25 @@ impl CardMechanic {
         owner_uid: i64,
         skill_id: i32,
     ) -> bool {
+        self.skill_ignores_limit(managers, owner_uid, skill_id, true)
+    }
+
+    fn skill_ignores_limit(
+        &self,
+        managers: &BattleManagers,
+        owner_uid: i64,
+        skill_id: i32,
+        is_ultimate: bool,
+    ) -> bool {
         managers
             .buff
-            .active_features_for_owner(&managers.hp, owner_uid)
+            .active_features(&managers.hp)
             .iter()
             .any(|feature| {
                 feature.owner_uid == owner_uid
                     && ((is_kind(feature, BuffActKind::CardNotCalSize)
                         && feature.values.contains(&skill_id))
-                        || is_kind(feature, BuffActKind::EntityExSkillNotCalSize))
+                        || (is_ultimate && is_kind(feature, BuffActKind::EntityExSkillNotCalSize)))
             })
     }
 
@@ -230,8 +300,7 @@ impl CardMechanic {
         managers: &BattleManagers,
         before_hand: &[CardInfo],
     ) -> Vec<CardInfo> {
-        pool.attacker_main
-            .iter()
+        pool.attacker_card_owners()
             .filter(|entity| managers.hp.current(entity.uid) > 0)
             .filter_map(|entity| {
                 let uid = entity.uid;
@@ -333,22 +402,37 @@ mod tests {
             ..Default::default()
         }];
         let managers = BattleManagers::seeded(&fight);
+        let pool = TargetPool::from_fight(&fight);
         let mechanic = CardMechanic;
 
         assert!(mechanic.ultimate_ignores_limit(&managers, 10, 31390131));
         assert!(!mechanic.ultimate_ignores_limit(&managers, 11, 31340131));
+        assert!(mechanic.counts_toward_hand_limit(
+            &CardInfo {
+                uid: Some(10),
+                skill_id: Some(1),
+                ..Default::default()
+            },
+            &managers,
+            &pool,
+        ));
     }
 
     #[test]
-    fn enigma_ultimate_does_not_use_a_normal_hand_slot() {
+    fn card_not_cal_size_excludes_its_configured_non_ultimate() {
         crate::test_support::init_config();
         let fight = Fight {
             attacker: Some(FightTeam {
                 entitys: vec![FightEntityInfo {
-                    uid: Some(10), model_id: Some(3143), current_hp: Some(100),
-                    ex_point: Some(5), ex_skill: Some(31430135),
-                    buffs: vec![BuffInfo { uid: Some(20), buff_id: Some(31430170),
-                        from_uid: Some(10), ..Default::default() }],
+                    uid: Some(10),
+                    model_id: Some(3156),
+                    current_hp: Some(100),
+                    buffs: vec![BuffInfo {
+                        uid: Some(20),
+                        buff_id: Some(31560140),
+                        from_uid: Some(10),
+                        ..Default::default()
+                    }],
                     ..Default::default()
                 }],
                 ..Default::default()
@@ -357,14 +441,16 @@ mod tests {
         };
         let managers = BattleManagers::seeded(&fight);
         let pool = TargetPool::from_fight(&fight);
-        let mechanic = CardMechanic;
-        let normal_hand = (0..8).map(|skill_id| CardInfo {
-            uid: Some(10), skill_id: Some(skill_id + 1), ..Default::default()
-        }).collect::<Vec<_>>();
-        let special = mechanic.special_team_cards(&pool, &managers, &normal_hand);
-        assert_eq!(special.len(), 1);
-        assert_eq!(special[0].skill_id, Some(31430135));
-        assert!(!mechanic.counts_toward_hand_limit(&special[0], &managers, &pool));
+
+        assert!(!CardMechanic.counts_toward_hand_limit(
+            &CardInfo {
+                uid: Some(10),
+                skill_id: Some(31560181),
+                ..Default::default()
+            },
+            &managers,
+            &pool,
+        ));
     }
 
     #[test]

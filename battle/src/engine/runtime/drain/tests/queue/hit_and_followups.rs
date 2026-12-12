@@ -12,6 +12,7 @@ fn active_hit_deferral_carries_its_primary_skill_hp_transaction() {
         skill_id,
         target_uid,
         amount: 100,
+        from_attack: true,
         buff_uid: None,
     };
     let hit = |skill_id, target_uid, damage_from| {
@@ -85,7 +86,7 @@ fn active_hit_deferral_carries_its_primary_skill_hp_transaction() {
             vec![additional_loss.clone(), additional_hit.clone()],
         ],
     );
-    let (immediate, deferred) = split_active_hit_event_groups(groups);
+    let (immediate, deferred) = split_active_hit_event_groups(groups, &[]);
 
     assert_eq!(
         immediate,
@@ -301,8 +302,8 @@ fn active_skill_rates_freeze_after_immediate_reactions_and_before_later_gauge_ch
             RuleOp::SkillLifecycle(
                 crate::engine::skill::action::SkillLifecycle::PhaseCompleted(
                     crate::engine::skill::action::SkillActionEvent {
-                        card_index: 0,
                         source_uid: 10,
+                        card_index: 0,
                         skill_id: 100,
                         target_uid: -1,
                         target_uids: vec![-1],

@@ -29,6 +29,7 @@ impl BehaviorHandler for Handler {
         (*model_id > 0).then(|| {
             vec![RuleOp::Command(BattleCommand::MonsterChange(
                 MonsterChangeCommand {
+                    clear_cards: behavior.spec.kind == super::classify::BehaviorKind::MonsterChangeClearSelfCard,
                     entity: EntityCommand {
                         origin: super::command_origin(behavior).expect("registered behavior"),
                         source_uid: context.source_uid,
@@ -92,6 +93,7 @@ mod tests {
             ops.as_slice(),
             [RuleOp::Command(BattleCommand::MonsterChange(
                 MonsterChangeCommand {
+                    clear_cards: false,
                     entity: EntityCommand {
                         source_uid: -7,
                         target_uid: -7,

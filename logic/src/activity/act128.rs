@@ -2,123 +2,24 @@ use crate::{error::AppError, reward};
 use common::time::ServerTime;
 use database::db::game::{
     activity_state::{self, ActivityStateKind, ActivityStateSet},
-    currencies,
+    activity128, currencies, tasks,
 };
+use database::models::game::tasks::UserTask;
 use sonettobuf::{
-    Act128BossDetail, Act128GalleryDetail, Act128GetExpReply, Act128GetMilestoneBonusReply,
-    Act128GetTotalRewardsReply, Get128InfosReply, GetGalleryInfosReply,
+    Act128ActModeHeroSlot, Act128BossDetail, Act128ChangeActModeReply,
+    Act128GetMilestoneBonusReply, Act128GetTotalRewardsReply, Get128InfosReply,
+    ResetAct128TeamReply, SetAct128TeamReply,
 };
-use sqlx::{Sqlite, SqliteConnection, SqlitePool, Transaction};
+use sqlx::{Sqlite, SqlitePool, Transaction};
 
 pub type Act128MilestoneClaim = reward::RewardedReply<Act128GetMilestoneBonusReply>;
 pub type Act128TotalRewardsClaim = reward::RewardedReply<Act128GetTotalRewardsReply>;
 
-pub struct Act128ExpClaim {
-    pub reply: Act128GetExpReply,
-    pub currency_change: Option<(i32, i32)>,
-}
-
-// Gallery progress is shared by seasons. Old versions only stored season/stage
-// scores; recover those best scores without modifying the player's old records.
-async fn gallery_details(
-    conn: &mut SqliteConnection,
-    player_id: i64,
-) -> Result<Vec<Act128GalleryDetail>, AppError> {
-    let config = config::activity128_gallery::data()?;
-    let rows = sqlx::query_as::<_, (i32, i32, i32, i32, i32, String)>(
-        "SELECT activity_id, kind, entry_id, state, progress, ext FROM user_activity_state
-         WHERE user_id = ? AND (kind = ? OR (kind = ? AND activity_id = 0))",
-    ).bind(player_id)
-        .bind(ActivityStateKind::Act128BossScore.id())
-        .bind(ActivityStateKind::Act128Gallery.id())
-        .fetch_all(conn).await?;
-    let mut details = config.gallery.iter().map(|row| Act128GalleryDetail {
-        r#type: Some(row.boss_type), have_fight: Some(false),
-        accept_exp_point: Some(0), highest_point: Some(0),
-    }).collect::<Vec<_>>();
-    for (activity_id, kind, entry_id, state, progress, ext) in rows {
-        let boss_type = if kind == ActivityStateKind::Act128Gallery.id() {
-            Some(entry_id)
-        } else {
-            config.boss_type(activity_id, entry_id)
-        };
-        if let Some(detail) = details.iter_mut().find(|d| d.r#type == boss_type) {
-            detail.highest_point = Some(detail.highest_point.unwrap_or(0).max(progress.max(0)));
-            if kind == ActivityStateKind::Act128Gallery.id() {
-                detail.accept_exp_point = Some(state.max(0));
-                detail.have_fight = Some(detail.have_fight.unwrap_or(false) || ext == "1" || progress > 0);
-            } else if progress > 0 {
-                detail.have_fight = Some(true);
-            }
-        }
-    }
-    Ok(details)
-}
-
-pub async fn get_gallery_infos(
-    db: &SqlitePool, player_id: i64, activity_id: Option<i32>,
-) -> Result<GetGalleryInfosReply, AppError> {
-    let activity_id = activity_id.ok_or(AppError::InvalidRequest)?;
-    ensure_act128_activity(activity_id)?;
-    let mut conn = db.acquire().await?;
-    Ok(GetGalleryInfosReply {
-        activity_id: Some(activity_id),
-        gallery_detail: gallery_details(&mut conn, player_id).await?,
-    })
-}
-
-pub async fn get_act128_exp(
-    db: &SqlitePool, player_id: i64, activity_id: Option<i32>, boss_type: Option<i32>,
-) -> Result<Act128ExpClaim, AppError> {
-    let activity_id = activity_id.ok_or(AppError::InvalidRequest)?;
-    let boss_type = boss_type.ok_or(AppError::InvalidRequest)?;
-    ensure_act128_activity(activity_id)?;
-    let config = config::activity128_gallery::data()?;
-    let gallery = config.gallery(boss_type).ok_or(AppError::InvalidRequest)?;
-    let tables = config::configs::get();
-    let currency_id = tables.activity128_rank_currency_id().ok_or(AppError::InvalidRequest)?;
-    let now = ServerTime::now_ms();
-    let mut tx = db.begin().await?;
-    // Acquire the SQLite write lock before reading the claim cursor, so two
-    // simultaneous requests cannot both grant the same threshold.
-    sqlx::query("INSERT OR IGNORE INTO user_activity_state
-        (user_id, activity_id, kind, entry_id, state, progress, ext, updated_at)
-        VALUES (?, 0, ?, ?, 0, 0, '', ?)")
-        .bind(player_id).bind(ActivityStateKind::Act128Gallery.id()).bind(boss_type).bind(now)
-        .execute(&mut *tx).await?;
-    let detail = gallery_details(&mut tx, player_id).await?.into_iter()
-        .find(|d| d.r#type == Some(boss_type)).ok_or(AppError::InvalidRequest)?;
-    let accepted = detail.accept_exp_point.unwrap_or(0);
-    let highest = detail.highest_point.unwrap_or(0);
-    let mut gained: i32 = 0;
-    for (&point, &exp) in gallery.point.iter().zip(&gallery.point_exp) {
-        if point > accepted && point <= highest {
-            gained = gained.checked_add(exp).ok_or(AppError::InvalidRequest)?;
-        }
-    }
-    let previous_exp = sqlx::query_scalar::<_, i32>(
-        "SELECT quantity FROM currencies WHERE user_id = ? AND currency_id = ?")
-        .bind(player_id).bind(currency_id).fetch_optional(&mut *tx).await?.unwrap_or(0);
-    let exp = previous_exp.checked_add(gained).filter(|v| *v >= 0)
-        .ok_or(AppError::InvalidRequest)?;
-    let level = tables.activity128_rank(exp).ok_or(AppError::InvalidRequest)?;
-    let new_accepted = if gained > 0 { highest.max(accepted) } else { accepted };
-    sqlx::query("UPDATE user_activity_state SET state = ?, progress = MAX(progress, ?),
-        ext = CASE WHEN ? THEN '1' ELSE ext END, updated_at = ?
-        WHERE user_id = ? AND activity_id = 0 AND kind = ? AND entry_id = ?")
-        .bind(new_accepted).bind(highest).bind(detail.have_fight.unwrap_or(false)).bind(now)
-        .bind(player_id).bind(ActivityStateKind::Act128Gallery.id()).bind(boss_type)
-        .execute(&mut *tx).await?;
-    if gained > 0 {
-        currencies::add_currency_in_transaction(&mut tx, player_id, currency_id, gained, now).await?;
-    }
-    tx.commit().await?;
-    Ok(Act128ExpClaim {
-        reply: Act128GetExpReply { activity_id: Some(activity_id), r#type: Some(boss_type),
-            accept_exp_point: Some(new_accepted), player_level: Some(level), player_exp: Some(exp) },
-        currency_change: (gained > 0).then_some((currency_id, gained)),
-    })
-}
+mod gallery;
+mod team;
+pub use gallery::{Act128ExpClaim, get_act128_exp, get_gallery_infos};
+pub(crate) use team::battle_bond_skills;
+pub use team::mane_formation;
 
 pub async fn act128_info(
     db: &SqlitePool,
@@ -135,13 +36,29 @@ pub async fn act128_info(
         ActivityStateKind::Act128BossScore,
     )
     .await?;
-    let milestone = activity_state::get(
+    let claimed_level = activity128::claimed_milestone_level(db, player_id).await?;
+    let mode = activity_state::get(
         db,
         player_id,
         activity_id,
-        ActivityStateKind::Act128Milestone,
+        ActivityStateKind::Act128ModeOpen,
     )
     .await?;
+    let teams = activity_state::get(
+        db,
+        player_id,
+        activity_id,
+        ActivityStateKind::Act128ModeTeam,
+    )
+    .await?;
+    let latest = activity_state::get(
+        db,
+        player_id,
+        activity_id,
+        ActivityStateKind::Act128RegularLatestScore,
+    )
+    .await?;
+    let tracks_latest = matches!(activity_id, 13916 | 13919);
     let (player_exp, player_level) = rank_state(db, player_id).await?;
     let mut boss_ids = tables
         .activity128_episode
@@ -152,35 +69,110 @@ pub async fn act128_info(
     boss_ids.sort_unstable();
     boss_ids.dedup();
 
-    let boss_detail = boss_ids
-        .into_iter()
-        .map(|boss_id| {
-            let (total, highest, ext) = saved.get(&boss_id).cloned().unwrap_or_default();
-            Ok(Act128BossDetail {
-                boss_id: Some(boss_id),
-                total_point: Some(total),
-                has_get_bonus_ids: claimed_reward_ids(&ext)?,
-                highest_point: Some(highest),
-                double_num: Some(0),
-                layer4_total_point: Some(0),
-                layer4_highest_point: Some(0),
-                sp_highest_point: Some(0),
-                ..Default::default()
-            })
-        })
-        .collect::<Result<Vec<_>, AppError>>()?;
+    let mut boss_detail = Vec::with_capacity(boss_ids.len());
+    for boss_id in boss_ids {
+        let (total, highest, ext) = saved.get(&boss_id).cloned().unwrap_or_default();
+        let team_ext = teams
+            .get(&boss_id)
+            .map(|(_, _, ext)| ext.as_str())
+            .unwrap_or("");
+        let latest_point = latest
+            .get(&boss_id)
+            .map_or(if tracks_latest { highest } else { 0 }, |(state, _, _)| {
+                *state
+            });
+        boss_detail.push(Act128BossDetail {
+            boss_id: Some(boss_id),
+            total_point: Some(total),
+            has_get_bonus_ids: claimed_reward_ids(&ext)?,
+            highest_point: Some(highest),
+            double_num: Some(0),
+            layer4_total_point: Some(0),
+            layer4_highest_point: Some(0),
+            sp_highest_point: Some(0),
+            sp_item_type_ids: Vec::new(),
+            latest_point: Some(latest_point),
+            act_mode_team: Some(
+                team::from_state(db, player_id, activity_id, boss_id, team_ext).await?,
+            ),
+        });
+    }
 
+    let boss_latest_sum = boss_detail.iter().fold(0i32, |total, boss| {
+        total.saturating_add(boss.latest_point.unwrap_or_default())
+    });
     Ok(Get128InfosReply {
         activity_id: Some(activity_id),
         boss_detail,
         player_level: Some(player_level),
         player_exp: Some(player_exp),
-        gain_milestone_level: Some(
-            milestone
-                .get(&0)
-                .map(|(state, _, _)| *state)
+        gain_milestone_level: Some(claimed_level),
+        is_activity_mode_open: Some(
+            mode.get(&0)
+                .map(|(state, _, _)| *state != 0)
                 .unwrap_or_default(),
         ),
+        max_total_latest_point: Some(
+            latest
+                .get(&0)
+                .map_or_else(|| boss_latest_sum, |(peak, _, _)| *peak),
+        ),
+    })
+}
+
+pub async fn set_act128_team(
+    db: &SqlitePool,
+    player_id: i64,
+    activity_id: i32,
+    boss_id: i32,
+    front: Vec<Act128ActModeHeroSlot>,
+    back: Vec<Act128ActModeHeroSlot>,
+    add_bond_group_id: i32,
+) -> Result<SetAct128TeamReply, AppError> {
+    team::set(
+        db,
+        player_id,
+        activity_id,
+        boss_id,
+        front,
+        back,
+        add_bond_group_id,
+    )
+    .await
+}
+
+pub async fn reset_act128_team(
+    db: &SqlitePool,
+    player_id: i64,
+    activity_id: i32,
+    boss_id: i32,
+) -> Result<ResetAct128TeamReply, AppError> {
+    team::reset(db, player_id, activity_id, boss_id).await
+}
+
+pub async fn change_act_mode(
+    db: &SqlitePool,
+    player_id: i64,
+    activity_id: i32,
+    open: bool,
+) -> Result<Act128ChangeActModeReply, AppError> {
+    ensure_act128_activity(activity_id)?;
+    activity_state::set(
+        db,
+        player_id,
+        activity_id,
+        ActivityStateSet {
+            kind: ActivityStateKind::Act128ModeOpen,
+            entry_id: 0,
+            state: i32::from(open),
+            progress: 0,
+            ext: "",
+        },
+    )
+    .await?;
+    Ok(Act128ChangeActModeReply {
+        activity_id: Some(activity_id),
+        is_activity_mode_open: Some(open),
     })
 }
 
@@ -292,38 +284,16 @@ pub async fn get_act128_milestone_bonus(
     let activity_id = activity_id.ok_or(AppError::InvalidRequest)?;
     ensure_act128_activity(activity_id)?;
     let (_, player_level) = rank_state(db, player_id).await?;
-    let states = activity_state::get(
-        db,
-        player_id,
-        activity_id,
-        ActivityStateKind::Act128Milestone,
-    )
-    .await?;
-    let claimed_level = states
-        .get(&0)
-        .map(|(state, _, _)| *state)
-        .unwrap_or_default();
+    let mut tx = db.begin().await?;
+    let claimed_level = activity128::lock_milestone(&mut tx, player_id).await?;
     let levels = config::configs::get()
         .activity128_milestone_levels(claimed_level, player_level)
         .ok_or(AppError::InvalidRequest)?;
     let parsed = parse_milestone_rewards(levels.iter().map(|level| level.bonus.as_str()))?;
     let material_changes = parsed.material_changes();
 
-    let mut tx = db.begin().await?;
-    let advanced = activity_state::transition_in_transaction(
-        &mut tx,
-        player_id,
-        activity_id,
-        claimed_level,
-        ActivityStateSet {
-            kind: ActivityStateKind::Act128Milestone,
-            entry_id: 0,
-            state: player_level,
-            progress: 0,
-            ext: "",
-        },
-    )
-    .await?;
+    let advanced =
+        activity128::save_milestone(&mut tx, player_id, claimed_level, player_level).await?;
     if !advanced {
         return Err(AppError::InvalidRequest);
     }
@@ -382,49 +352,94 @@ pub async fn settle_act128_score_in_transaction(
     episode_id: i32,
     battle_id: i32,
     score: i32,
-) -> Result<(), AppError> {
+) -> Result<Vec<UserTask>, AppError> {
     let Some(route) = config::configs::get().activity128_battle(episode_id, battle_id) else {
-        return Ok(());
+        return Ok(Vec::new());
     };
-    if score < 0 {
-        return Ok(());
+    if score <= 0 {
+        return Ok(Vec::new());
     }
 
-    let boss_config = config::activity128_gallery::data()?;
-    if let Some(boss_type) = boss_config.boss_type(route.activity_id, route.boss_id)
-        .filter(|boss_type| boss_config.gallery(*boss_type).is_some()) {
-        sqlx::query("INSERT INTO user_activity_state
-            (user_id, activity_id, kind, entry_id, state, progress, ext, updated_at)
-            VALUES (?, 0, ?, ?, 0, ?, '1', ?)
-            ON CONFLICT(user_id, activity_id, kind, entry_id) DO UPDATE SET
-              progress = MAX(user_activity_state.progress, excluded.progress),
-              ext = '1', updated_at = excluded.updated_at")
-            .bind(player_id).bind(ActivityStateKind::Act128Gallery.id()).bind(boss_type)
-            .bind(score).bind(ServerTime::now_ms()).execute(&mut **tx).await?;
-    }
-    if score == 0 {
-        return Ok(());
-    }
-
-    sqlx::query(
+    let tracks_latest = matches!(route.activity_id, 13916 | 13919);
+    let cap = config::get()
+        .activity128_stage
+        .iter()
+        .find(|stage| {
+            tracks_latest && stage.activity_id == route.activity_id && stage.stage == route.boss_id
+        })
+        .map(|stage| stage.max_points)
+        .filter(|&cap| cap > 0)
+        .unwrap_or(i32::MAX);
+    let (total, highest) = sqlx::query_as::<_, (i32, i32)>(
         "INSERT INTO user_activity_state
             (user_id, activity_id, kind, entry_id, state, progress, ext, updated_at)
          VALUES (?, ?, ?, ?, ?, ?, '', ?)
          ON CONFLICT(user_id, activity_id, kind, entry_id) DO UPDATE SET
-            state = MIN(2147483647, user_activity_state.state + excluded.state),
+            state = MIN(?, user_activity_state.state + excluded.state),
             progress = MAX(user_activity_state.progress, excluded.progress),
-            updated_at = excluded.updated_at",
+            updated_at = excluded.updated_at
+         RETURNING state, progress",
     )
     .bind(player_id)
     .bind(route.activity_id)
     .bind(ActivityStateKind::Act128BossScore.id())
     .bind(route.boss_id)
-    .bind(score)
+    .bind(score.min(cap))
     .bind(score)
     .bind(ServerTime::now_ms())
-    .execute(&mut **tx)
+    .bind(cap)
+    .fetch_one(&mut **tx)
     .await?;
-    Ok(())
+    if tracks_latest {
+        let latest_kind = ActivityStateKind::Act128RegularLatestScore.id();
+        let now = ServerTime::now_ms();
+        sqlx::query(
+            "INSERT INTO user_activity_state
+                (user_id, activity_id, kind, entry_id, state, progress, ext, updated_at)
+             VALUES (?, ?, ?, ?, ?, 0, '', ?)
+             ON CONFLICT(user_id, activity_id, kind, entry_id) DO UPDATE SET
+                state = excluded.state, updated_at = excluded.updated_at",
+        )
+        .bind(player_id)
+        .bind(route.activity_id)
+        .bind(latest_kind)
+        .bind(route.boss_id)
+        .bind(score)
+        .bind(now)
+        .execute(&mut **tx)
+        .await?;
+
+        sqlx::query(
+            "INSERT INTO user_activity_state (user_id, activity_id, kind, entry_id, state, updated_at)
+             SELECT ?, ?, ?, 0, MIN(2147483647, COALESCE(SUM(COALESCE(latest.state, score.progress)), 0)), ?
+             FROM user_activity_state score
+             LEFT JOIN user_activity_state latest
+               ON latest.user_id = score.user_id AND latest.activity_id = score.activity_id
+              AND latest.kind = ? AND latest.entry_id = score.entry_id
+             WHERE score.user_id = ? AND score.activity_id = ? AND score.kind = ?
+             ON CONFLICT(user_id, activity_id, kind, entry_id)
+             DO UPDATE SET state = MAX(user_activity_state.state, excluded.state), updated_at = excluded.updated_at",
+        )
+        .bind(player_id)
+        .bind(route.activity_id)
+        .bind(latest_kind)
+        .bind(now)
+        .bind(latest_kind)
+        .bind(player_id)
+        .bind(route.activity_id)
+        .bind(ActivityStateKind::Act128BossScore.id())
+        .execute(&mut **tx)
+        .await?;
+    }
+    Ok(tasks::act128::sync_score(
+        tx,
+        player_id,
+        route.activity_id,
+        route.boss_id,
+        total,
+        highest,
+    )
+    .await?)
 }
 
 #[cfg(test)]
@@ -432,94 +447,7 @@ mod tests {
     use super::*;
     use sqlx::sqlite::SqlitePoolOptions;
 
-    #[tokio::test]
-    async fn gallery_restores_historical_scores_and_claims_each_threshold_once() {
-        let data_dir = format!("{}/../data/excel2json", env!("CARGO_MANIFEST_DIR"));
-        let _ = config::init(&data_dir);
-        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
-        let activity_id = seed_rank_player(&db, 80, 0, 0).await;
-        // Boss type 106 appeared as stage 2 in both of these seasons.
-        for (activity, stage, total, best) in [(13609, 2, 12_000_000, 5_100_000),
-                                                (138520, 2, 7_000_000, 4_000_000)] {
-            activity_state::set(&db, 80, activity, ActivityStateSet {
-                kind: ActivityStateKind::Act128BossScore, entry_id: stage, state: total,
-                progress: best, ext: "",
-            }).await.unwrap();
-        }
-        let get = || get_gallery_infos(&db, 80, Some(activity_id));
-        let before = get().await.unwrap();
-        let item = before.gallery_detail.iter().find(|d| d.r#type == Some(106)).unwrap();
-        assert_eq!((item.have_fight, item.highest_point, item.accept_exp_point),
-                   (Some(true), Some(5_100_000), Some(0)));
-        let untouched = before.gallery_detail.iter().find(|d| d.r#type == Some(101)).unwrap();
-        assert_eq!((untouched.have_fight, untouched.highest_point), (Some(false), Some(0)));
-
-        let first = get_act128_exp(&db, 80, Some(activity_id), Some(106)).await.unwrap();
-        assert_eq!((first.reply.player_exp, first.reply.accept_exp_point), (Some(400), Some(5_100_000)));
-        assert_eq!(first.currency_change, Some((3206, 400)));
-        let duplicate = get_act128_exp(&db, 80, Some(activity_id), Some(106)).await.unwrap();
-        assert_eq!(duplicate.reply.player_exp, Some(400));
-        assert_eq!(duplicate.currency_change, None);
-
-        let mut tx = db.begin().await.unwrap();
-        settle_act128_score_in_transaction(&mut tx, 80, 13500420, 118353100, 7_500_000)
-            .await.unwrap();
-        tx.commit().await.unwrap();
-        let next = get_act128_exp(&db, 80, Some(activity_id), Some(106)).await.unwrap();
-        assert_eq!((next.reply.player_exp, next.reply.accept_exp_point), (Some(450), Some(7_500_000)));
-        assert_eq!(next.currency_change, Some((3206, 50)));
-        assert!(get_act128_exp(&db, 80, Some(activity_id), Some(9999)).await.is_err());
-        let item = get().await.unwrap().gallery_detail.into_iter().find(|d| d.r#type == Some(106)).unwrap();
-        assert_eq!((item.have_fight, item.highest_point, item.accept_exp_point),
-                   (Some(true), Some(7_500_000), Some(7_500_000)));
-    }
-
-    #[tokio::test]
-    async fn gallery_records_zero_score_fight_and_transaction_rollback() {
-        let data_dir = format!("{}/../data/excel2json", env!("CARGO_MANIFEST_DIR"));
-        let _ = config::init(&data_dir);
-        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
-        let activity_id = seed_rank_player(&db, 81, 0, 0).await;
-        let mut tx = db.begin().await.unwrap();
-        settle_act128_score_in_transaction(&mut tx, 81, 13500420, 118353100, 0).await.unwrap();
-        tx.rollback().await.unwrap();
-        let before = get_gallery_infos(&db, 81, Some(activity_id)).await.unwrap();
-        assert_eq!(before.gallery_detail.iter().find(|d| d.r#type == Some(106)).unwrap().have_fight, Some(false));
-        let mut tx = db.begin().await.unwrap();
-        settle_act128_score_in_transaction(&mut tx, 81, 13500420, 118353100, 0).await.unwrap();
-        tx.commit().await.unwrap();
-        let after = get_gallery_infos(&db, 81, Some(activity_id)).await.unwrap();
-        let detail = after.gallery_detail.iter().find(|d| d.r#type == Some(106)).unwrap();
-        assert_eq!((detail.have_fight, detail.highest_point), (Some(true), Some(0)));
-        let claim = get_act128_exp(&db, 81, Some(activity_id), Some(106)).await.unwrap();
-        assert_eq!(claim.currency_change, None);
-    }
-
-    #[tokio::test]
-    async fn gallery_concurrent_claims_never_double_pay() {
-        let data_dir = format!("{}/../data/excel2json", env!("CARGO_MANIFEST_DIR"));
-        let _ = config::init(&data_dir);
-        let url = format!("sqlite:file:act128-gallery-{}?mode=memory&cache=shared", ServerTime::now_ms());
-        let db = SqlitePoolOptions::new().max_connections(4).connect(&url).await.unwrap();
-        let activity_id = seed_rank_player(&db, 82, 0, 0).await;
-        activity_state::set(&db, 82, 138520, ActivityStateSet {
-            kind: ActivityStateKind::Act128BossScore, entry_id: 2, state: 5_100_000,
-            progress: 5_100_000, ext: "",
-        }).await.unwrap();
-        let (left, right) = tokio::join!(
-            get_act128_exp(&db, 82, Some(activity_id), Some(106)),
-            get_act128_exp(&db, 82, Some(activity_id), Some(106))
-        );
-        assert!(left.is_ok() || right.is_ok());
-        let exp: i32 = sqlx::query_scalar("SELECT quantity FROM currencies WHERE user_id = ? AND currency_id = ?")
-            .bind(82).bind(3206).fetch_one(&db).await.unwrap();
-        assert_eq!(exp, 400);
-        let retry = get_act128_exp(&db, 82, Some(activity_id), Some(106)).await.unwrap();
-        assert_eq!(retry.currency_change, None);
-        assert_eq!(retry.reply.player_exp, Some(400));
-    }
-
-    async fn seed_rank_player(
+    pub(super) async fn seed_rank_player(
         db: &SqlitePool,
         player_id: i64,
         exp: i32,
@@ -567,6 +495,76 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn featured_observation_reloads_latest_and_combined_record() {
+        let data_dir = format!("{}/../data/excel2json", env!("CARGO_MANIFEST_DIR"));
+        let _ = config::init(&data_dir);
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        database::run_migrations(&db).await.unwrap();
+        sqlx::query(
+            "INSERT INTO users (id,username,created_at,updated_at) VALUES (7,'featured',0,0)",
+        )
+        .execute(&db)
+        .await
+        .unwrap();
+        for (episode, battle, score) in [
+            (13500425, 120395101, 500),
+            (13500426, 120395201, 300),
+            (13500425, 120395101, 100),
+        ] {
+            let mut tx = db.begin().await.unwrap();
+            settle_act128_score_in_transaction(&mut tx, 7, episode, battle, score)
+                .await
+                .unwrap();
+            tx.commit().await.unwrap();
+        }
+        let info = act128_info(&db, 7, Some(13919)).await.unwrap();
+        let boss = info
+            .boss_detail
+            .iter()
+            .find(|boss| boss.boss_id == Some(1))
+            .unwrap();
+        assert_eq!(
+            (boss.latest_point, boss.highest_point, boss.total_point),
+            (Some(100), Some(500), Some(600))
+        );
+        assert_eq!(info.max_total_latest_point, Some(800));
+    }
+
+    #[tokio::test]
+    async fn november_regular_observation_resumes_saved_scores_and_caps_total() {
+        let _ = config::init(&format!(
+            "{}/../data/excel2json",
+            env!("CARGO_MANIFEST_DIR")
+        ));
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        database::run_migrations(&db).await.unwrap();
+        sqlx::query(
+            "INSERT INTO users (id,username,created_at,updated_at) VALUES (7,'regular',0,0)",
+        )
+        .execute(&db)
+        .await
+        .unwrap();
+        for (kind, state, progress) in [(37, 596179, 448207), (48, 448207, 0)] {
+            sqlx::query("INSERT INTO user_activity_state (user_id,activity_id,kind,entry_id,state,progress,updated_at) VALUES (7,13916,?,1,?,?,0)").bind(kind).bind(state).bind(progress).execute(&db).await.unwrap();
+        }
+        for (episode, battle, score) in [
+            (13500422, 109390001, 4_455_185),
+            (13500424, 103370111, 3_863_740),
+            (13500423, 109380001, 1_582_118),
+        ] {
+            let mut tx = db.begin().await.unwrap();
+            settle_act128_score_in_transaction(&mut tx, 7, episode, battle, score)
+                .await
+                .unwrap();
+            tx.commit().await.unwrap();
+        }
+        let info = act128_info(&db, 7, Some(13916)).await.unwrap();
+        assert_eq!(info.boss_detail[0].total_point, Some(5_000_000));
+        assert_eq!(info.boss_detail[0].latest_point, Some(4_455_185));
+        assert_eq!(info.max_total_latest_point, Some(9_901_043));
+    }
+
+    #[tokio::test]
     async fn score_settlement_accumulates_total_and_preserves_the_best_attempt() {
         let data_dir = format!("{}/../data/excel2json", env!("CARGO_MANIFEST_DIR"));
         let _ = config::init(&data_dir);
@@ -596,6 +594,10 @@ mod tests {
             .unwrap();
         assert_eq!(boss.total_point, Some(4_580_748));
         assert_eq!(boss.highest_point, Some(4_580_648));
+        assert_eq!(boss.latest_point, Some(0));
+        assert_eq!(boss.act_mode_team, Some(Default::default()));
+        assert_eq!(reply.is_activity_mode_open, Some(false));
+        assert_eq!(reply.max_total_latest_point, Some(0));
     }
 
     #[tokio::test]
@@ -668,6 +670,45 @@ mod tests {
                 .gain_milestone_level,
             Some(4)
         );
+    }
+
+    #[tokio::test]
+    async fn regular_and_joint_reports_share_the_saved_witness_rewards() {
+        let data_dir = format!("{}/../data/excel2json", env!("CARGO_MANIFEST_DIR"));
+        let _ = config::init(&data_dir);
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        let player_id = 13;
+        seed_rank_player(&db, player_id, 700, 0).await;
+        activity_state::set(
+            &db,
+            player_id,
+            13916,
+            ActivityStateSet {
+                kind: ActivityStateKind::Act128Milestone,
+                entry_id: 0,
+                state: 2,
+                progress: 0,
+                ext: "",
+            },
+        )
+        .await
+        .unwrap();
+        let before = act128_info(&db, player_id, Some(13919)).await.unwrap();
+        assert_eq!(before.gain_milestone_level, Some(2));
+
+        let claim = get_act128_milestone_bonus(&db, player_id, Some(13919))
+            .await
+            .unwrap();
+        assert_eq!(claim.reply.activity_id, Some(13919));
+        assert_eq!(claim.reply.gain_milestone_level, Some(7));
+        assert_eq!(claim.material_changes, vec![(1, 120013, 2), (1, 110404, 1)]);
+
+        let regular = act128_info(&db, player_id, Some(13916)).await.unwrap();
+        assert_eq!(regular.gain_milestone_level, Some(7));
+        assert!(matches!(
+            get_act128_milestone_bonus(&db, player_id, Some(13916)).await,
+            Err(AppError::InvalidRequest)
+        ));
     }
 
     #[tokio::test]
@@ -755,16 +796,9 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(total, 3);
-        let cursor: i32 = sqlx::query_scalar(
-            "SELECT state FROM user_activity_state
-             WHERE user_id = ? AND activity_id = ? AND kind = ? AND entry_id = 0",
-        )
-        .bind(player_id)
-        .bind(activity_id)
-        .bind(ActivityStateKind::Act128Milestone.id())
-        .fetch_one(&db)
-        .await
-        .unwrap();
+        let cursor = activity128::claimed_milestone_level(&db, player_id)
+            .await
+            .unwrap();
         assert_eq!(cursor, 7);
     }
 }

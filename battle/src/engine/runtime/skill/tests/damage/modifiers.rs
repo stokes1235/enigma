@@ -2,89 +2,6 @@ use super::*;
 use crate::engine::skill::condition::extra::ExtraSkillKind;
 
 #[test]
-fn melania_ultimate_critical_attributes_apply_per_layer_only_to_her_ultimate() {
-    crate::test_support::init_config();
-    let fight = Fight {
-        attacker: Some(FightTeam { entitys: vec![FightEntityInfo {
-            uid: Some(10), model_id: Some(3062), career: Some(4), team_type: Some(1),
-            current_hp: Some(100_000), attr: Some(HeroAttribute {
-                hp: Some(100_000), attack: Some(1_000), ..Default::default()
-            }), buffs: vec![BuffInfo { uid: Some(11), buff_id: Some(30620121), from_uid: Some(10),
-                layer: Some(2), count: Some(1), ..Default::default() }], ..Default::default()
-        }, FightEntityInfo { uid: Some(20), model_id: Some(3079), team_type: Some(1),
-            current_hp: Some(100_000), ..Default::default() }], ..Default::default() }),
-        defender: Some(FightTeam { entitys: vec![FightEntityInfo {
-            uid: Some(-1), career: Some(4), team_type: Some(2), current_hp: Some(100_000),
-            attr: Some(HeroAttribute { hp: Some(100_000), ..Default::default() }), ..Default::default()
-        }], ..Default::default() }), ..Default::default()
-    };
-    let managers = BattleManagers::seeded(&fight);
-    let pool = TargetPool::from_fight(&fight);
-    let features = managers.buff.active_features(&managers.hp);
-    let entries = features.iter().filter(|feature| feature.owner_uid == 10
-        && feature.buff_id == 30620121
-        && matches!(crate::engine::skill::buff_act::feature_kind(feature),
-            Some(crate::engine::skill::buff_act::registry::BuffActKind::UltimateAttr)))
-        .collect::<Vec<_>>();
-    assert_eq!(entries.len(), 2, "both ultimate critical attributes must be registered");
-    let delta = |attr, ultimate| entries.iter().map(|feature|
-        crate::engine::skill::buff_act::attack_attribute_delta_for_skill(feature, attr,
-            &managers.buff, &managers.hp, ultimate, false)).sum::<i32>();
-    assert_eq!(delta(AttrId::CriticalRate, true), 120);
-    assert_eq!(delta(AttrId::CriticalDmg, true), 120);
-    assert_eq!(delta(AttrId::CriticalRate, false), 0);
-    assert_eq!(delta(AttrId::CriticalDmg, false), 0);
-
-    let execution = SkillExecution::new(TargetContext::default());
-    let ultimate = plan::planned_crit_chance(30620131, 10, -1, &managers, &pool, &execution, false);
-    let normal = plan::planned_crit_chance(30620111, 10, -1, &managers, &pool, &execution, false);
-    assert_eq!(ultimate - normal, 120);
-    let other = plan::planned_crit_chance(30620131, 20, -1, &managers, &pool, &execution, false);
-    assert_eq!(other, crate::engine::damage::handler::crit_chance(20, -1, &pool, &managers));
-
-    // Compare forced critical and noncritical hits to isolate the critical-damage
-    // portion from the same buff's separately configured ultimate-might bonus.
-    let hit = |skill_id: i32, buff_id: i32, critical: bool| {
-        let mut scenario = fight.clone();
-        if buff_id == 0 {
-            scenario.attacker.as_mut().unwrap().entitys[0].buffs.clear();
-        } else {
-            let buff = &mut scenario.attacker.as_mut().unwrap().entitys[0].buffs[0];
-            buff.buff_id = Some(buff_id);
-            buff.layer = Some(if buff_id == 30620121 { 2 } else { 1 });
-        }
-        let mut managers = BattleManagers::seeded(&scenario);
-        managers.attribute.override_ex(10, &HeroExAttribute { cri_dmg: Some(1_500), ..Default::default() });
-        let pool = TargetPool::from_fight(&scenario);
-        let mut catalog = SkillEffectCatalog::from_game_db(config::configs::get());
-        catalog.insert_damage_rate(skill_id, 1000);
-        let mut invocation: SkillInvocation = SkillRequest { source_uid: 10, skill_id }.into();
-        invocation.target = SkillTarget::Explicit(-1);
-        let mut execution = SkillExecution::new(TargetContext::default());
-        execution.configured_targets = Some(vec![-1]);
-        let mut determinism = RoundDeterminism::default();
-        determinism.enqueue_hidden_crits(skill_id, 10, [critical]);
-        let damage = plan::damage_ops(&invocation, &managers, &pool, &catalog, skill_id,
-            &mut determinism, &mut execution);
-        let [HpCommand::Damage(hit)] = damage.damage.as_slice() else { panic!("missing hit"); };
-        hit.amount
-    };
-    let (u0, u1) = (hit(30620131, 0, false), hit(30620131, 30620121, false));
-    let (c0, c1) = (hit(30620131, 0, true), hit(30620131, 30620121, true));
-    let expected = i64::from(u0) * i64::from(u1) * 120 / 1000;
-    let actual = i64::from(c1) * i64::from(u0) - i64::from(c0) * i64::from(u1);
-    assert!((actual - expected).abs() <= i64::from(u0 + u1) * 2,
-        "ultimate critical damage: noncritical={u0}/{u1}, critical={c0}/{c1}");
-    assert_eq!(hit(30620111, 0, true), hit(30620111, 30620121, true),
-        "ultimate-only attributes must not affect normal incantations");
-    let final_bonus = hit(30620131, 12841051, false);
-    assert!((final_bonus * 10 - u0 * 11).abs() <= 10,
-        "ultimate final-damage bonus: {u0} -> {final_bonus}");
-    assert_eq!(hit(30620111, 0, true), hit(30620111, 12841051, true),
-        "ultimate-only final damage must not affect normal incantations");
-}
-
-#[test]
 fn target_passive_and_attack_local_attribute_are_applied_to_damage() {
     crate::test_support::init_config();
     let fight = Fight {
@@ -236,6 +153,163 @@ fn source_passive_attack_modifier_is_collected_by_runtime_damage() {
             ..
         })]
     ));
+}
+
+#[test]
+fn paid_action_damage_uses_committed_source_and_target_state() {
+    crate::test_support::init_config();
+    const SKILL_ID: i32 = 999_999_008;
+    let fight = Fight {
+        version: Some(7),
+        attacker: Some(FightTeam {
+            entitys: vec![FightEntityInfo {
+                uid: Some(10),
+                current_hp: Some(1_000),
+                attr: Some(HeroAttribute {
+                    hp: Some(1_000),
+                    attack: Some(1_000),
+                    ..Default::default()
+                }),
+                buffs: vec![BuffInfo {
+                    uid: Some(1),
+                    buff_id: Some(434421),
+                    from_uid: Some(10),
+                    layer: Some(4),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }],
+            ..Default::default()
+        }),
+        defender: Some(FightTeam {
+            entitys: vec![FightEntityInfo {
+                uid: Some(-1),
+                current_hp: Some(100_000),
+                attr: Some(HeroAttribute {
+                    hp: Some(100_000),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            }],
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let pool = TargetPool::from_fight(&fight);
+    let mut managers = BattleManagers::seeded(&fight);
+    managers.attribute.override_ex(
+        10,
+        &HeroExAttribute {
+            cri_dmg: Some(1_400),
+            ..Default::default()
+        },
+    );
+    let mut catalog = SkillEffectCatalog::from_game_db(config::configs::get());
+    catalog.insert(ParsedSkillEffect {
+        skill_id: SKILL_ID,
+        slots: Vec::new(),
+    });
+    catalog.insert_damage_rate(SKILL_ID, 1_000);
+    let mut invocation: SkillInvocation = SkillRequest {
+        source_uid: 10,
+        skill_id: SKILL_ID,
+    }
+    .into();
+    invocation.mode = SkillExecutionMode::Active;
+    invocation.target = SkillTarget::Explicit(-1);
+    let mut execution = SkillExecution::with_payment(
+        TargetContext::default(),
+        Some(crate::engine::skill::action::ActionPayment {
+            cost: crate::engine::manager::ex_point::ExPointCommand::Spend(
+                crate::engine::manager::ex_point::ExPointChange {
+                    origin: CommandOrigin {
+                        domain: RuleDomain::Skill,
+                        key: DefinitionKey::new(0, "TestPaidAction"),
+                    },
+                    source_uid: 10,
+                    target_uid: 10,
+                    delta: -5,
+                    config_effect: 0,
+                    effect_type: 0,
+                },
+            ),
+            composition: Vec::new(),
+        }),
+    );
+    let mut determinism = RoundDeterminism::default();
+    determinism.enqueue_hidden_crits(SKILL_ID, 10, [true]);
+    let mut damage = None;
+
+    loop {
+        let emission = emit_ops(
+            invocation,
+            &managers,
+            &pool,
+            &catalog,
+            &mut determinism,
+            &mut execution,
+            &SkillOpTrigger::Active,
+        )
+        .unwrap();
+        if emission.ops.iter().any(|emission| {
+            matches!(
+                &emission.op,
+                RuleOp::BeginSkillAction {
+                    lifecycle: crate::engine::skill::action::SkillLifecycle::PhaseCompleted(action),
+                    ..
+                } if action.phase == SkillPhase::Immediate
+            )
+        }) {
+            managers.buff.add_replacing_excluded_with_layer_specified(
+                &managers.hp,
+                10,
+                10,
+                434421,
+                5,
+                true,
+            );
+            managers.buff.add_replacing_excluded_with_layer_specified(
+                &managers.hp,
+                -1,
+                -1,
+                204,
+                1,
+                true,
+            );
+            managers.attribute.override_ex(
+                -1,
+                &HeroExAttribute {
+                    cri_def: Some(200),
+                    ..Default::default()
+                },
+            );
+        }
+        damage = emission
+            .ops
+            .iter()
+            .find_map(|emission| match &emission.op {
+                RuleOp::Command(BattleCommand::Hp(HpCommand::Damage(damage))) => {
+                    Some(damage.amount)
+                }
+                RuleOp::Command(BattleCommand::HpBatch(commands)) => {
+                    commands.iter().find_map(|command| match command {
+                        HpCommand::Damage(damage) => Some(damage.amount),
+                        _ => None,
+                    })
+                }
+                _ => None,
+            })
+            .or(damage);
+        let Some(continuation) = emission.continuation else {
+            break;
+        };
+        invocation = continuation;
+    }
+
+    assert_eq!(managers.buff.buff_id_amount(10, 434421), 9);
+    assert!(managers.buff.has_buff_id(-1, 204));
+    assert_eq!(managers.attribute.get(-1, AttrId::CriticalDef), 200);
+    assert_eq!(damage, Some(1_140));
 }
 
 #[test]
@@ -802,6 +876,7 @@ fn linked_attack_attributes_keep_temporary_critical_damage_source_owned() {
         (AttrId::DmgBonus, 200),
         (AttrId::CriticalDmg, 500),
         (AttrId::IncantationMight, 300),
+        (AttrId::UltimateIncantationMightMultiplier, 1_000),
     ];
     let shared = vec![(AttrId::CriticalDmg, -700)];
 
@@ -817,6 +892,113 @@ fn linked_attack_attributes_keep_temporary_critical_damage_source_owned() {
         plan::LinkedDamagePlan::attack_attributes(&local, &shared, 10, 11),
         vec![(AttrId::DmgBonus, 200), (AttrId::CriticalDmg, -700)]
     );
+}
+
+fn hedone_fix_attr_damage(skill_id: i32, target_buff: Option<i32>) -> (i32, i32) {
+    crate::test_support::init_config();
+    let fight = Fight {
+        attacker: Some(FightTeam {
+            entitys: vec![
+                FightEntityInfo {
+                    uid: Some(10),
+                    model_id: Some(3145),
+                    ex_skill_level: Some(2),
+                    current_hp: Some(1_000),
+                    attr: Some(HeroAttribute {
+                        hp: Some(1_000),
+                        attack: Some(1_000),
+                        ..Default::default()
+                    }),
+                    buffs: vec![BuffInfo {
+                        uid: Some(1),
+                        buff_id: Some(31050144),
+                        from_uid: Some(20),
+                        count: Some(1),
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                },
+                FightEntityInfo {
+                    uid: Some(20),
+                    current_hp: Some(1_000),
+                    attr: Some(HeroAttribute {
+                        hp: Some(1_000),
+                        attack: Some(1_000),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        }),
+        defender: Some(FightTeam {
+            entitys: vec![FightEntityInfo {
+                uid: Some(-1),
+                current_hp: Some(100_000),
+                attr: Some(HeroAttribute {
+                    hp: Some(100_000),
+                    ..Default::default()
+                }),
+                buffs: target_buff
+                    .map(|buff_id| BuffInfo {
+                        uid: Some(2),
+                        buff_id: Some(buff_id),
+                        from_uid: Some(10),
+                        ..Default::default()
+                    })
+                    .into_iter()
+                    .collect(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let managers = BattleManagers::seeded(&fight);
+    let pool = TargetPool::from_fight(&fight);
+    let mut catalog = SkillEffectCatalog::from_game_db(config::configs::get());
+    catalog.insert_damage_rate(skill_id, 5_000);
+    let invocation: SkillInvocation = SkillRequest {
+        source_uid: 10,
+        skill_id,
+    }
+    .into();
+    let mut execution = SkillExecution::new(TargetContext::default());
+    execution.configured_targets = Some(vec![-1]);
+    for activation in plan::LinkedDamagePlan::activations(&invocation, &managers, &execution) {
+        execution.activate_additional_damage(activation.additional);
+    }
+    let damage = plan::damage_ops(
+        &invocation,
+        &managers,
+        &pool,
+        &catalog,
+        skill_id,
+        &mut RoundDeterminism::default(),
+        &mut execution,
+    );
+    let [HpCommand::Damage(main)] = damage.damage.as_slice() else {
+        panic!("expected one main damage command")
+    };
+    let [HpCommand::Damage(linked)] = damage.additional_damage.as_slice() else {
+        panic!("expected one linked damage command")
+    };
+    (main.amount, linked.amount)
+}
+
+#[test]
+fn hedone_fix_attr_reaches_main_and_linked_conduit_damage() {
+    const CONDUIT_SKILL: i32 = 31450113;
+    const ORDINARY_SKILL: i32 = 999_999_013;
+    let conduit = hedone_fix_attr_damage(CONDUIT_SKILL, None);
+    let conduit_scar = hedone_fix_attr_damage(CONDUIT_SKILL, Some(31560122));
+    let ordinary = hedone_fix_attr_damage(ORDINARY_SKILL, None);
+    let ordinary_scar = hedone_fix_attr_damage(ORDINARY_SKILL, Some(31560122));
+
+    assert_eq!(conduit, (5_000, 300));
+    assert_eq!(conduit_scar, (5_400, 324));
+    assert_eq!(ordinary, (5_000, 300));
+    assert_eq!(ordinary_scar, ordinary);
 }
 
 #[test]

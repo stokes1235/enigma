@@ -9,6 +9,8 @@ use crate::engine::{
 
 use super::entities;
 
+pub(crate) mod healing;
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct HpState {
     pub current: i32,
@@ -92,6 +94,21 @@ pub struct HpDamage {
     pub assassinate: bool,
     pub ignore_riposte: bool,
     pub hurt: HurtInfoData,
+}
+
+impl HpDamage {
+    pub(super) fn reduces_toughness(&self) -> bool {
+        match self.hurt.damage_from {
+            HurtDamageFromType::Skill => self.effect_kind != DamageEffectKind::Avoided,
+            HurtDamageFromType::SkillEffect | HurtDamageFromType::Additional => {
+                matches!(
+                    self.effect_kind,
+                    DamageEffectKind::Normal | DamageEffectKind::Critical
+                )
+            }
+            _ => false,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -278,6 +295,7 @@ pub struct HpChanges {
     pub fake_hp_consumed: Option<FakeHpConsumption>,
     pub team_shared_shield_absorbed: Option<TeamSharedShieldAbsorption>,
     pub team_shared_shield_removed: Option<crate::engine::manager::buff::BuffChanges>,
+    pub(crate) post_damage_expiry: Option<Box<super::buff::BuffChanges>>,
     pub shared_hurt: Option<Box<SharedHurt>>,
     pub shield_absorbed: Option<ShieldChange>,
     pub shield_granted: Option<ShieldGain>,
@@ -393,6 +411,16 @@ impl HpChanges {
                 skill_id: change.hurt.map(|hurt| hurt.skill_id).unwrap_or_default(),
                 target_uid: self.target_uid,
                 amount: change.delta.saturating_abs(),
+                from_attack: self.damage.is_some_and(|damage| {
+                    matches!(
+                        damage.hurt.damage_from,
+                        HurtDamageFromType::Skill
+                            | HurtDamageFromType::SkillEffect
+                            | HurtDamageFromType::Additional
+                            | HurtDamageFromType::ShareHurt
+                            | HurtDamageFromType::AbsorbHurt
+                    )
+                }),
                 buff_uid: change
                     .hurt
                     .map(|hurt| hurt.buff_uid)
@@ -452,6 +480,9 @@ impl HpChanges {
         if let Some(removed) = &self.team_shared_shield_removed {
             events.extend(removed.events());
         }
+        if let Some(expired) = &self.post_damage_expiry {
+            events.extend(expired.events());
+        }
         if let Some(death) = self.death {
             let death = death.transition();
             events.push(BattleEvent::EntityDied(EntityDiedEvent {
@@ -466,6 +497,10 @@ impl HpChanges {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HpCommandError {
     InvalidCommand,
+    InvalidFoundationCounterState,
+    InvalidFoundationState,
+    InvalidRippleBalance,
+    UnsupportedFoundationInteraction,
     MissingTarget(i64),
     InvalidTeamSharedState,
     InvalidShareHurtState,
@@ -483,6 +518,8 @@ pub struct HpManager {
     total_damage_dealt: HashMap<i64, i64>,
     total_damage_taken: HashMap<i64, i64>,
     total_healing_done: HashMap<i64, i64>,
+    peak_damage_dealt: HashMap<i64, i64>,
+    total_healing_received: HashMap<i64, i64>,
     order: Vec<i64>,
 }
 

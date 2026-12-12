@@ -52,6 +52,8 @@ pub enum FrameOwner {
     },
     SetupMechanic,
     LifecycleMechanic,
+    InitialSovereignBoost,
+    ArrayDuration,
     BuffDuration {
         owner_uid: i64,
         buff_uid: i64,
@@ -66,12 +68,16 @@ pub enum FrameOwner {
         target_uid: i64,
     },
     RoundPhase(RoundPhase),
+    SynchronizationCardState {
+        source_uid: i64,
+    },
     Command,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RoundPhase {
     ActionPhaseStart { team: i32 },
+    ActionPhaseEnd { team: i32 },
     CardRefill,
     RoundStartEvent,
     RoundStartSettlement,
@@ -102,6 +108,11 @@ pub enum FrameTrigger {
 pub enum RoundCue {
     // A skill cast by another skill keeps its step even when it changes nothing.
     CastStep,
+    /// The physical actor remains the deployed hero; the client renders the
+    /// frozen support character for this incantation.
+    SupportHero {
+        hero_id: i32,
+    },
     EnterFightDeal,
     ClearUniversalCard,
     DealCard1,
@@ -214,6 +225,19 @@ pub(crate) fn push_frame_cue(frames: &mut [SemanticFrame], path: &[usize], cue: 
     frame_mut(frames, path).items.push(FrameItem::Cue(cue));
 }
 
+pub(crate) fn set_support_hero(frames: &mut [SemanticFrame], path: &[usize], hero_id: i32) {
+    let frame = frame_mut(frames, path);
+    if !frame
+        .items
+        .iter()
+        .any(|item| matches!(item, FrameItem::Cue(RoundCue::SupportHero { .. })))
+    {
+        frame
+            .items
+            .push(FrameItem::Cue(RoundCue::SupportHero { hero_id }));
+    }
+}
+
 pub(crate) fn push_frame_child(frames: &mut [SemanticFrame], path: &[usize], child: SemanticFrame) {
     frame_mut(frames, path)
         .items
@@ -277,7 +301,7 @@ fn setup_entity_scope_path(frames: &[SemanticFrame], path: &[usize]) -> Option<F
     setup_entity
 }
 
-fn frame_at<'a>(frames: &'a [SemanticFrame], path: &[usize]) -> &'a SemanticFrame {
+pub(crate) fn frame_at<'a>(frames: &'a [SemanticFrame], path: &[usize]) -> &'a SemanticFrame {
     let (&root, children) = path.split_first().expect("a frame path has a root");
     let mut frame = frames.get(root).expect("frame root exists");
     for &child in children {

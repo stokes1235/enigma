@@ -2,6 +2,49 @@ use super::*;
 use crate::engine::manager::buff::BuffGrant;
 
 #[test]
+fn extra_round_keeps_mane_bright_until_the_defender_finishes_its_turn() {
+    init_config();
+    let fight = Fight {
+        attacker: Some(FightTeam {
+            entitys: vec![FightEntityInfo {
+                uid: Some(10),
+                current_hp: Some(100),
+                ..Default::default()
+            }],
+            ..Default::default()
+        }),
+        defender: Some(FightTeam {
+            entitys: vec![FightEntityInfo {
+                uid: Some(-1),
+                current_hp: Some(100),
+                buffs: vec![BuffInfo {
+                    uid: Some(1),
+                    buff_id: Some(7111),
+                    from_uid: Some(10),
+                    layer: Some(2),
+                    duration: Some(1),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }],
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let pool = TargetPool::from_fight(&fight);
+    let mut managers = BattleManagers::seeded(&fight);
+    let catalog = SkillEffectCatalog::default();
+    let mut determinism = RoundDeterminism::default();
+    let context = TargetContext::default();
+
+    run_after_extra_round(&mut managers, &pool, &catalog, &mut determinism, context).unwrap();
+    assert_eq!(managers.buff.buff_id_amount(-1, 7111), 2);
+
+    run_after_ai_round_end(&mut managers, &pool, &catalog, &mut determinism, context).unwrap();
+    assert_eq!(managers.buff.buff_id_amount(-1, 7111), 0);
+}
+
+#[test]
 fn final_settlement_advances_final_stage_durations() {
     init_config();
     let fight = Fight {

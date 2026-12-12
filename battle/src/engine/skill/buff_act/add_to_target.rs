@@ -53,7 +53,13 @@ pub fn rule_ops(
     for &buff_id in buff_ids.iter().filter(|buff_id| **buff_id > 0) {
         *counts.entry(buff_id).or_insert(0) += 1;
     }
-    let targets = if target_uids.is_empty() {
+    let primary_bullet = kind == BuffActKind::AddToTarget
+        && matches!(subscriber.args.as_slice(), [1, _])
+        && managers.catalog().buff_has_effect_count(subscriber.buff_id)
+        && matches!(managers.buff.definition_features(subscriber.buff_id).as_slice(), [grant, bullet]
+            if grant.act_id() == Some(subscriber.key.definition.opcode)
+                && super::is_kind(bullet, BuffActKind::Bullet));
+    let targets = if primary_bullet || target_uids.is_empty() {
         vec![target_uid]
     } else {
         target_uids.to_vec()
@@ -522,8 +528,8 @@ mod tests {
             ..Default::default()
         });
         let event = BattleEvent::SkillAction(SkillActionEvent {
-            card_index: 0,
             source_uid: 99_998,
+            card_index: 0,
             skill_id: 2_240_001,
             target_uid: -1,
             target_uids: vec![-1],

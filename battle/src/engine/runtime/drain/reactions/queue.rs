@@ -3,6 +3,7 @@ use super::*;
 #[allow(clippy::too_many_arguments)]
 pub(in crate::engine::runtime::drain) fn queued_reactions(
     pool: &TargetPool,
+    catalog: &SkillEffectCatalog,
     dispatched: dispatcher::DispatchBatch,
     event: &BattleEvent,
     parent_path: Option<&[usize]>,
@@ -16,6 +17,7 @@ pub(in crate::engine::runtime::drain) fn queued_reactions(
     for pass in dispatched.into_passes() {
         reactions.extend(queued_reaction_pass(
             pool,
+            catalog,
             pass,
             event,
             parent_path,
@@ -32,6 +34,7 @@ pub(in crate::engine::runtime::drain) fn queued_reactions(
 #[allow(clippy::too_many_arguments)]
 fn queued_reaction_pass(
     pool: &TargetPool,
+    catalog: &SkillEffectCatalog,
     dispatched: dispatcher::DispatchBatch,
     event: &BattleEvent,
     parent_path: Option<&[usize]>,
@@ -93,7 +96,18 @@ fn queued_reaction_pass(
                 invocation.reaction_batch_id = Some(*batch_id);
                 invocation.reaction_action_path = action_path.clone();
             }
-            let frame_scope = definition.reaction_frame_scope;
+            let frame_scope = subscriber
+                .slot_index
+                .and_then(|slot_index| {
+                    catalog
+                        .get(subscriber.skill_id)
+                        .and_then(|effect| effect.slots.get(slot_index))
+                })
+                .and_then(|slot| {
+                    crate::engine::skill::behavior::registry::find(&slot.behavior)
+                        .and_then(|behavior| behavior.reaction_frame_scope)
+                })
+                .unwrap_or(definition.reaction_frame_scope);
             let frame_source_uid = match definition.reaction_frame_source {
                 crate::engine::skill::condition::registry::ReactionFrameSource::Subscriber => {
                     subscriber.owner_uid
@@ -186,7 +200,7 @@ fn queued_reaction_pass(
         })
         .collect::<Result<Vec<_>, DrainError>>()?;
     for (subscriber, ops) in dispatched.buff_acts {
-        let ops = ops.ok_or(DrainError::MissingBuffActOp(
+        let ops = ops?.ok_or(DrainError::MissingBuffActOp(
             subscriber.key.definition.opcode,
         ))?;
         let key = required_buff_act_definition(
@@ -197,8 +211,19 @@ fn queued_reaction_pass(
         let frame_group = Rc::new(RefCell::new(None));
         let independent_parent_group = Rc::new(RefCell::new(None));
         reactions.extend(ops.into_iter().map(|scoped| {
-            let causing_frame =
-                scoped.scope == crate::engine::skill::buff_act::BuffActFrameScope::CausingFrame;
+            use crate::engine::skill::buff_act::BuffActFrameScope;
+            let causing_path = reuse_path.or(parent_path);
+            let reused_path = match scoped.scope {
+                BuffActFrameScope::CausingFrame => causing_path,
+                BuffActFrameScope::ParentFrame => causing_path.map(|path| {
+                    if path.len() > 1 {
+                        &path[..path.len() - 1]
+                    } else {
+                        path
+                    }
+                }),
+                _ => None,
+            };
             let action_frame =
                 scoped.scope == crate::engine::skill::buff_act::BuffActFrameScope::ActionFrame;
             let independent_event = scoped.scope
@@ -220,10 +245,8 @@ fn queued_reaction_pass(
                 op: scoped.op,
                 trigger: SkillOpTrigger::Event(event.clone()),
                 skill_execution: None,
-                frame_path: causing_frame
-                    .then(|| reuse_path.or(parent_path).map(|path| path.to_vec()))
-                    .flatten(),
-                parent_path: (!causing_frame && !independent_event)
+                frame_path: reused_path.map(|path| path.to_vec()),
+                parent_path: (reused_path.is_none() && !independent_event)
                     .then(|| {
                         if action_frame {
                             action_path

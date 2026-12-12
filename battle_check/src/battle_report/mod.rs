@@ -380,7 +380,7 @@ mod tests {
         fs::create_dir_all(&outside).unwrap();
         if link_directory(&outside, &output).is_ok() {
             assert!(absolute_output(&output).is_err());
-            fs::remove_dir(&output).unwrap();
+            fs::remove_dir_all(&output).unwrap();
         }
         cleanup_owned_directory(&outside).unwrap();
     }
@@ -394,7 +394,7 @@ mod tests {
             let output = link.join("must-not-exist").join("report");
             assert!(absolute_output(&output).is_err());
             assert!(!outside.join("must-not-exist").exists());
-            fs::remove_dir(&link).unwrap();
+            fs::remove_dir_all(&link).unwrap();
         }
         cleanup_owned_directory(&outside).unwrap();
     }

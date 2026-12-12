@@ -138,9 +138,8 @@ fn accumulated_input_remainder_survives_the_round_boundary() {
 }
 
 #[test]
-fn opening_setup_uses_the_enabled_limit_for_accumulation_thresholds() {
+fn capacity_increases_are_available_immediately() {
     let mut manager = GaugeManager::default();
-    manager.begin_opening_setup();
     manager
         .execute_command(GaugeCommand::new(
             ORIGIN,
@@ -156,9 +155,8 @@ fn opening_setup_uses_the_enabled_limit_for_accumulation_thresholds() {
         ))
         .unwrap();
 
-    assert_eq!(manager.accumulation_max(KEY), Some(56));
-    manager.finish_opening_setup();
-    assert_eq!(manager.accumulation_max(KEY), Some(84));
+    assert_eq!(manager.get(KEY).unwrap().max, Some(84));
+    assert_eq!(manager.base_max(KEY), Some(56));
 }
 
 #[test]
@@ -543,7 +541,7 @@ fn positive_threshold_listener_can_settle_each_new_crossing_in_one_round() {
 }
 
 #[test]
-fn positive_threshold_listener_does_not_carry_partial_round_progress() {
+fn positive_threshold_listener_carries_partial_progress_and_pays_each_crossing_once() {
     let mut manager = GaugeManager::default();
     manager
         .execute_command(GaugeCommand::new(
@@ -568,7 +566,8 @@ fn positive_threshold_listener_does_not_carry_partial_round_progress() {
             GaugeOperation::ChangeValue { delta: 1 },
         ))
         .unwrap();
-    assert_eq!(manager.preview_positive_threshold(KEY, 20, 1021, 8, 1), 0);
+    assert_eq!(manager.settle_positive_threshold(KEY, 20, 1021, 8, 1), 1);
+    manager.begin_combat_round();
 
     manager
         .execute_command(GaugeCommand::new(
@@ -577,5 +576,5 @@ fn positive_threshold_listener_does_not_carry_partial_round_progress() {
             GaugeOperation::ChangeValue { delta: 7 },
         ))
         .unwrap();
-    assert_eq!(manager.settle_positive_threshold(KEY, 20, 1021, 8, 1), 1);
+    assert_eq!(manager.settle_positive_threshold(KEY, 20, 1021, 8, 1), 0);
 }

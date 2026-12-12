@@ -2,9 +2,7 @@ use rand::{SeedableRng, rngs::StdRng};
 use sonettobuf::{CardInfo, Fight};
 
 use crate::engine::manager::card::{
-    ai::{
-        generate_ai_deck_with_extra_actions, generated_ai_action_count, resolve_configured_targets,
-    },
+    ai::{self, resolve_configured_targets},
     draw::draw_guaranteed_by_uid,
     pool::{
         active_enemy_entities, active_player_uids, card_for, normal_player_candidate_pool_with,
@@ -53,6 +51,14 @@ pub(crate) fn preserve_generated_basic_coverage(fight: &Fight, cards: &mut [Card
     }
     let basics = normal_player_candidate_pool_with(fight, |_| false);
     preserve_basic_coverage(&basics, cards);
+    if let Some(red) = fight.attacker.iter().flat_map(|team| &team.sp_entitys)
+        .find(|entity| entity.model_id==Some(super::pool::TOWER_250_RED_HOOD) && entity.current_hp.unwrap_or(1)>0) {
+        if !cards.iter().any(|card|card.uid==red.uid) {
+            if let (Some(slot),Some(card))=(cards.iter().rposition(|c| cards.iter().filter(|other|other.uid==c.uid).count()>1),basics.iter().find(|card|card.uid==red.uid)) {
+                cards[slot]=card.clone();
+            }
+        }
+    }
 }
 
 pub(crate) fn preserve_basic_coverage(basics: &[CardInfo], cards: &mut [CardInfo]) {
@@ -243,11 +249,13 @@ pub fn start_decks_from_fight(
     captured: Option<(Vec<CardInfo>, Vec<CardInfo>)>,
 ) -> (Vec<CardInfo>, Vec<CardInfo>) {
     let decks = start_decks_from(
+        game_data,
         fight,
         ex_point,
         eureka,
         extra_ai_actions,
         seed_value,
+        &[],
         captured.map(|(ai, player)| CapturedDeckSeed::Opening {
             ai,
             player,
@@ -291,12 +299,19 @@ pub(crate) fn configured_start_decks(
     let mut current_fight = fight.clone();
     managers.sync_entities(&mut current_fight);
     let fight = &current_fight;
+    let pool = crate::engine::skill::target::TargetPool::from_fight_with_catalog(
+        managers.catalog(),
+        fight,
+    );
+    let prepared = super::prepared::cards(&pool, managers.card.prepared_ai_skills())?;
     let mut decks = start_decks_from(
+        managers.catalog().game_data(),
         fight,
         &managers.ex_point,
         &managers.eureka,
         extra_ai_actions,
         seed_value,
+        &prepared,
         captured,
         |allow_ex_skill| {
             crate::engine::manager::card::pool::player_candidate_pool_from(
@@ -314,15 +329,18 @@ pub(crate) fn configured_start_decks(
 
 #[allow(clippy::too_many_arguments)]
 fn start_decks_from(
+    game_data: &config::GameDB,
     fight: &Fight,
     ex_point: &crate::engine::manager::ex_point::ExPointManager,
     eureka: &crate::engine::manager::eureka::EurekaManager,
     extra_ai_actions: i32,
     seed_value: i32,
+    prepared: &[CardInfo],
     captured: Option<CapturedDeckSeed>,
     mut player_candidates: impl FnMut(bool) -> Vec<CardInfo>,
 ) -> ConfiguredStartDecks {
     let required_uids = active_player_uids(fight);
+    let ordinary_cards = ai::selectable_cards(Some(game_data), fight, ex_point, eureka);
     let valid_target_uids = fight
         .attacker
         .iter()
@@ -343,9 +361,12 @@ fn start_decks_from(
         };
         let mut captured_candidates = player_candidates(false);
         captured_candidates.extend(player_candidates(true));
-        let expected_ai_count =
-            generated_ai_action_count(fight, ex_point, eureka, extra_ai_actions);
-        let ai_candidates = active_enemy_entities(fight)
+        let expected_ai_count = if required_uids.is_empty() {
+            0
+        } else {
+            ai::action_count(ordinary_cards.len(), extra_ai_actions)
+        } + prepared.len();
+        let mut ai_candidates = active_enemy_entities(fight)
             .into_iter()
             .flat_map(|entity| {
                 entity
@@ -357,7 +378,26 @@ fn start_decks_from(
                     .filter_map(|skill_id| card_for(entity, Some(skill_id)))
             })
             .collect::<Vec<_>>();
+        let mut ordinary_ai = captured_ai.iter().collect::<Vec<_>>();
+        let prepared_present = prepared.iter().all(|prepared| {
+            let Some(index) = ordinary_ai
+                .iter()
+                .position(|card| same_card(card, prepared))
+            else {
+                return false;
+            };
+            ordinary_ai.remove(index);
+            true
+        });
+        let ordinary_valid = ordinary_ai.iter().all(|card| {
+            ai_candidates
+                .iter()
+                .any(|candidate| same_card(card, candidate))
+        });
+        ai_candidates.extend_from_slice(prepared);
         if captured_ai.len() == expected_ai_count
+            && prepared_present
+            && ordinary_valid
             && captured_player.as_ref().is_none_or(|player| {
                 player.len().checked_add(reserved_ultimate_slots) == Some(hand_size)
             })
@@ -408,8 +448,9 @@ fn start_decks_from(
 
     let candidates = player_candidates(false);
     let player = draw_guaranteed_by_uid(&candidates, &required_uids, hand_size, &mut rng);
-    let ai =
-        generate_ai_deck_with_extra_actions(fight, ex_point, eureka, extra_ai_actions, &mut rng);
+    let mut ai =
+        ai::generate_from_cards(&required_uids, ordinary_cards, extra_ai_actions, &mut rng);
+    ai.extend_from_slice(prepared);
     ConfiguredStartDecks {
         ai,
         player,

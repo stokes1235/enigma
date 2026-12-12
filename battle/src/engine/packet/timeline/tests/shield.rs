@@ -34,6 +34,7 @@ fn fully_absorbed_damage_projects_shield_then_zero_damage() {
         fake_hp_consumed: None,
         team_shared_shield_absorbed: None,
         team_shared_shield_removed: None,
+            post_damage_expiry: None,
         shared_hurt: None,
         shield_absorbed: Some(ShieldChange {
             target_uid: 10,
@@ -96,6 +97,7 @@ fn version_seven_embeds_shield_and_zero_fake_hp_consumption_in_hurt_info() {
         }),
         team_shared_shield_absorbed: None,
         team_shared_shield_removed: None,
+            post_damage_expiry: None,
         shared_hurt: None,
         shield_absorbed: Some(ShieldChange {
             target_uid: 10,
@@ -200,6 +202,7 @@ fn version_seven_embeds_team_shared_shield_consumption_in_hurt_info() {
                 },
             ),
             team_shared_shield_removed: None,
+            post_damage_expiry: None,
             shared_hurt: None,
             shield_absorbed: None,
             shield_granted: None,
@@ -244,6 +247,7 @@ fn reduce_hp_wire_value_is_gated_by_fight_protocol_version() {
         fake_hp_consumed: None,
         team_shared_shield_absorbed: None,
         team_shared_shield_removed: None,
+            post_damage_expiry: None,
         shared_hurt: None,
         shield_absorbed: None,
         shield_granted: None,
@@ -347,7 +351,7 @@ fn reduce_hp_wire_value_is_gated_by_fight_protocol_version() {
 }
 
 #[test]
-fn shield_transaction_projects_carrier_refresh_and_stacked_value() {
+fn shield_transaction_projects_only_changed_carrier_and_shield_values() {
     crate::test_support::init_config();
     let fight = Fight {
         attacker: Some(FightTeam {
@@ -403,19 +407,17 @@ fn shield_transaction_projects_carrier_refresh_and_stacked_value() {
 
     let changes = crate::engine::manager::shield::execute(&mut managers, command).unwrap();
     let effects = project_change_for_test(&BattleChange::Shield(Box::new(changes))).unwrap();
-    assert_eq!(effects.len(), 2);
+    assert_eq!(effects.len(), 1);
     assert_eq!(
         effects[0].effect_type,
         Some(EffectType::Changeshield as i32)
     );
     assert_eq!(effects[0].effect_num, Some(1_500));
-    assert_eq!(effects[1].effect_type, Some(EffectType::Buffupdate as i32));
 
     managers.hp.set_shield(10, 6_500);
     let changes = crate::engine::manager::shield::execute(&mut managers, command).unwrap();
     let effects = project_change_for_test(&BattleChange::Shield(Box::new(changes))).unwrap();
-    assert_eq!(effects.len(), 1);
-    assert_eq!(effects[0].effect_type, Some(EffectType::Buffupdate as i32));
+    assert!(effects.is_empty());
 }
 
 #[test]

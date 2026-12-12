@@ -55,6 +55,12 @@ pub async fn unlock_bgms(
     unlock_time: i32,
 ) -> Result<Vec<BgmInfo>> {
     let mut tx = pool.begin().await?;
+    let unlocked = unlock_bgms_in_transaction(&mut tx,player_id,bgm_ids,unlock_time).await?;
+    tx.commit().await?;
+    Ok(unlocked)
+}
+
+pub async fn unlock_bgms_in_transaction(tx: &mut sqlx::Transaction<'_,sqlx::Sqlite>,player_id:i64,bgm_ids:&[i32],unlock_time:i32) -> Result<Vec<BgmInfo>> {
     let mut unlocked = Vec::new();
 
     for &bgm_id in bgm_ids {
@@ -66,7 +72,7 @@ pub async fn unlock_bgms(
         .bind(player_id)
         .bind(bgm_id)
         .bind(unlock_time)
-        .execute(&mut *tx)
+        .execute(&mut **tx)
         .await?;
 
         if result.rows_affected() != 0 {
@@ -79,7 +85,6 @@ pub async fn unlock_bgms(
         }
     }
 
-    tx.commit().await?;
     Ok(unlocked)
 }
 

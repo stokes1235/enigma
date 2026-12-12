@@ -38,15 +38,18 @@ pub fn parse_entity_broken(_: i32, _: &str, args: &[String]) -> Option<ParsedCon
     args.is_empty().then_some(ParsedConditionKind::EntityBroken)
 }
 
-pub fn parse_use_ex_skill(opcode: i32, _: &str, args: &[String]) -> Option<ParsedConditionKind> {
-    // This immediate-action form also identifies the ultimate card slot (3).
-    (args.is_empty() || (opcode == 25203 && matches!(args, [slot] if slot == "3")))
-        .then_some(ParsedConditionKind::UseExSkill)
+pub fn parse_use_ex_skill(_: i32, _: &str, args: &[String]) -> Option<ParsedConditionKind> {
+    args.is_empty()
+        .then_some(ParsedConditionKind::UseExSkill { slot: 0 })
 }
 
-pub fn parse_target_use_ex_skill(_: i32, _: &str, args: &[String]) -> Option<ParsedConditionKind> {
-    args.is_empty()
-        .then_some(ParsedConditionKind::TargetUseExSkill)
+pub fn parse_use_ex_skill_slot(_: i32, _: &str, args: &[String]) -> Option<ParsedConditionKind> {
+    let slot = match args {
+        [] => 0,
+        [slot] => slot.parse().ok()?,
+        _ => return None,
+    };
+    Some(ParsedConditionKind::UseExSkill { slot })
 }
 
 pub fn parse_teammate_use_ex_skill(
@@ -70,18 +73,11 @@ mod tests {
         );
         assert_eq!(
             parse_use_ex_skill(25210, "UseExSkill", &[]),
-            Some(ParsedConditionKind::UseExSkill)
+            Some(ParsedConditionKind::UseExSkill { slot: 0 })
         );
         assert_eq!(
             parse_use_ex_skill(25210, "UseExSkill", &["1".to_owned()]),
             None
-        );
-        assert_eq!(parse_use_ex_skill(25203, "UseExSkill", &["3".to_owned()]),
-            Some(ParsedConditionKind::UseExSkill));
-        assert_eq!(parse_use_ex_skill(25210, "UseExSkill", &["3".to_owned()]), None);
-        assert_eq!(
-            parse_target_use_ex_skill(25212, "UseExSkill", &[]),
-            Some(ParsedConditionKind::TargetUseExSkill)
         );
         assert_eq!(
             parse_teammate_use_ex_skill(720212, "TeammateUseExSkill", &[]),

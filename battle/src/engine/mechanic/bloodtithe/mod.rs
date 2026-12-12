@@ -9,8 +9,6 @@ pub mod hp_loss;
 pub mod rule;
 pub mod spend;
 
-pub use hp_loss::threshold as hp_loss_threshold;
-
 const BASE_MAX: i32 = 24;
 const PER_ENABLER_MAX_BONUS: i32 = 16;
 

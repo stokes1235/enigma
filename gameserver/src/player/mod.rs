@@ -8,10 +8,11 @@ use logic::{
     critter::CritterManager, exploration::ExplorationManager, fairyland::FairylandManager,
     guide::GuideManager, hero::HeroManager, hero_invitation::HeroInvitationManager,
     inventory::InventoryManager, investigate::InvestigateManager, mail::MailManager,
-    odyssey::OdysseyManager, preferences::PreferenceManager, profile::ProfileManager,
-    red_dot::RedDotManager, room::RoomManager, rouge::RougeManager, sign_in::SignInManager,
-    social::SocialManager, stat::StatManager, store::StoreManager, story::StoryManager,
-    summon::SummonManager, task::TaskManager, turnback::TurnbackManager, udimo::UdimoManager,
+    milestone::MilestoneManager, odyssey::OdysseyManager, preferences::PreferenceManager,
+    profile::ProfileManager, red_dot::RedDotManager, room::RoomManager, rouge::RougeManager,
+    sign_in::SignInManager, social::SocialManager, stat::StatManager, store::StoreManager,
+    story::StoryManager, summon::SummonManager, task::TaskManager, turnback::TurnbackManager,
+    udimo::UdimoManager, weekwalk::WeekwalkManager,
 };
 pub use state::PlayerState;
 
@@ -35,12 +36,14 @@ pub struct Player {
     pub inventory: InventoryManager,
     pub investigate: InvestigateManager,
     pub mail: MailManager,
+    pub milestone: MilestoneManager,
     pub odyssey: OdysseyManager,
     pub preferences: PreferenceManager,
     pub profile: ProfileManager,
     pub red_dot: RedDotManager,
     pub room: RoomManager,
     pub rouge: RougeManager,
+    pub rouge2: crate::logic::rouge2::RougeManager,
     pub sign_in: SignInManager,
     pub social: SocialManager,
     pub stat: StatManager,
@@ -50,6 +53,7 @@ pub struct Player {
     pub tasks: TaskManager,
     pub turnback: TurnbackManager,
     pub udimo: UdimoManager,
+    pub weekwalk: WeekwalkManager,
 }
 
 impl Player {
@@ -73,12 +77,14 @@ impl Player {
             inventory: InventoryManager::new(id),
             investigate: InvestigateManager::new(id),
             mail: MailManager::new(id),
+            milestone: MilestoneManager::new(id),
             odyssey: OdysseyManager::new(id),
             preferences: PreferenceManager::new(id),
             profile: ProfileManager::new(id),
             red_dot: RedDotManager::new(id),
             room: RoomManager::new(id),
             rouge: RougeManager::new(id),
+            rouge2: crate::logic::rouge2::RougeManager::new(id),
             sign_in: SignInManager::new(id),
             social: SocialManager::new(id),
             stat: StatManager::new(id),
@@ -88,6 +94,7 @@ impl Player {
             tasks: TaskManager::new(id),
             turnback: TurnbackManager::new(id),
             udimo: UdimoManager::new(id),
+            weekwalk: WeekwalkManager::new(id),
         }
     }
 }

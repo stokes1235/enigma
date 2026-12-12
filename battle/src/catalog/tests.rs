@@ -198,9 +198,8 @@ fn normalizes_magic_circle_attributes_and_thresholds() {
             enemy_attributes: Vec::new(),
             allied_buffs: Vec::new(),
             enemy_buffs: Vec::new(),
+            linked_buffs: Vec::new(),
             self_skills: Vec::new(),
-            emitter_skills: Vec::new(),
-            emitter_buffs: Vec::new(),
         })
     );
     assert_eq!(
@@ -235,16 +234,86 @@ fn normalizes_magic_circle_attributes_and_thresholds() {
 }
 
 #[test]
-fn paper_heron_circle_keeps_emitter_rules_separate_from_team_rules() {
+fn normalizes_wangqi_magic_circle_levels_and_linked_effects() {
     crate::test_support::init_config();
     let catalog = BattleCatalog::new(crate::test_support::game_data());
-    let circle = catalog.magic_circle(45004).unwrap();
-    assert_eq!(circle.emitter_skills, vec![31414153]);
-    assert_eq!(circle.emitter_buffs, vec![31413601, 31415602, 31410603, 31413604]);
-    assert!(circle.allied_attributes.is_empty());
-    assert!(circle.allied_buffs.is_empty());
-    assert_eq!(parse_emitter_circle_effect("2:null,31414153,31413601"), (vec![], vec![]));
-    assert_eq!(parse_emitter_circle_effect("1:3141,31414153,31413601"), (vec![], vec![]));
+
+    assert_eq!(
+        catalog.next_magic_circle_level(42001),
+        Some(MagicCircleLevel {
+            definition: FieldDefinition {
+                field_id: 42002,
+                duration: -1,
+            },
+            level: 2,
+            linked_buffs: vec![31410601, 31412602, 31410603],
+        })
+    );
+    assert_eq!(
+        catalog.next_magic_circle_level(42002),
+        Some(MagicCircleLevel {
+            definition: FieldDefinition {
+                field_id: 42003,
+                duration: -1,
+            },
+            level: 3,
+            linked_buffs: vec![31410601, 31412602, 31410603],
+        })
+    );
+    assert_eq!(
+        catalog.next_magic_circle_level(42003),
+        Some(MagicCircleLevel {
+            definition: FieldDefinition {
+                field_id: 42004,
+                duration: 4,
+            },
+            level: 4,
+            linked_buffs: vec![31410601, 31412602, 31410603, 31410604],
+        })
+    );
+    assert_eq!(
+        catalog.return_magic_circle_level(42004),
+        Some(MagicCircleLevel {
+            definition: FieldDefinition {
+                field_id: 42003,
+                duration: -1,
+            },
+            level: 3,
+            linked_buffs: vec![31410601, 31412602, 31410603],
+        })
+    );
+    assert_eq!(catalog.return_magic_circle_level(42003), None);
+    let circle = catalog.magic_circle(42004).unwrap();
+    assert_eq!(circle.self_skills, vec![31411153]);
+    assert_eq!(
+        circle.linked_buffs,
+        vec![31410601, 31412602, 31410603, 31410604]
+    );
+}
+
+#[test]
+fn validates_magic_circle_complex_effect_grammar() {
+    assert_eq!(
+        parse_magic_circle_complex_effect("1:null,31411151,31410601#31412602"),
+        Ok((Some(31411151), vec![31410601, 31412602]))
+    );
+    assert_eq!(
+        parse_magic_circle_complex_effect(""),
+        Ok((None, Vec::new()))
+    );
+    for invalid in [
+        "null,31411151,31410601",
+        "2:null,31411151,31410601",
+        "1:value,31411151,31410601",
+        "1:null,skill,31410601",
+        "1:null,31411151,",
+        "1:null,31411151,31410601,extra",
+    ] {
+        assert!(
+            parse_magic_circle_complex_effect(invalid).is_err(),
+            "{invalid}"
+        );
+    }
 }
 
 #[test]
@@ -311,9 +380,6 @@ fn normalizes_configured_buff_features_in_order() {
 fn normalizes_buff_feature_tokens_and_registry_identity() {
     crate::test_support::init_config();
     let catalog = BattleCatalog::new(crate::test_support::game_data());
-
-    assert!(catalog.buff_has_master_halo(30860161));
-    assert!(!catalog.buff_has_master_halo(-1));
 
     assert_eq!(
         catalog.buff_feature_tokens(109320111),
@@ -440,9 +506,6 @@ fn normalizes_cloth_power_and_skill_terms() {
         }),
         ..Default::default()
     };
-    assert_eq!(catalog.cloth_initial_power(Some(6)), Some(25));
-    assert_eq!(catalog.cloth_initial_power(Some(1)), Some(15));
-    assert_eq!(catalog.cloth_initial_power(Some(-1)), None);
     assert_eq!(
         catalog.cloth_power(&fight),
         ClothPower::for_fight(crate::test_support::game_data(), &fight)

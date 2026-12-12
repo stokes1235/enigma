@@ -28,7 +28,9 @@ use affinity::{critical_technique_bonus, regular_multiplier};
 pub(crate) use affinity::{restrains_target, restrains_target_either};
 pub(crate) use critical::{
     CriticalHealMultiplier, chance as crit_chance, damage_multiplier as crit_damage_multiplier,
+    chance_with_attack_attributes as crit_chance_with_attack_attributes, excess_conversion_rate,
     excess_rate as excess_crit_rate, heal_multiplier as crit_heal_multiplier,
+    split_excess_crit_conversion,
 };
 pub(crate) use heal::{modified as modified_heal, modified_fraction as modified_fractional_heal};
 pub(crate) use resolve::{
@@ -135,6 +137,7 @@ impl BehaviorHandler for Handler {
                     target_uid,
                     context.pool,
                     context.managers,
+                    &context.modifiers.attack_attributes,
                     is_crit,
                     behavior,
                 )
@@ -154,6 +157,7 @@ impl BehaviorHandler for Handler {
                     context.source_uid,
                     context.target_uid,
                     context.managers,
+                    &context.modifiers.attack_attributes,
                     behavior,
                 )
                 .map(|amount| heal(amount, HpHealKind::Normal));
@@ -163,6 +167,7 @@ impl BehaviorHandler for Handler {
                     context.source_uid,
                     context.target_uid,
                     context.managers,
+                    &context.modifiers.attack_attributes,
                     behavior,
                 )
                 .map(|amount| heal(amount, HpHealKind::Normal));
@@ -569,7 +574,7 @@ impl BehaviorHandler for Handler {
                         target_buffs: &context.managers.buff,
                         hp: &context.managers.hp,
                         fields: Some((&context.managers.field, context.managers.catalog())),
-                        emitter: None,
+                        emitter: Some(&context.managers.emitter),
                         team_inspiration: 0,
                     },
                     &source,

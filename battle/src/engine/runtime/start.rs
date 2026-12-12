@@ -5,6 +5,7 @@ use crate::engine::{
         BattleManagers,
         card::{CardCommand, CardSetAiQueue, CardSetup},
     },
+    round::{outcome::finish_if_battle_ended, state::next_action_points},
     skill::{
         effect::SkillEffectCatalog,
         rule::{CommandOrigin, DefinitionKey, RuleDomain},
@@ -30,8 +31,7 @@ fn run_start_schedule(
         current_round: 1,
         ..Default::default()
     };
-    managers.gauge.begin_opening_setup();
-    let result = schedule::run_start(
+    let (result, visible_cards) = schedule::run_start(
         battle_catalog,
         managers,
         &pool,
@@ -40,9 +40,8 @@ fn run_start_schedule(
         context,
         cards,
         hand_size,
-    );
-    managers.gauge.finish_opening_setup();
-    let (result, visible_cards) = result.map_err(|error| format!("{error:?}"))?;
+    )
+    .map_err(|error| format!("{error:?}"))?;
     let steps = crate::engine::packet::timeline::project_for_version_with_absorb_map_layout(
         &result.frames,
         fight.version.unwrap_or_default(),
@@ -217,16 +216,31 @@ impl BattleRuntime {
                 .execute_card(CardCommand::PreserveRefillFloor)
                 .map_err(|error| format!("{error:?}"))?;
         }
+        if preserve_refill_floor
+            || self
+                .managers
+                .catalog()
+                .is_mechanic_tutorial(self.fight.episode_id.unwrap_or_default())
+        {
+            self.managers
+                .execute_card(CardCommand::PreserveDeckCount)
+                .map_err(|error| format!("{error:?}"))?;
+        }
         visible_cards.extend_from_slice(self.managers.card.team_cards());
-        self.trace_semmelweis_cards("opening_deal", Some(&visible_cards));
-        self.round_state.act_point = crate::engine::round::state::next_action_points(
-            &self.fight,
-            &pool,
-            &self.managers,
-            &self.catalog,
-            &mut self.determinism,
-            context,
-        );
+        // Opening effects can end a battle while its initial hand is still being dealt.
+        self.round_state.act_point =
+            if finish_if_battle_ended(&mut self.round_state, &self.fight, &pool, &self.managers) {
+                0
+            } else {
+                next_action_points(
+                    &self.fight,
+                    &pool,
+                    &self.managers,
+                    &self.catalog,
+                    &mut self.determinism,
+                    context,
+                )
+            };
         self.round_state.hero_sp_attributes = self.managers.hero_sp_attributes(&self.fight);
         self.round_state.last_change_hero_uid = self.fight.last_change_hero_uid.or(Some(0));
         let attacker = self.fight.attacker.as_ref();
@@ -264,25 +278,43 @@ impl BattleRuntime {
             .chain(self.managers.card.team_cards())
             .cloned()
             .collect::<Vec<_>>();
-        self.trace_semmelweis_cards("card_info_push", Some(&cards));
-        let deal_cards = self
-            .round
-            .as_ref()
-            .map(|round| round.team_a_cards1.as_slice())
-            .unwrap_or(&cards)
-            .iter()
-            .map(|card| CardInfo {
-                energy: Some(0),
-                ..card.clone()
-            })
-            .collect();
+        let mut deal_cards = if let Some(opening_deal) = self.managers.card.opening_deal() {
+            opening_deal
+                .iter()
+                .chain(self.managers.card.team_cards())
+                .cloned()
+                .collect()
+        } else {
+            self.round
+                .as_ref()
+                .map(|round| round.team_a_cards1.clone())
+                .unwrap_or_else(|| cards.clone())
+        };
+        for card in &mut deal_cards {
+            card.energy = Some(0);
+            card.extra_infos.clear();
+        }
         CardInfoPush {
             card_group: cards,
             act_point: Some(self.round_state.act_point),
             move_num: Some(0),
             before_cards: Vec::new(),
             deal_card_group: deal_cards,
-            extra_move_act: Some(0),
+            // The client treats -1 as unlimited free movement, and uses the
+            // same value to suppress the movement-only Moxie preview.
+            extra_move_act: Some(
+                if self
+                    .managers
+                    .rouge
+                    .context()
+                    .and_then(|context| context.catalyst.as_ref())
+                    .is_some_and(|catalyst| catalyst.style_id == 4)
+                {
+                    -1
+                } else {
+                    0
+                },
+            ),
             is_gm: Some(false),
         }
     }

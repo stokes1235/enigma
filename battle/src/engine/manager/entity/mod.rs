@@ -102,6 +102,7 @@ pub struct EntityManager {
     identity_order: Vec<i64>,
     replacements: HashMap<i64, FightEntityInfo>,
     passive_sources: HashMap<i64, HashMap<i32, PassiveSourceKind>>,
+    battle_rule_passives: HashMap<i32, Vec<i32>>,
     ultimate_kinds: HashMap<i64, ExtraSkillKind>,
     next_special_uid: i64,
 }
@@ -113,31 +114,38 @@ impl EntityManager {
             fight,
             catalog.defender_reservation_count(fight),
         );
-        let mut rule_sources = Vec::new();
-        for rule in crate::engine::fight::rules::configured_with_catalog(catalog, fight).into_iter().filter(|rule| {
+        let mut battle_rule_passives = HashMap::<i32, Vec<i32>>::new();
+        for rule in catalog.battle_rules(fight).into_iter().filter(|rule| {
             rule.rule_type != crate::engine::fight::rules::AdditionRuleType::FightSkill
         }) {
-            for (&uid, entity) in &manager.identities {
-                let owns_side = match rule.side {
-                    crate::engine::fight::rules::BattleRuleSide::Attacker => {
-                        manager.teams.get(&uid) == Some(&1)
-                    }
-                    crate::engine::fight::rules::BattleRuleSide::Defender => {
-                        manager.teams.get(&uid) == Some(&2)
-                    }
-                    crate::engine::fight::rules::BattleRuleSide::Both => true,
-                };
-                if owns_side && entity.passive_skill.contains(&rule.skill_id) {
-                    rule_sources.push((uid, rule.skill_id));
-                }
+            let teams = match rule.side {
+                crate::engine::fight::rules::BattleRuleSide::Attacker => &[1][..],
+                crate::engine::fight::rules::BattleRuleSide::Defender => &[2][..],
+                crate::engine::fight::rules::BattleRuleSide::Both => &[1, 2][..],
+            };
+            for team in teams {
+                battle_rule_passives
+                    .entry(*team)
+                    .or_default()
+                    .push(rule.skill_id);
             }
         }
-        for (uid, skill_id) in rule_sources {
-            manager
-                .passive_sources
-                .entry(uid)
-                .or_default()
-                .insert(skill_id, PassiveSourceKind::BattleRule);
+        manager.battle_rule_passives = battle_rule_passives;
+        for (&uid, entity) in &manager.identities {
+            let team = manager.teams.get(&uid).copied().unwrap_or_default();
+            for skill_id in manager
+                .battle_rule_passives
+                .get(&team)
+                .into_iter()
+                .flatten()
+                .filter(|skill_id| entity.passive_skill.contains(skill_id))
+            {
+                manager
+                    .passive_sources
+                    .entry(uid)
+                    .or_default()
+                    .insert(*skill_id, PassiveSourceKind::BattleRule);
+            }
         }
         manager
     }
@@ -235,6 +243,7 @@ impl EntityManager {
             order,
             replacements: HashMap::new(),
             passive_sources,
+            battle_rule_passives: HashMap::new(),
             ultimate_kinds: HashMap::new(),
             next_special_uid: -(largest_existing_index.max(reserved_index) as i64 + 1),
         }
@@ -517,41 +526,28 @@ impl EntityManager {
     }
 
     pub(crate) fn has_pending_reserve_promotion(&self, uid: i64, hp: &HpManager) -> bool {
-        if hp.current(uid) > 0 || self.roster_lanes.get(&uid) != Some(&RosterLane::Main) {
-            return false;
-        }
-        let Some(&team) = self.teams.get(&uid) else { return false; };
-        if !matches!(team, 1 | 2) { return false; }
-        let Some(index) = self.order.iter().copied()
-            .filter(|candidate| self.teams.get(candidate) == Some(&team)
-                && self.roster_lanes.get(candidate) == Some(&RosterLane::Main)
-                && hp.current(*candidate) <= 0)
-            .position(|candidate| candidate == uid)
-        else { return false; };
-        self.reserve_order.get(&team).into_iter().flatten().copied()
-            .filter(|candidate| self.roster_lanes.get(candidate) == Some(&RosterLane::Reserve)
-                && hp.current(*candidate) > 0)
-            .nth(index).is_some()
+        self.pending_reserve_promotions(hp)
+            .iter()
+            .any(|(defeated_uid, _, _)| *defeated_uid == uid)
     }
 
     fn pending_reserve_promotions(&self, hp: &HpManager) -> Vec<(i64, i64, i32)> {
-        let mut promotions = Vec::new();
-        for team in [1, 2] {
-            let mut reserves = self.reserve_order.get(&team).into_iter().flatten().copied()
-                .filter(|uid| self.roster_lanes.get(uid) == Some(&RosterLane::Reserve)
-                    && hp.current(*uid) > 0);
-            let Some(mut entering_uid) = reserves.next() else { continue; };
-            for defeated_uid in self.order.iter().copied()
-                .filter(|uid| self.teams.get(uid) == Some(&team)
-                    && self.roster_lanes.get(uid) == Some(&RosterLane::Main)
-                    && hp.current(*uid) <= 0)
-            {
-                promotions.push((defeated_uid, entering_uid, team));
-                let Some(next) = reserves.next() else { break; };
-                entering_uid = next;
-            }
-        }
-        promotions
+        [1, 2]
+            .into_iter()
+            .flat_map(|team_type| {
+                self.roster_uids(team_type, RosterLane::Main)
+                    .into_iter()
+                    .filter(|uid| hp.current(*uid) <= 0)
+                    .zip(
+                        self.roster_uids(team_type, RosterLane::Reserve)
+                            .into_iter()
+                            .filter(|uid| hp.current(*uid) > 0),
+                    )
+                    .map(move |(defeated_uid, entering_uid)| {
+                        (defeated_uid, entering_uid, team_type)
+                    })
+            })
+            .collect()
     }
 
     pub(crate) fn replace_team_roster(
@@ -577,11 +573,25 @@ impl EntityManager {
             self.roster_lanes.insert(uid, RosterLane::Inactive);
         }
         self.reserve_order.insert(team_type, Vec::new());
-        for entity in mains {
-            self.register_in_lane(catalog, entity, RosterLane::Main);
-        }
-        for entity in reserves {
-            self.register_in_lane(catalog, entity, RosterLane::Reserve);
+        let battle_rules = self
+            .battle_rule_passives
+            .get(&team_type)
+            .cloned()
+            .unwrap_or_default();
+        for (entity, lane) in mains
+            .iter()
+            .map(|entity| (entity, RosterLane::Main))
+            .chain(reserves.iter().map(|entity| (entity, RosterLane::Reserve)))
+        {
+            let mut entity = entity.clone();
+            if team_type == 2 {
+                entity
+                    .passive_skill
+                    .splice(0..0, battle_rules.iter().copied());
+            } else {
+                entity.passive_skill.extend(battle_rules.iter().copied());
+            }
+            self.register_in_lane(catalog, &entity, lane);
         }
     }
 
@@ -655,9 +665,19 @@ impl EntityManager {
 
     fn refresh_passive_sources(&mut self, game_data: &config::GameDB, entity: &FightEntityInfo) {
         let Some(uid) = entity.uid else { return };
+        let battle_rules = entity
+            .team_type
+            .and_then(|team| self.battle_rule_passives.get(&team))
+            .cloned()
+            .unwrap_or_default();
         let sources = self.passive_sources.entry(uid).or_default();
         sources.retain(|skill_id, _| entity.passive_skill.contains(skill_id));
         sources.extend(psychube_passive_sources(game_data, entity));
+        for skill_id in battle_rules {
+            if entity.passive_skill.contains(&skill_id) {
+                sources.insert(skill_id, PassiveSourceKind::BattleRule);
+            }
+        }
     }
 
     pub(crate) fn passive_overrides(&self) -> impl Iterator<Item = (i64, &[i32])> {

@@ -20,6 +20,9 @@ use crate::engine::{
 };
 use crate::test_support::init_config;
 
+mod bkornblume;
+mod centurion;
+
 fn buff_gated_generic_temp_card_fixture() -> (Fight, SkillEffectCatalog) {
     let fight = Fight {
         attacker: Some(FightTeam {
@@ -115,13 +118,46 @@ fn assert_buff_gated_generic_temp_card(managers: &BattleManagers, result: &Drain
 }
 
 mod actions;
+mod cornerstone_joe;
 mod entry;
-mod mechanics;
-mod six_euphoria;
 mod joe_device;
-mod balance_psychube;
-mod impromptu_damage;
+mod mechanics;
 mod refill;
 mod round_start;
 mod settlement;
 mod start;
+
+mod joe_melania;
+mod lucy;
+mod liang;
+mod lopera_flutterpage;
+
+mod requested_audit;
+mod cold_saturday_noire;
+
+mod cheng_heguang;
+
+mod lorentz;
+
+mod moldir;
+
+mod tower_250;
+
+mod tower_target;
+
+mod featured_observation;
+
+fn has_effect(
+    steps: &[sonettobuf::FightStep],
+    check: &impl Fn(&sonettobuf::ActEffect) -> bool,
+) -> bool {
+    steps.iter().any(|step| {
+        step.act_effect.iter().any(|effect| {
+            check(effect)
+                || effect
+                    .fight_step
+                    .as_ref()
+                    .is_some_and(|step| has_effect(std::slice::from_ref(step), check))
+        })
+    })
+}

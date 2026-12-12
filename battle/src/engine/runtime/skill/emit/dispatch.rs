@@ -66,6 +66,15 @@ pub(in crate::engine::runtime) fn emit_ops(
     trigger: &SkillOpTrigger,
 ) -> Result<SkillEmission, SkillOpError> {
     invocation.extra_skill_kind = invocation.extra_skill_kind.or_else(|| {
+        let effect_id =
+            crate::engine::skill::effect::catalog::configured_effect_id(invocation.plan.skill_id);
+        if crate::engine::skill::condition::extra::cornerstone_conditional_riposte(effect_id)
+            && managers
+                .buff
+                .has_buff_id_or_type(invocation.plan.source_uid, 31400006)
+        {
+            return Some(crate::engine::skill::condition::extra::ExtraSkillKind::Riposte);
+        }
         managers
             .entity
             .skill_kind(invocation.plan.source_uid, invocation.plan.skill_id)
@@ -113,11 +122,6 @@ pub(in crate::engine::runtime) fn emit_ops(
     let effect = catalog
         .get(effect_skill_id)
         .ok_or(SkillOpError::MissingSkill(effect_skill_id))?;
-    execution.context.target_observed_extra_action =
-        invocation.target_observed_extra_action.unwrap_or(
-            invocation.extra_skill_kind
-                == Some(crate::engine::skill::condition::extra::ExtraSkillKind::ExtraAction),
-        );
     invocation.mode = action_mode(invocation.mode, invocation.extra_skill_kind);
     if (invocation.condition_key.is_some() || invocation.condition_slot.is_some())
         && matches!(trigger, SkillOpTrigger::Active)
@@ -132,6 +136,20 @@ pub(in crate::engine::runtime) fn emit_ops(
 
     execution.context.active_skill_id = invocation.plan.skill_id;
     execution.context.active_skill_source_uid = invocation.plan.source_uid;
+    if execution.context.action_start_ex_point.is_none() {
+        execution.context.action_start_ex_point =
+            Some(managers.ex_point.get(invocation.plan.source_uid));
+        // SetExtraType can change the classification during the action's opening.
+        execution.context.extra_skill_kind = invocation
+            .extra_skill_kind
+            .map(|kind| kind.id())
+            .unwrap_or_else(|| catalog.extra_kind(invocation.plan.skill_id));
+    }
+    execution.context.target_observed_extra_action =
+        invocation.target_observed_extra_action.unwrap_or(
+            execution.context.extra_skill_kind
+                == crate::engine::skill::condition::extra::ExtraSkillKind::ExtraAction.id(),
+        );
     if invocation.card_index > 0 {
         execution.context.active_card_index = invocation.card_index;
     }
@@ -146,13 +164,10 @@ pub(in crate::engine::runtime) fn emit_ops(
     execution.context.damage_target_count_kind = managers
         .catalog()
         .damage_target_count_kind(execution.context.logic_target);
-    execution.context.extra_skill_kind = invocation
-        .extra_skill_kind
-        .map(|kind| kind.id())
-        .unwrap_or_else(|| catalog.extra_kind(invocation.plan.skill_id));
     if matches!(
         invocation.mode,
-        crate::engine::skill::action::SkillExecutionMode::Active
+        crate::engine::skill::action::SkillExecutionMode::Direct
+            | crate::engine::skill::action::SkillExecutionMode::Active
             | crate::engine::skill::action::SkillExecutionMode::Synchronization
             | crate::engine::skill::action::SkillExecutionMode::DirectBig
             | crate::engine::skill::action::SkillExecutionMode::Device
@@ -160,7 +175,9 @@ pub(in crate::engine::runtime) fn emit_ops(
     ) {
         execution.context.active_skill_mode = invocation.mode;
         execution.context.active_skill_is_attack = catalog.is_attack(effect_skill_id);
-        if matches!(trigger, SkillOpTrigger::Active) && invocation.card_index > 0 {
+        if invocation.mode == crate::engine::skill::action::SkillExecutionMode::Direct
+            || (matches!(trigger, SkillOpTrigger::Active) && invocation.card_index > 0)
+        {
             execution.context.active_skill_slot = pool.skill_slot(
                 managers,
                 invocation.plan.source_uid,
@@ -301,9 +318,19 @@ pub(in crate::engine::runtime) fn emit_ops(
         execution.configured_targets = Some(configured_targets);
     }
     if !resuming_phase && active_phase == Some(SkillPhase::Immediate) {
+        if managers.rouge.context().is_some() {
+            execution.prepare_rouge(managers, pool, catalog, &invocation, determinism);
+        }
         if let Some(modifier) = invocation.rate_modifier {
             execution.modifiers.rates.push(modifier);
         }
+        execution.modifiers.attack_attributes.extend(
+            crate::engine::skill::buff_act::ultimate_attribute::attributes(
+                managers,
+                invocation.plan.source_uid,
+                catalog.is_big_skill(invocation.plan.skill_id),
+            ),
+        );
         execution.modifiers.attack_attributes.extend(
             crate::engine::skill::buff_act::use_skill_modifier::attribute_deltas(
                 managers,
@@ -325,7 +352,12 @@ pub(in crate::engine::runtime) fn emit_ops(
                 &effect_started_owners,
             )
             .map_err(SkillOpError::from)?;
-        if !effect_started_subscribers.skills.is_empty()
+        let sample_field = invocation.mode.publishes_completion()
+            && pool
+                .team_type(invocation.plan.source_uid)
+                .is_some_and(|team| managers.buff.has_pending_moxie_field(team));
+        if sample_field
+            || !effect_started_subscribers.skills.is_empty()
             || !effect_started_subscribers.buff_acts.is_empty()
         {
             let hand_settlement = invocation.action_hand_settlement.take();
@@ -363,6 +395,60 @@ pub(in crate::engine::runtime) fn emit_ops(
             .slots
             .iter()
             .any(|slot| slot.behavior.spec.kind == BehaviorKind::IgnoreSkillConfigDamageRate);
+    let has_healing = effect.slots.iter().any(|slot| {
+        matches!(
+            slot.behavior.spec.kind,
+            BehaviorKind::Heal
+                | BehaviorKind::HealCantCrit
+                | BehaviorKind::HealByTwoAttr
+                | BehaviorKind::HealOrAddBuffByHp
+                | BehaviorKind::FakeHpToHeal
+                | BehaviorKind::NuoDiKaDamage
+        )
+    });
+    if (active_phase == Some(SkillPhase::Immediate) || matches!(trigger, SkillOpTrigger::Event(_)))
+        && has_healing
+        && !execution.healing_modifiers_collected
+    {
+        execution.healing_modifiers_collected = true;
+        let mut modifiers = crate::engine::skill::action::SkillModifiers::default();
+        behavior::rate::emit_active_target_attack_attributes(
+            &mut modifiers,
+            invocation.plan.source_uid,
+            effect_skill_id,
+            invocation.plan.skill_id,
+            behavior::rate::RateRuntime {
+                effects: catalog,
+                managers,
+                pool,
+                context: execution.context,
+            },
+            determinism,
+        );
+        let passive_skills = pool
+            .entity(invocation.plan.source_uid)
+            .map(|entity| entity.passive_skills.as_slice())
+            .unwrap_or_default();
+        behavior::rate::emit_passive_attack_attributes(
+            &mut modifiers,
+            invocation.plan.source_uid,
+            invocation.plan.skill_id,
+            passive_skills,
+            behavior::rate::RateRuntime {
+                effects: catalog,
+                managers,
+                pool,
+                context: execution.context,
+            },
+            determinism,
+        );
+        execution.modifiers.attack_attributes.extend(
+            modifiers
+                .attack_attributes
+                .into_iter()
+                .filter(|(attr, _)| *attr == crate::engine::entity::attr::AttrId::HealingDone),
+        );
+    }
     // An extra action's Force Field Eureka cost and forced crit open the action, before its own
     // effects; other additional-damage activations follow those effects.
     if active_phase == Some(SkillPhase::Immediate) && !execution.opening_effects_emitted {
@@ -382,6 +468,7 @@ pub(in crate::engine::runtime) fn emit_ops(
                     target_uid: invocation.plan.source_uid,
                     effect_type: sonettobuf::effect_type_enum::EffectType::Mustcrit as i32,
                     effect_num: 0,
+                    effect_num1: None,
                     config_effect: 0,
                     reserve_id: execution.primary_target_uid,
                     reserve_str: None,
@@ -407,6 +494,7 @@ pub(in crate::engine::runtime) fn emit_ops(
             execution,
         );
     }
+    let action_start_managers = execution.action_start_managers.clone();
     for (slot_index, slot) in effect.slots.iter().enumerate().skip(resume_slot) {
         if execution.immediate_source_death()
             && matches!(
@@ -428,6 +516,17 @@ pub(in crate::engine::runtime) fn emit_ops(
                 type_name: slot.behavior.spec.key.type_name.clone(),
             }
         })?;
+        if !(definition.supports_slot)(slot) {
+            return Err(SkillOpError::MissingBehaviorOp {
+                skill_id: invocation.plan.skill_id,
+                key: definition.key,
+            });
+        }
+        let managers = if attack_modifier_reads_action_start(slot) {
+            action_start_managers.as_deref().unwrap_or(managers)
+        } else {
+            managers
+        };
         if active_phase.is_some() && definition.attack_modifier_only && slot.target_from_condition {
             continue;
         }
@@ -546,7 +645,6 @@ pub(in crate::engine::runtime) fn emit_ops(
             })
             .is_some_and(|definition| {
                 definition.skill_action_trigger.rejects_action(
-                    invocation.plan.skill_id,
                     execution.context.active_skill_is_attack,
                     execution.context.active_skill_mode,
                     managers
@@ -663,8 +761,13 @@ pub(in crate::engine::runtime) fn emit_ops(
             || crate::engine::skill::condition::registry::conditions_use_active_skill_targets(
                 &conditions,
             );
-        let condition_uses_hit_targets = behavior_target_source
-            == crate::engine::skill::condition::registry::BehaviorTargetSource::HitTargets;
+        let condition_uses_hit_targets = (behavior_target_source
+            == crate::engine::skill::condition::registry::BehaviorTargetSource::HitTargets
+            && slot.target.code != SOURCE_TARGET_CODE)
+            // For post-attack effects aimed at code 204, use the units actually hit.
+            // Some nondamaging psychube subskills carry the attack effect tag.
+            || (slot.target.code == 204 && condition_key.is_some_and(|key| key.opcode == 501210))
+            || slot.behavior.spec.kind == BehaviorKind::ButterflyDamage;
         let child_skill_kind = condition_key
             .and_then(|condition_key| {
                 crate::engine::skill::condition::registry::find_key(
@@ -673,6 +776,15 @@ pub(in crate::engine::runtime) fn emit_ops(
                 )
             })
             .and_then(|definition| definition.skill_action_trigger.child_skill_kind());
+        let child_target_source = condition_key
+            .and_then(|condition_key| {
+                crate::engine::skill::condition::registry::find_key(
+                    condition_key.opcode,
+                    condition_key.type_name,
+                )
+            })
+            .map(|definition| definition.child_target_source)
+            .unwrap_or_default();
         let uses_action_targets = uses_action_targets(
             slot,
             condition_uses_active_skill_targets || condition_uses_hit_targets,
@@ -725,6 +837,14 @@ pub(in crate::engine::runtime) fn emit_ops(
                     )
                 })
             };
+        // These enemy death passives heal surviving main allies, not the defeated
+        // owner kept in the event pool to dispatch its own death reaction.
+        if matches!(invocation.plan.skill_id, 5230471..=5230473)
+            && slot.target.code == 101
+            && slot.behavior.spec.key.opcode == 20016
+        {
+            targets.retain(|target_uid| managers.hp.current(*target_uid) > 0);
+        }
         if targets_are_hits && invocation.phase == Some(SkillPhase::AfterDamage) {
             targets.retain(|target_uid| managers.hp.current(*target_uid) > 0);
         }
@@ -746,6 +866,15 @@ pub(in crate::engine::runtime) fn emit_ops(
         if definition.target_emission_mode == behavior::registry::TargetEmissionMode::Once {
             targets.truncate(1);
         }
+        super::trace::targets(
+            &invocation,
+            slot,
+            trigger,
+            execution.context,
+            managers,
+            pool,
+            &targets,
+        );
         let outputs_before = outputs.len();
         let target_count = targets.len();
         for (target_index, target_uid) in targets.iter().copied().enumerate().skip(resume_target) {
@@ -758,7 +887,7 @@ pub(in crate::engine::runtime) fn emit_ops(
                 behavior::registry::FireCountMode::Transfer => (1, fire_count),
             };
             for _ in 0..emissions {
-                let behavior_ops = behavior::registry::emit_runtime_ops(
+                let mut behavior_ops = behavior::registry::emit_runtime_ops(
                     definition,
                     BehaviorOpContext {
                         source_uid: invocation.plan.source_uid,
@@ -780,6 +909,53 @@ pub(in crate::engine::runtime) fn emit_ops(
                     skill_id: invocation.plan.skill_id,
                     key: definition.key,
                 })?;
+                // Only statuses directly granted by a selected left/overlap
+                // card receive the area bonus. Nested follow-ups and passives
+                // must not inherit it from their parent action.
+                if matches!(trigger, SkillOpTrigger::Active)
+                    && invocation.mode == crate::engine::skill::action::SkillExecutionMode::Active
+                    && invocation.card_index > 0
+                    && managers.card.played().iter().any(|played| {
+                        played.card_index == invocation.card_index
+                            && played.caster_uid == invocation.plan.source_uid
+                            && matches!(played.card.area_red_or_blue, Some(1 | 3))
+                    })
+                {
+                    if let Some((duration_delta, status_mask)) =
+                        crate::engine::skill::buff_act::red_or_blue_count::card_area_duration(
+                            managers,
+                            source_team,
+                        )
+                    {
+                        for op in &mut behavior_ops {
+                            if let RuleOp::Command(BattleCommand::Buff(
+                                crate::engine::manager::buff::BuffCommand::Grant(grant),
+                            )) = op
+                            {
+                                *op = RuleOp::Command(BattleCommand::Buff(
+                                    crate::engine::manager::buff::BuffCommand::GrantWithDuration(
+                                        crate::engine::manager::buff::BuffGrantWithDuration {
+                                            grant: *grant,
+                                            relation: None,
+                                            status_mask,
+                                            duration_delta,
+                                        },
+                                    ),
+                                ));
+                            }
+                        }
+                    }
+                }
+                if child_target_source
+                    == crate::engine::skill::condition::registry::ChildTargetSource::Event
+                    && let Some(target_uid) = selected_event.and_then(|event| event.target_uid())
+                {
+                    for op in &mut behavior_ops {
+                        if let RuleOp::Skill(child) = op {
+                            child.target = SkillTarget::Explicit(target_uid);
+                        }
+                    }
+                }
                 outputs.extend(behavior_ops.into_iter().enumerate().map(|(index, op)| {
                     let owner = (definition.output_owner_for)(&slot.behavior, &op, index)
                         .unwrap_or(definition.output_owner)
@@ -814,6 +990,7 @@ pub(in crate::engine::runtime) fn emit_ops(
                 execution.resume_target = target_index + 1;
                 let mut continuation = invocation.clone();
                 continuation.phase = active_phase;
+                continuation.additional_moxie = execution.context.additional_moxie;
                 return Ok(SkillEmission {
                     ops: outputs,
                     fired_rules,
@@ -844,9 +1021,19 @@ pub(in crate::engine::runtime) fn emit_ops(
                 invocation.plan.skill_id,
             )?
         {
+            if execution.action_start_managers.is_none()
+                && later_attack_modifier_runs_in_phase(
+                    &effect.slots[slot_index + 1..],
+                    phase,
+                    invocation.plan.skill_id,
+                )?
+            {
+                execution.action_start_managers = Some(std::sync::Arc::new(managers.clone()));
+            }
             execution.resume_slot = slot_index + 1;
             let mut continuation = invocation.clone();
             continuation.phase = Some(phase);
+            continuation.additional_moxie = execution.context.additional_moxie;
             return Ok(SkillEmission {
                 ops: outputs,
                 fired_rules,
@@ -856,7 +1043,7 @@ pub(in crate::engine::runtime) fn emit_ops(
         }
     }
     if active_phase == Some(SkillPhase::Immediate) {
-        let mut phase_completed = phase_completed_op(
+        let phase_completed = phase_completed_op(
             &invocation,
             managers,
             catalog,
@@ -864,15 +1051,11 @@ pub(in crate::engine::runtime) fn emit_ops(
             execution,
             SkillPhase::Immediate,
         );
-        if let Some(cost) = execution.take_action_cost() {
-            let RuleOp::SkillLifecycle(lifecycle) = phase_completed.op else {
-                unreachable!("a completed phase emits a skill lifecycle")
-            };
-            phase_completed.op = RuleOp::BeginSkillAction { lifecycle, cost };
-            outputs.push(phase_completed);
-        } else {
-            outputs.push(phase_completed);
-        }
+        outputs.extend(super::payment::settle(
+            &invocation,
+            execution,
+            phase_completed,
+        ));
         if execution
             .modifiers
             .rates
@@ -1139,6 +1322,7 @@ pub(in crate::engine::runtime) fn emit_ops(
     let continuation = next_phase.map(|phase| {
         let mut continuation = invocation.clone();
         continuation.phase = Some(phase);
+        continuation.additional_moxie = execution.context.additional_moxie;
         continuation
     });
     let publishes_lifecycle =
@@ -1294,13 +1478,19 @@ pub(in crate::engine::runtime) fn emit_ops(
                         rank: managers.catalog().skill_rank(invocation.plan.skill_id),
                         skill_type: execution.context.damage_target_count_kind,
                         effect_tag: catalog.effect_tag(effect_skill_id),
-                        additional_moxie: invocation.additional_moxie,
+                        additional_moxie: execution.context.additional_moxie,
+                        moxie_spent: execution
+                            .moxie_spent
+                            .saturating_add(execution.context.additional_moxie.max(0))
+                            .max(invocation.moxie_spent.max(0)),
+                        trigger: invocation.trigger,
                         extra_skill_kind: execution.context.extra_skill_kind,
                         mode: invocation.mode,
                         is_interval: catalog.is_interval(invocation.plan.skill_id),
                         assassinate: execution.context.active_skill_assassinate,
                         damage_amount: execution.context.action_damage_amount,
                         kill_count: execution.context.action_kill_count,
+                        enemy_kill_count: execution.enemy_kill_count,
                         crit_count: execution.context.action_crit_count,
                         teammate_injury_count: execution.injured_allies.len() as i32,
                         teammate_injury_count_not_reset: execution.injured_allies.len() as i32,
@@ -1335,6 +1525,34 @@ fn later_condition_runs_in_phase(
         }
     }
     Ok(false)
+}
+
+fn later_attack_modifier_runs_in_phase(
+    slots: &[SkillEffectSlot],
+    phase: SkillPhase,
+    skill_id: i32,
+) -> Result<bool, SkillOpError> {
+    for slot in slots {
+        if attack_modifier_reads_action_start(slot) && slot_runs_in_phase(slot, phase, skill_id)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+fn attack_modifier_reads_action_start(slot: &SkillEffectSlot) -> bool {
+    behavior::registry::find(&slot.behavior)
+        .is_some_and(|definition| definition.attack_modifier_only)
+        && slot.conditions.iter().any(|condition| {
+            crate::engine::skill::condition::registry::find_key(
+                condition.opcode,
+                &condition.type_name,
+            )
+            .is_some_and(|definition| {
+                definition.read_timing
+                    == crate::engine::skill::condition::registry::ConditionReadTiming::ActionStart
+            })
+        })
 }
 
 fn skill_runs_in_phase(

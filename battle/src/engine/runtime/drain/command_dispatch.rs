@@ -1,4 +1,144 @@
+mod delegated_payment;
+mod heal_attribution;
+
 use super::{command_prepare::prepare_command, *};
+
+// Keep the large QueuedOp construction out of drain_command's recursive stack
+// frame. Non-Rouge battles must not pay its temporary enum storage cost.
+#[inline(never)]
+fn queued_rouge_followups(ops: Vec<RuleOp>, parent_path: &[usize]) -> Vec<QueuedOp> {
+    ops.into_iter()
+        .map(|op| {
+            // Direct Ultimates need their own Skill frame so the client sees
+            // the real actor and skill ID, instead of an anonymous effect.
+            let frame_owner = if matches!(&op, RuleOp::Skill(invocation)
+                if invocation.mode == crate::engine::skill::action::SkillExecutionMode::DirectBig)
+            {
+                None
+            } else {
+                Some(FrameOwner::EventRule)
+            };
+            QueuedOp {
+                op,
+                trigger: SkillOpTrigger::Active,
+                skill_execution: None,
+                frame_path: None,
+                parent_path: Some(parent_path.to_vec()),
+                frame_group: None,
+                independent_parent_group: None,
+                frame_owner,
+                subscriber: None,
+                caster_frame: None,
+            }
+        })
+        .collect()
+}
+
+fn credited_enemy_kill(
+    pool: &TargetPool,
+    source_uid: i64,
+    death: crate::engine::manager::hp::DeathTransition,
+) -> bool {
+    pool.team_type(source_uid) == Some(1)
+        && death.source_uid == source_uid
+        && pool.team_type(death.target_uid) == Some(2)
+}
+
+#[cfg(test)]
+mod rouge_frame_tests {
+    use super::*;
+    use crate::engine::skill::action::{
+        SkillExecutionMode, SkillInvocation, SkillLifecycle, SkillRequest,
+    };
+
+    #[test]
+    fn only_direct_ultimate_gets_its_own_skill_frame() {
+        let normal: SkillInvocation = SkillRequest {
+            source_uid: 10,
+            skill_id: 30030111,
+        }
+        .into();
+        let mut ultimate: SkillInvocation = SkillRequest {
+            source_uid: 10,
+            skill_id: 30030131,
+        }
+        .into();
+        ultimate.mode = SkillExecutionMode::DirectBig;
+        let ops = queued_rouge_followups(
+            vec![
+                RuleOp::Skill(normal),
+                RuleOp::Skill(ultimate),
+                RuleOp::SkillLifecycle(SkillLifecycle::DirectUltimateBodyCompleted {
+                    source_uid: 10,
+                }),
+            ],
+            &[3, 4],
+        );
+        assert_eq!(ops[0].frame_owner, Some(FrameOwner::EventRule));
+        assert_eq!(ops[1].frame_owner, None);
+        assert_eq!(ops[2].frame_owner, Some(FrameOwner::EventRule));
+        assert!(
+            ops.iter()
+                .all(|op| op.parent_path.as_deref() == Some(&[3, 4][..]))
+        );
+    }
+
+    #[test]
+    fn credited_enemy_kill_rejects_wrong_source_and_friendly_deaths() {
+        use crate::engine::manager::hp::DeathTransition;
+        use sonettobuf::{Fight, FightEntityInfo, FightTeam};
+        crate::test_support::init_config();
+        let entity = |uid| FightEntityInfo {
+            uid: Some(uid),
+            current_hp: Some(100),
+            ..Default::default()
+        };
+        let fight = Fight {
+            attacker: Some(FightTeam {
+                entitys: vec![entity(10), entity(11)],
+                ..Default::default()
+            }),
+            defender: Some(FightTeam {
+                entitys: vec![entity(-1), entity(-2)],
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let pool = TargetPool::from_fight(&fight);
+        assert!(credited_enemy_kill(
+            &pool,
+            10,
+            DeathTransition {
+                source_uid: 10,
+                target_uid: -1
+            }
+        ));
+        assert!(!credited_enemy_kill(
+            &pool,
+            10,
+            DeathTransition {
+                source_uid: -2,
+                target_uid: -1
+            }
+        ));
+        assert!(!credited_enemy_kill(
+            &pool,
+            10,
+            DeathTransition {
+                source_uid: 10,
+                target_uid: 11
+            }
+        ));
+        assert!(!credited_enemy_kill(
+            &pool,
+            -2,
+            DeathTransition {
+                source_uid: -2,
+                target_uid: -1
+            }
+        ));
+    }
+}
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn drain_command(
@@ -137,7 +277,11 @@ pub(super) fn drain_command(
 
     // This is the single durable commit point for non-skill RuleOps.
     // The returned outcome describes committed changes and follow-ups.
+    let delegated_payment = delegated_payment::Payment::from_op(&command);
     let mut outcome = execute_rule_op_with(managers, bus, determinism, command)?;
+    if let Some(payment) = delegated_payment {
+        payment.settle(&outcome, queue, &frame_path, &trigger, subscriber.as_ref())?;
+    }
     let transformed = match &outcome {
         RuleOutcome::Entity(changes)
             if matches!(
@@ -197,7 +341,9 @@ pub(super) fn drain_command(
             .into_iter()
             .filter(|target_uid| pool.source_is_attacker(*target_uid) == source_is_attacker);
         if let Some(execution) = queued.skill_execution.as_mut() {
-            execution.record_damage(damage_amount);
+            if source_uid != crate::engine::manager::emitter::UID {
+                execution.record_damage(damage_amount);
+            }
             execution.record_guard_breaks(guard_break_count);
             execution.record_injuries(allied_injuries);
         }
@@ -238,16 +384,22 @@ pub(super) fn drain_command(
     // Managers publish semantic events through the bus. Reactions are
     // derived from these committed events, never fired by packet code.
     let mut events = std::iter::from_fn(|| bus.pop()).collect::<Vec<_>>();
+    let rouge_followups = if managers.rouge.context().is_some() {
+        crate::rouge::observe_events(managers, pool, context.current_round, determinism, &events)
+    } else {
+        Vec::new()
+    };
     let mut event_groups = match &outcome {
         RuleOutcome::HpBatch(batch) => grouped_hp_events(
             &events,
             batch
                 .iter()
-                .map(|execution| execution.changes.events())
+                .map(|execution| execution.events())
                 .collect(),
         ),
         _ => vec![events.clone()],
     };
+    heal_attribution::attach(&mut events, &mut event_groups, current_skill.map(|(_, id, _)| id), &trigger);
     if matches!(trigger, SkillOpTrigger::Active)
         && let Some(queued) = queue.iter_mut().find(|queued| {
             matches!(queued.trigger, SkillOpTrigger::Active)
@@ -256,17 +408,21 @@ pub(super) fn drain_command(
         })
         && let Some(execution) = queued.skill_execution.as_mut()
     {
-        execution.record_attacks(events.iter().filter_map(|event| {
-            let BattleEvent::Hit(hit) = event else {
-                return None;
-            };
-            matches!(
-                hit.damage_from,
+        for event in &events {
+            let BattleEvent::Hit(hit) = event else { continue };
+            if matches!(hit.damage_from,
                 crate::engine::manager::hp::HurtDamageFromType::Skill
-                    | crate::engine::manager::hp::HurtDamageFromType::SkillEffect
-            )
-            .then_some(hit.target_uid)
-        }));
+                    | crate::engine::manager::hp::HurtDamageFromType::SkillEffect)
+            {
+                execution.record_attacks([hit.target_uid]);
+                // Neuralgia is a percentage of this Impromptu strike across all hit
+                // targets. A dying target's remaining HP can be below its hit damage.
+                if hit.source_uid == crate::engine::manager::emitter::UID
+                    && current_skill.is_some_and(|(uid, skill, _)| uid == hit.source_uid && skill == hit.skill_id) {
+                    execution.record_damage(hit.resolved_damage);
+                }
+            }
+        }
         let source_uid = current_skill.map(|skill| skill.0).unwrap_or_default();
         execution.record_buff_additions(events.iter().filter_map(|event| {
             let (BattleEvent::BuffAdded(change) | BattleEvent::BuffChanged(change)) = event else {
@@ -286,15 +442,21 @@ pub(super) fn drain_command(
             && queued.frame_path.as_ref() == Some(&frame_path)
             && matches!(&queued.op, RuleOp::Skill(_))
     });
-    let defer_hits = matches!(&outcome, RuleOutcome::HpBatch(_))
+    if let RuleOutcome::HpBatch(hits) = &outcome
         && matches!(trigger, SkillOpTrigger::Active)
         && current_skill.is_some()
-        && has_active_continuation;
-    if defer_hits {
+        && has_active_continuation
+    {
         // Multi-part active hits share one HitPassives boundary. Hold
         // primary hits and their own HP loss. Their BeforePublish
         // buff acts still belong before this HP outcome.
-        let (immediate, deferred) = split_active_hit_event_groups(event_groups);
+        let post_damage_expiry = hits
+            .iter()
+            .filter_map(|hit| hit.changes.post_damage_expiry.as_ref())
+            .flat_map(|expiry| expiry.events())
+            .collect::<Vec<_>>();
+        let (immediate, deferred) =
+            split_active_hit_event_groups(event_groups, &post_damage_expiry);
         let hit_buff_acts = dispatch_event_groups(
             pool,
             managers,
@@ -353,7 +515,12 @@ pub(super) fn drain_command(
         None,
     )?;
     let mut started_after_reactions = None;
-    if matches!(&outcome, RuleOutcome::SkillActionStarted { .. }) {
+    if matches!(
+        &outcome,
+        RuleOutcome::SkillActionStarted { .. }
+            | RuleOutcome::ActionCostPaid(_)
+            | RuleOutcome::PaidSkillStarted(_)
+    ) {
         let mut started_reactions = dispatch_event_groups(
             pool,
             managers,
@@ -465,23 +632,35 @@ pub(super) fn drain_command(
         RuleOutcome::Card(changes)
             if changes.kind == crate::engine::manager::card::CardChangeKind::RedealtKeepRanks =>
         {
-            Some(changes.after.clone())
+            Some(changes.visible_after.clone())
         }
         _ => None,
     };
-    let changes = outcome.changes();
-    for change in changes {
-        push_change(&mut result.frames, &frame_path, change);
+    if let RuleOutcome::DeathSettlement(death) = &outcome {
+        push_death(&mut result.frames, &frame_path, managers, *death);
+    } else {
+        for change in outcome.changes() {
+            push_change(&mut result.frames, &frame_path, change);
+        }
     }
     if let Some(cards) = redeal_hand {
         push_cue(&mut result.frames, RoundCue::RedealHandSync { cards });
     }
     for (owner, change) in outcome.owned_changes() {
-        if owner == crate::engine::skill::behavior::registry::OutputOwner::NestedLifecycleMechanic {
+        let nested_owner = match owner {
+            crate::engine::skill::behavior::registry::OutputOwner::NestedLifecycleMechanic => {
+                Some(FrameOwner::LifecycleMechanic)
+            }
+            crate::engine::skill::behavior::registry::OutputOwner::InitialSovereignBoost => {
+                Some(FrameOwner::InitialSovereignBoost)
+            }
+            _ => None,
+        };
+        if let Some(nested_owner) = nested_owner {
             let nested = push_child(
                 &mut result.frames,
                 &frame_path,
-                FrameOwner::LifecycleMechanic,
+                nested_owner,
                 frame_trigger(&trigger),
             );
             push_change(&mut result.frames, &nested, change);
@@ -512,7 +691,12 @@ pub(super) fn drain_command(
             crate::engine::runtime::change::BattleChange::BuffFanout(Box::new(fanout)),
         );
     }
-    let was_skill_action_started = matches!(&outcome, RuleOutcome::SkillActionStarted { .. });
+    let was_skill_action_started = matches!(
+        &outcome,
+        RuleOutcome::SkillActionStarted { .. }
+            | RuleOutcome::ActionCostPaid(_)
+            | RuleOutcome::PaidSkillStarted(_)
+    );
     let was_hp_batch = matches!(&outcome, RuleOutcome::HpBatch(_));
     result.outcomes.push(outcome);
 
@@ -676,6 +860,9 @@ pub(super) fn drain_command(
         )?;
     }
     let mut after_publish = reactions.after_publish;
+    if !rouge_followups.is_empty() {
+        after_publish.extend(queued_rouge_followups(rouge_followups, &frame_path));
+    }
     let after_settlement = reactions.after_settlement;
     if releases_hit_passive_skills {
         let mut released_hit_passives = state
@@ -766,22 +953,16 @@ pub(super) fn drain_command(
     let mut non_action_deaths = Vec::new();
     if settles_death_immediately && let Some(action_scope) = settlement_action_scope {
         for death in &settled_deaths {
-            let cleanup =
-                queued_defeated_entity_halo_cleanup(managers, death.transition(), action_scope);
-            drain_defeated_entity_halo_cleanup(
+            drain_defeated_entity_cleanup(
                 managers,
                 pool,
                 catalog,
                 determinism,
-                cleanup,
+                action_scope,
+                death.transition(),
                 result,
                 state,
             )?;
-            push_change(
-                &mut result.frames,
-                action_scope,
-                crate::engine::runtime::change::BattleChange::Death(death.transition()),
-            );
         }
         cleanup_deaths.extend(settled_deaths.iter().map(|death| death.transition()));
     } else if let Some(action_scope) = active_action_scope {
@@ -807,21 +988,16 @@ pub(super) fn drain_command(
             .map(crate::engine::manager::hp::PendingDeath::transition)
             .collect::<Vec<_>>();
         for death in &deaths {
-            let cleanup = queued_defeated_entity_halo_cleanup(managers, *death, action_scope);
-            drain_defeated_entity_halo_cleanup(
+            drain_defeated_entity_cleanup(
                 managers,
                 pool,
                 catalog,
                 determinism,
-                cleanup,
+                action_scope,
+                *death,
                 result,
                 state,
             )?;
-            push_change(
-                &mut result.frames,
-                action_scope,
-                crate::engine::runtime::change::BattleChange::Death(*death),
-            );
         }
         terminal_death = terminal_death.or_else(|| deaths.first().copied());
         cleanup_deaths.extend(deaths);
@@ -834,9 +1010,21 @@ pub(super) fn drain_command(
                 && queued.frame_path.as_ref() == Some(&frame_path)
                 && matches!(queued.op, RuleOp::Skill(_))
         })
-        && let Some(execution) = queued.skill_execution.as_mut()
     {
-        execution.record_kills(death_count as i32);
+        let source_uid = match &queued.op {
+            RuleOp::Skill(invocation) => invocation.plan.source_uid,
+            _ => 0,
+        };
+        let enemy_kills = settled_deaths
+            .iter()
+            .chain(&event_grouped_deaths)
+            .filter(|death| credited_enemy_kill(pool, source_uid, death.transition()))
+            .count()
+            .min(i32::MAX as usize) as i32;
+        if let Some(execution) = queued.skill_execution.as_mut() {
+            execution.record_kills(death_count.min(i32::MAX as usize) as i32);
+            execution.record_enemy_kills(enemy_kills);
+        }
     }
     let cleanup_parent_path = settlement_action_scope
         .map(Vec::as_slice)
@@ -852,10 +1040,8 @@ pub(super) fn drain_command(
     }));
     let mut death_settlements = Vec::new();
     for death in non_action_deaths {
-        if let Some(cleanup) = queued_defeated_entity_halo_cleanup(managers, death, &event_scope) {
-            death_settlements.push(cleanup);
-        }
-        death_settlements.push(queued_death_settlement(death, &event_scope));
+        let cleanup = queued_defeated_entity_cleanup(managers, death, &event_scope);
+        death_settlements.extend(cleanup.around(queued_death_settlement(death, &event_scope)));
     }
     after_publish.extend(death_settlements);
     if let Some(death) = terminal_death {
@@ -901,6 +1087,7 @@ pub(super) fn drain_command(
             crate::engine::skill::behavior::registry::OutputOwner::CausingEvent
             | crate::engine::skill::behavior::registry::OutputOwner::ActionSkillReaction
             | crate::engine::skill::behavior::registry::OutputOwner::NestedLifecycleMechanic
+            | crate::engine::skill::behavior::registry::OutputOwner::InitialSovereignBoost
             | crate::engine::skill::behavior::registry::OutputOwner::SetupParent
             | crate::engine::skill::behavior::registry::OutputOwner::SetupOrFinalSettlementParent =>
             {

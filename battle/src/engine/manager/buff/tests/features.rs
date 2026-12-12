@@ -248,6 +248,168 @@ fn materialized_sub_buff_owns_its_features_once() {
 }
 
 #[test]
+fn selected_feature_lookup_matches_full_scan_with_nested_and_materialized_buffs() {
+    crate::test_support::init_config();
+    let fight = Fight {
+        attacker: Some(FightTeam {
+            entitys: vec![FightEntityInfo {
+                uid: Some(1),
+                current_hp: Some(100),
+                attr: Some(HeroAttribute {
+                    hp: Some(100),
+                    ..Default::default()
+                }),
+                buffs: vec![
+                    BuffInfo {
+                        uid: Some(10),
+                        buff_id: Some(31260151),
+                        from_uid: Some(2),
+                        count: Some(1),
+                        ..Default::default()
+                    },
+                    BuffInfo {
+                        uid: Some(11),
+                        buff_id: Some(31260201),
+                        from_uid: Some(2),
+                        ..Default::default()
+                    },
+                    BuffInfo {
+                        uid: Some(12),
+                        buff_id: Some(30091119),
+                        from_uid: Some(1),
+                        ..Default::default()
+                    },
+                ],
+                ..Default::default()
+            }],
+            ..Default::default()
+        }),
+        defender: Some(FightTeam {
+            entitys: vec![FightEntityInfo {
+                uid: Some(-1),
+                current_hp: Some(100),
+                attr: Some(HeroAttribute {
+                    hp: Some(100),
+                    ..Default::default()
+                }),
+                buffs: vec![BuffInfo {
+                    uid: Some(20),
+                    buff_id: Some(31420000),
+                    from_uid: Some(1),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }],
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let managers = BattleManagers::seeded(&fight);
+    for owner in [1, -1, 999] {
+        for kind in [
+            crate::engine::skill::buff_act::registry::BuffActKind::AttrFromEntity,
+            crate::engine::skill::buff_act::registry::BuffActKind::Poison,
+            crate::engine::skill::buff_act::registry::BuffActKind::PoisonSettleCanCrit,
+            crate::engine::skill::buff_act::registry::BuffActKind::SubBuff,
+        ] {
+            let expected: Vec<_> = managers
+                .buff
+                .active_features(&managers.hp)
+                .into_iter()
+                .filter(|f| {
+                    f.owner_uid == owner && crate::engine::skill::buff_act::is_kind(f, kind)
+                })
+                .collect();
+            let actual =
+                managers
+                    .buff
+                    .active_features_of_kind_matching(&managers.hp, kind, |uid| uid == owner);
+            assert_eq!(actual, expected, "owner={owner} kind={kind:?}");
+        }
+    }
+}
+
+#[test]
+#[ignore = "manual feature-lookup timing comparison"]
+fn poison_many_statuses_feature_lookup_benchmark() {
+    use crate::engine::skill::buff_act::{self, registry::BuffActKind};
+    crate::test_support::init_config();
+    let fight = Fight {
+        attacker: Some(FightTeam {
+            entitys: vec![FightEntityInfo {
+                uid: Some(1),
+                current_hp: Some(1000),
+                attr: Some(HeroAttribute {
+                    hp: Some(1000),
+                    ..Default::default()
+                }),
+                buffs: vec![BuffInfo {
+                    uid: Some(10),
+                    buff_id: Some(30091119),
+                    from_uid: Some(1),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }],
+            ..Default::default()
+        }),
+        defender: Some(FightTeam {
+            entitys: vec![FightEntityInfo {
+                uid: Some(-1),
+                current_hp: Some(1000),
+                attr: Some(HeroAttribute {
+                    hp: Some(1000),
+                    ..Default::default()
+                }),
+                buffs: (0..500)
+                    .map(|i| BuffInfo {
+                        uid: Some(1000 + i),
+                        buff_id: Some(31420000),
+                        from_uid: Some(1),
+                        ..Default::default()
+                    })
+                    .collect(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let managers = BattleManagers::seeded(&fight);
+    let kind = BuffActKind::AttrFromEntity;
+    let original = || {
+        managers
+            .buff
+            .active_features(&managers.hp)
+            .into_iter()
+            .filter(|f| f.owner_uid == 1 && buff_act::is_kind(f, kind))
+            .collect::<Vec<_>>()
+    };
+    let selected = || {
+        managers
+            .buff
+            .active_features_of_kind_matching(&managers.hp, kind, |owner| owner == 1)
+    };
+    assert_eq!(original(), selected());
+    let repeat = 300;
+    let started = std::time::Instant::now();
+    for _ in 0..repeat {
+        std::hint::black_box(original());
+    }
+    let old = started.elapsed();
+    let started = std::time::Instant::now();
+    for _ in 0..repeat {
+        std::hint::black_box(selected());
+    }
+    let new = started.elapsed();
+    println!(
+        "POISON_FEATURE_BENCH enemy_statuses=500 repeats={repeat} old_us={} new_us={}",
+        old.as_micros(),
+        new.as_micros()
+    );
+}
+
+#[test]
 fn feature_liveness_reads_hp_manager() {
     init_config();
     let fight = Fight {

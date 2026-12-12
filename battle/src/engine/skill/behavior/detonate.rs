@@ -33,6 +33,7 @@ impl BehaviorHandler for Handler {
         );
         let mut effects = Vec::new();
         let mut consumed = Vec::new();
+        let mut poison_cache = buff_act::damage_over_time::PoisonCalculationCache::default();
         for feature in features {
             let Some(subscriber) = buff_act::subscriber_from_feature(feature, EventKind::RoundEnd)
             else {
@@ -54,12 +55,13 @@ impl BehaviorHandler for Handler {
                 BuffActKind::Cure | BuffActKind::AdvancedCure => {
                     buff_act::cure::heal_command(context.managers, &subscriber, 20009)
                 }
-                BuffActKind::Poison => buff_act::damage_over_time::detonation_rule_op(
+                BuffActKind::Poison => buff_act::damage_over_time::detonation_rule_op_cached(
                     context.managers,
                     context.pool,
                     context.determinism,
                     &subscriber,
                     consume,
+                    &mut poison_cache,
                 )
                 .and_then(|op| match op {
                     RuleOp::Command(BattleCommand::Hp(command)) => Some(command),

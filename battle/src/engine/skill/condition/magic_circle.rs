@@ -1,7 +1,25 @@
 use super::parse::{ParsedConditionKind, parse_i32_args};
 
+pub fn any(_: i32, _: &str, args: &[String]) -> Option<ParsedConditionKind> {
+    args.is_empty().then_some(ParsedConditionKind::InMagicCircle)
+}
+
 pub fn present(_: i32, _: &str, args: &[String]) -> Option<ParsedConditionKind> {
     Some(ParsedConditionKind::InMagicCircleId(parse_i32_args(args)?))
+}
+
+// The impromptu passive references the base portrait's circles for each insight tier.
+pub(super) fn matches_wangqi_tier(
+    catalog: crate::catalog::BattleCatalog,
+    field_id: i32,
+    configured_ids: &[i32],
+) -> bool {
+    let tiers = &catalog.game_data().magic_wqsz;
+    tiers.get(field_id).is_some_and(|active| {
+        configured_ids.iter().any(|id| {
+            tiers.get(*id).is_some_and(|configured| configured.level == active.level)
+        })
+    })
 }
 
 pub fn absent(_: i32, _: &str, args: &[String]) -> Option<ParsedConditionKind> {

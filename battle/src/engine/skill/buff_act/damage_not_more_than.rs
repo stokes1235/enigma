@@ -1,7 +1,7 @@
 use crate::engine::{
     event::payload::BattleEvent,
     manager::{
-        buff::{ActiveBuffFeature, BuffCommand, BuffConsume, BuffSelector, DepletedBuff},
+        buff::{ActiveBuffFeature, BuffCommand, BuffConsume, BuffManager, BuffSelector, DepletedBuff},
         hp::HpManager,
     },
     skill::{
@@ -27,6 +27,15 @@ pub fn cap(feature: &ActiveBuffFeature, hp: &HpManager) -> Option<i32> {
         (i64::from(hp.max(feature.owner_uid)) * i64::from(*permille) / 1000)
             .clamp(0, i64::from(i32::MAX)) as i32,
     )
+}
+
+pub(crate) fn target_cap(buffs: &BuffManager, hp: &HpManager, target_uid: i64) -> Option<i32> {
+    buffs
+        .active_features(hp)
+        .into_iter()
+        .filter(|feature| feature.owner_uid == target_uid)
+        .filter_map(|feature| cap(&feature, hp))
+        .min()
 }
 
 pub fn consume_after_hit(

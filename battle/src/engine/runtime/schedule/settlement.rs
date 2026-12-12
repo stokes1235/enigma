@@ -40,8 +40,7 @@ pub fn run_attacker_round_end(
     context: TargetContext,
 ) -> Result<DrainResult, DrainError> {
     let entity_owners = pool
-        .attacker_main
-        .iter()
+        .attacker_card_owners()
         .filter(|entity| managers.hp.current(entity.uid) > 0)
         .map(|entity| entity.uid)
         .collect::<Vec<_>>();
@@ -58,7 +57,7 @@ pub fn run_attacker_round_end(
     owners.push(crate::engine::fight::rules::ATTACKER_SIDE_UID);
     append(
         &mut result,
-        drain::run_grouped_owner_event(
+        drain::run_grouped_owner_event_lanes(
             managers,
             pool,
             catalog,
@@ -66,7 +65,7 @@ pub fn run_attacker_round_end(
             context,
             BattleEvent::Kind(EventKind::SmallRoundEnd),
             &owners,
-            drain::ReactionLane::Skills,
+            &[drain::ReactionLane::BuffActs, drain::ReactionLane::Skills],
         )?,
     );
     append(
@@ -126,13 +125,12 @@ pub fn run_attacker_round_end(
         &mut result,
         run_card_enchant_round_end(managers, pool, catalog, determinism, context)?,
     );
-    let circle_ops = crate::engine::skill::behavior::magic_circle::emitter_circle_round_end_rule_ops(managers, 1);
-    if !circle_ops.is_empty() {
-        append(&mut result, drain::run(managers, pool, catalog, determinism, context, circle_ops)?);
-    }
-    let circle_ops = crate::engine::skill::behavior::magic_circle::primitive_urge_circle_round_end_rule_ops(managers, 1);
-    if !circle_ops.is_empty() {
-        append(&mut result, drain::run(managers, pool, catalog, determinism, context, circle_ops)?);
+    let rouge_end = crate::rouge::round_end(managers, pool, context.current_round);
+    if !rouge_end.is_empty() {
+        append(
+            &mut result,
+            drain::run_command_group(managers, pool, catalog, determinism, context, rouge_end)?,
+        );
     }
     Ok(result)
 }
@@ -203,20 +201,32 @@ pub fn run_finished_attacker_settlement(
     context: TargetContext,
 ) -> Result<DrainResult, DrainError> {
     let mut owners = pool
-        .attacker_main
-        .iter()
+        .attacker_card_owners()
         .filter(|entity| managers.hp.current(entity.uid) > 0)
         .map(|entity| entity.uid)
         .collect::<Vec<_>>();
-    let mut result = run_duration_advances_for_event(
+    let mut result = drain::run_group_event(
         managers,
         pool,
         catalog,
         determinism,
         context,
-        EventKind::SmallRoundEnd,
-        &owners,
+        BattleEvent::Kind(EventKind::SmallRoundEnd),
+        drain::ReactionLane::BuffActs,
+        Some(&owners),
     )?;
+    append(
+        &mut result,
+        run_duration_advances_for_event(
+            managers,
+            pool,
+            catalog,
+            determinism,
+            context,
+            EventKind::SmallRoundEnd,
+            &owners,
+        )?,
+    );
     owners.push(crate::engine::manager::emitter::UID);
     append(
         &mut result,
@@ -269,6 +279,16 @@ pub fn run_after_ai_round_end(
     Ok(result)
 }
 
+pub fn run_after_extra_round(
+    managers: &mut BattleManagers,
+    pool: &TargetPool,
+    catalog: &SkillEffectCatalog,
+    determinism: &mut RoundDeterminism,
+    context: TargetContext,
+) -> Result<DrainResult, DrainError> {
+    run_round_end_transition(managers, pool, catalog, determinism, context, Vec::new())
+}
+
 fn run_defender_settlement(
     managers: &mut BattleManagers,
     pool: &TargetPool,
@@ -302,7 +322,7 @@ fn run_defender_settlement(
     )?;
     append(
         &mut result,
-        drain::run_grouped_owner_event(
+        drain::run_grouped_owner_event_lanes(
             managers,
             pool,
             catalog,
@@ -310,7 +330,7 @@ fn run_defender_settlement(
             context,
             BattleEvent::Kind(EventKind::SmallRoundEnd),
             &owners,
-            drain::ReactionLane::Skills,
+            &[drain::ReactionLane::BuffActs, drain::ReactionLane::Skills],
         )?,
     );
     let settlement = run_entity_settlement(
@@ -353,6 +373,12 @@ fn run_round_end_transition(
             settled_buffs,
         )?,
     );
+    let direction_expiries = crate::engine::skill::behavior::noire::direction_round_end_ops(managers, pool);
+    if !direction_expiries.is_empty() {
+        append(&mut result, drain::run_command_group(
+            managers, pool, catalog, determinism, context, direction_expiries,
+        )?);
+    }
     append(
         &mut result,
         run_terminal_conduit_roster_refresh(managers, pool, catalog, determinism, context)?,
@@ -573,6 +599,14 @@ pub fn run_round_end_final_settlement(
     )?;
     let mut result = begin_round_phase(RoundPhase::RoundEndFinalSettlement);
     append_round_phase(&mut result, initial);
+    for team in [1, 2] {
+        let ops = crate::engine::mechanic::array_lifetime::advance(managers, team);
+        if !ops.is_empty() {
+            append_round_phase(&mut result, drain::run_command_group_as(
+                managers, pool, catalog, determinism, context, FrameOwner::ArrayDuration, ops,
+            )?);
+        }
+    }
     let take_stage = effect_time::ROUND_END_FINAL_SETTLEMENT;
     let expiring = managers
         .buff
@@ -603,7 +637,7 @@ pub fn run_round_end_final_settlement(
     );
     append_round_phase(
         &mut result,
-        drain::run_grouped_owner_event(
+        drain::run_grouped_owner_event_lanes(
             managers,
             pool,
             catalog,
@@ -611,7 +645,7 @@ pub fn run_round_end_final_settlement(
             context,
             BattleEvent::Kind(EventKind::RoundEndAfterSideFinalExpiry),
             &owner_uids,
-            drain::ReactionLane::Skills,
+            &[drain::ReactionLane::Skills, drain::ReactionLane::BuffActs],
         )?,
     );
     // "When Obscurity reaches zero, you'll enter a bonus Witness Round during the following
@@ -636,6 +670,20 @@ pub fn run_round_end_final_settlement(
             entity_advances,
         )?,
     );
+    let mut after_buff_acts = drain::run_group_event(
+        managers,
+        pool,
+        catalog,
+        determinism,
+        context,
+        after.clone(),
+        drain::ReactionLane::BuffActs,
+        None,
+    )?;
+    if after_buff_acts.events.first() == Some(&after) {
+        after_buff_acts.events.remove(0);
+    }
+    append_round_phase(&mut after_phase, after_buff_acts);
     let mut after_skills = drain::run_group_event(
         managers,
         pool,

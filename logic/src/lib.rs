@@ -16,20 +16,6 @@ pub mod critter;
 pub mod dungeon;
 pub mod error;
 pub mod exploration;
-pub mod explore_engine;
-pub mod explore_chest;
-pub mod explore_entry;
-pub mod explore_move;
-pub mod explore_rune;
-pub mod explore_battle;
-pub mod explore_exit;
-pub mod explore_teleport;
-pub mod explore_rock;
-pub mod explore_spike;
-pub mod explore_reset;
-pub mod explore_light;
-pub mod explore_pipe;
-pub mod explore_bonus;
 pub mod fairyland;
 pub mod guide;
 pub mod hero;
@@ -37,6 +23,7 @@ pub mod hero_invitation;
 pub mod inventory;
 pub mod investigate;
 pub mod mail;
+pub mod milestone;
 pub mod odyssey;
 pub mod preferences;
 pub mod profile;
@@ -44,6 +31,7 @@ pub mod red_dot;
 pub mod reward;
 pub mod room;
 pub mod rouge;
+pub mod rouge2;
 pub mod sign_in;
 pub mod social;
 pub mod stat;
@@ -57,11 +45,9 @@ pub mod time;
 pub mod turnback;
 pub mod types;
 pub mod udimo;
+pub mod weekwalk;
 
 pub use error::LogicError;
-
-#[cfg(test)]
-mod explore_route_tests;
 
 #[cfg(test)]
 pub(crate) fn init_test_server_config() {

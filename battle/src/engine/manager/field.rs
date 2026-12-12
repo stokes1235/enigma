@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::engine::{
     entity::attr::AttrId,
@@ -24,6 +24,7 @@ pub struct FieldState {
     pub origin: CommandOrigin,
     pub definition: FieldDefinition,
     pub team: i32,
+    pub owner_uid: i64,
     pub create_uid: i64,
     pub level: i32,
     pub progress: i32,
@@ -39,18 +40,23 @@ pub enum FieldOperation {
         initial_level: i32,
         thresholds: Vec<FieldThreshold>,
     },
+    DeployReplacement {
+        definition: FieldDefinition,
+        owner_uid: i64,
+        create_uid: i64,
+        level: i32,
+    },
     ChangeProgress {
         delta: i32,
     },
     ChangeDuration {
         delta: i32,
     },
+    RefreshDuration {
+        duration: i32,
+    },
     ResolveLevel {
         thresholds: Vec<FieldThreshold>,
-    },
-    SetDefinition {
-        definition: FieldDefinition,
-        level: i32,
     },
     Remove,
 }
@@ -120,7 +126,7 @@ pub enum FieldCommandError {
 pub struct FieldManager {
     states: HashMap<i32, FieldState>,
     round_transfers: HashMap<i32, i32>,
-    removed_states: HashMap<i32, FieldState>,
+    deployed_this_round: HashSet<i32>,
 }
 
 pub(crate) struct FieldPlan {
@@ -131,10 +137,6 @@ pub(crate) struct FieldPlan {
 impl FieldManager {
     pub fn get(&self, team: i32) -> Option<FieldState> {
         self.states.get(&team).copied()
-    }
-
-    pub(crate) fn removed_state(&self, team: i32) -> Option<FieldState> {
-        self.removed_states.get(&team).copied()
     }
 
     pub(crate) fn states(&self) -> impl Iterator<Item = FieldState> + '_ {
@@ -153,6 +155,11 @@ impl FieldManager {
 
     pub(crate) fn begin_round(&mut self) {
         self.round_transfers.clear();
+        self.deployed_this_round.clear();
+    }
+
+    pub(crate) fn was_deployed_this_round(&self, team: i32) -> bool {
+        self.deployed_this_round.contains(&team)
     }
 
     pub fn attribute_delta(
@@ -165,7 +172,7 @@ impl FieldManager {
         let Some(entity_team) = pool.team_type(uid) else {
             return 0;
         };
-        let shared = self.states()
+        self.states()
             .filter_map(|state| {
                 let definition = catalog.magic_circle(state.definition.field_id)?;
                 Some(if state.team == entity_team {
@@ -178,32 +185,7 @@ impl FieldManager {
             .filter_map(|(configured_attr, delta)| {
                 (configured_attr == attr_id as i32).then_some(delta)
             })
-            .sum::<i32>();
-        let emitter = if uid == crate::engine::manager::emitter::UID {
-            self.emitter_features(catalog, entity_team)
-                .into_iter()
-                .filter_map(|feature| match feature.values.as_slice() {
-                    [100, attr, delta] if *attr == attr_id as i32 => Some(*delta),
-                    _ => None,
-                })
-                .sum()
-        } else {
-            0
-        };
-        shared + emitter
-    }
-
-    pub(crate) fn emitter_features(
-        &self,
-        catalog: crate::catalog::BattleCatalog,
-        team: i32,
-    ) -> Vec<crate::catalog::ConfiguredBuffFeature> {
-        self.get(team)
-            .and_then(|state| catalog.magic_circle(state.definition.field_id))
-            .into_iter()
-            .flat_map(|definition| definition.emitter_buffs)
-            .flat_map(|buff_id| catalog.buff_features(buff_id))
-            .collect()
+            .sum()
     }
 
     pub(crate) fn plan_command(
@@ -248,16 +230,53 @@ impl FieldManager {
                 validate_thresholds(&thresholds)?;
                 thresholds.sort_by_key(|threshold| (threshold.progress, threshold.level));
                 let initial_level = initial_level.max(0);
+                let vacant = !self.states.contains_key(&command.team);
                 self.states.entry(command.team).or_insert(FieldState {
                     origin: command.origin,
                     definition,
                     team: command.team,
+                    owner_uid: create_uid,
                     create_uid,
                     level: initial_level,
                     progress: 0,
                     next_upgrade_progress: next_upgrade_progress(&thresholds, initial_level),
                     terminal_progress: terminal_progress(&thresholds),
                 });
+                if vacant {
+                    self.deployed_this_round.insert(command.team);
+                }
+                (FieldChangeKind::Deployed, 0, 0)
+            }
+            FieldOperation::DeployReplacement {
+                definition,
+                owner_uid,
+                create_uid,
+                level,
+            } => {
+                if definition.field_id <= 0
+                    || definition.duration < -1
+                    || owner_uid == 0
+                    || create_uid == 0
+                    || level < 0
+                    || self.states.contains_key(&command.team)
+                {
+                    return Err(FieldCommandError::InvalidCommand);
+                }
+                self.states.insert(
+                    command.team,
+                    FieldState {
+                        origin: command.origin,
+                        definition,
+                        team: command.team,
+                        owner_uid,
+                        create_uid,
+                        level,
+                        progress: 0,
+                        next_upgrade_progress: 0,
+                        terminal_progress: 0,
+                    },
+                );
+                self.deployed_this_round.insert(command.team);
                 (FieldChangeKind::Deployed, 0, 0)
             }
             FieldOperation::ChangeProgress { delta } => {
@@ -282,9 +301,21 @@ impl FieldManager {
                     .states
                     .get_mut(&command.team)
                     .ok_or(FieldCommandError::MissingField(command.team))?;
-                if state.definition.duration >= 0 {
-                    state.definition.duration = state.definition.duration.saturating_add(delta).max(0);
+                state.definition.duration = state.definition.duration.saturating_add(delta).max(0);
+                (FieldChangeKind::Duration, delta, 0)
+            }
+            FieldOperation::RefreshDuration { duration } => {
+                if duration <= 0 {
+                    return Err(FieldCommandError::InvalidCommand);
                 }
+                let state = self
+                    .states
+                    .get_mut(&command.team)
+                    .ok_or(FieldCommandError::MissingField(command.team))?;
+                let delta = duration - state.definition.duration;
+                state.definition.duration = duration;
+                // A refreshed field keeps its full duration through this round's settlement.
+                self.deployed_this_round.insert(command.team);
                 (FieldChangeKind::Duration, delta, 0)
             }
             FieldOperation::ResolveLevel { mut thresholds } => {
@@ -310,21 +341,10 @@ impl FieldManager {
                 state.terminal_progress = terminal_progress(&thresholds);
                 (FieldChangeKind::Level, 0, 0)
             }
-            FieldOperation::SetDefinition { definition, level } => {
-                if definition.field_id <= 0 || definition.duration < -1 || level < 0 {
-                    return Err(FieldCommandError::InvalidCommand);
-                }
-                let state = self.states.get_mut(&command.team)
-                    .ok_or(FieldCommandError::MissingField(command.team))?;
-                state.definition = definition;
-                state.level = level;
-                (FieldChangeKind::Level, 0, 0)
-            }
             FieldOperation::Remove => {
-                let removed = self.states
+                self.states
                     .remove(&command.team)
                     .ok_or(FieldCommandError::MissingField(command.team))?;
-                self.removed_states.insert(command.team, removed);
                 (FieldChangeKind::Removed, 0, 0)
             }
         };

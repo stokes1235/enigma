@@ -29,7 +29,7 @@ pub struct SetupSubscriber {
     pub key: DefinitionKey,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct BuffActSubscriber {
     pub owner_uid: i64,
     pub source_uid: i64,
@@ -113,7 +113,9 @@ pub fn for_skills(
 }
 
 pub fn for_active_buffs(managers: &BattleManagers, event: EventKind) -> Vec<BuffActSubscriber> {
-    let features = managers.buff.active_features(&managers.hp);
+    let features = managers
+        .buff
+        .active_features_subscribing(&managers.hp, &[event], |_| true);
     for_active_buff_features(managers, &features, event)
 }
 
@@ -122,7 +124,8 @@ fn for_active_buff_features(
     features: &[crate::engine::manager::buff::ActiveBuffFeature],
     event: EventKind,
 ) -> Vec<BuffActSubscriber> {
-    let mut subscribers = features.iter()
+    let mut subscribers = features
+        .iter()
         .filter_map(|feature| {
             let (&act_id, args) = feature.values.split_first()?;
             let definition = buff_act::registry::find(act_id, &feature.act_type)?;
@@ -226,7 +229,10 @@ pub fn active_buffs_for_owners(
     event: EventKind,
     owner_uids: &[i64],
 ) -> Vec<BuffActSubscriber> {
-    let mut subscribers = for_active_buffs(managers, event);
+    let features = managers
+        .buff
+        .active_features_subscribing(&managers.hp, &[event], |uid| owner_uids.contains(&uid));
+    let mut subscribers = for_active_buff_features(managers, &features, event);
     retain_in_owner_order(&mut subscribers, owner_uids, |subscriber| {
         subscriber.owner_uid
     });
@@ -324,7 +330,8 @@ pub fn for_compiled_event(
         skills: collect_event_skills(pool, managers, catalog, &[event], |skill_id| {
             catalog.compiled_subscription_lanes(skill_id).map(|lanes| {
                 lanes
-                    .iter().copied()
+                    .iter()
+                    .copied()
                     .map(|(slot, key)| (Some(slot), key))
                     .collect()
             })
@@ -339,44 +346,44 @@ pub fn for_compiled_events(
     catalog: &SkillEffectCatalog,
     events: impl IntoIterator<Item = EventKind>,
 ) -> Result<EventSubscribers, SubscriberError> {
-    for_compiled_selected_events(pool, managers, catalog, events, None, true, true)
+    let events = events.into_iter().collect::<Vec<_>>();
+    for_compiled_events_matching(pool, managers, catalog, &events, None)
 }
 
-pub(crate) fn for_compiled_selected_events(
+fn for_compiled_events_matching(
     pool: &TargetPool,
     managers: &BattleManagers,
     catalog: &SkillEffectCatalog,
-    events: impl IntoIterator<Item = EventKind>,
+    events: &[EventKind],
     owner_uids: Option<&[i64]>,
-    include_skills: bool,
-    include_buff_acts: bool,
 ) -> Result<EventSubscribers, SubscriberError> {
-    let events = events.into_iter().collect::<Vec<_>>();
     // One owner's skills answer an event in their own order, whichever kind each slot listens on.
     let mut merged = EventSubscribers {
-        skills: if include_skills { collect_event_skills(pool, managers, catalog, &events, |skill_id| {
+        skills: collect_event_skills(pool, managers, catalog, events, |skill_id| {
             catalog.compiled_subscription_lanes(skill_id).map(|lanes| {
                 lanes
-                    .iter().copied()
+                    .iter()
+                    .copied()
                     .map(|(slot, key)| (Some(slot), key))
                     .collect()
             })
-        })? } else { Vec::new() },
+        })?,
         buff_acts: Vec::new(),
     };
-    let features = if include_buff_acts { managers.buff.active_features(&managers.hp) } else { Vec::new() };
-    for event in events.into_iter().filter(|_| include_buff_acts) {
+    let features = managers
+        .buff
+        .active_features_subscribing(&managers.hp, events, |uid| {
+            owner_uids.is_none_or(|owners| owners.contains(&uid))
+        });
+    let mut seen = std::collections::HashSet::new();
+    for &event in events {
         let mut buff_acts = for_active_buff_features(managers, &features, event);
         buff_acts.extend(for_configured_buff_acts(pool, managers, catalog, event));
         for buff_act in buff_acts {
-            if !merged.buff_acts.contains(&buff_act) {
+            if seen.insert(buff_act.clone()) {
                 merged.buff_acts.push(buff_act);
             }
         }
-    }
-    if let Some(owners) = owner_uids {
-        retain_in_owner_order(&mut merged.skills, owners, |subscriber| subscriber.owner_uid);
-        retain_in_owner_order(&mut merged.buff_acts, owners, |subscriber| subscriber.owner_uid);
     }
     Ok(merged)
 }
@@ -388,7 +395,9 @@ pub fn for_compiled_owner_events(
     events: impl IntoIterator<Item = EventKind>,
     owner_uids: &[i64],
 ) -> Result<EventSubscribers, SubscriberError> {
-    let mut subscribers = for_compiled_events(pool, managers, catalog, events)?;
+    let events = events.into_iter().collect::<Vec<_>>();
+    let mut subscribers =
+        for_compiled_events_matching(pool, managers, catalog, &events, Some(owner_uids))?;
     retain_in_owner_order(&mut subscribers.skills, owner_uids, |subscriber| {
         subscriber.owner_uid
     });
@@ -519,7 +528,8 @@ pub(crate) fn for_compiled_skill_event(
         &|skill_id| {
             catalog.compiled_subscription_lanes(skill_id).map(|lanes| {
                 lanes
-                    .iter().copied()
+                    .iter()
+                    .copied()
                     .map(|(slot, key)| (Some(slot), key))
                     .collect()
             })
@@ -665,6 +675,14 @@ fn additional_skill_owners(
                 .iter()
                 .map(move |&skill_id| (owner_uid, skill_id, PassiveSourceKind::Unknown))
         })
+        .chain(
+            managers
+                .buff
+                .passive_skill_links()
+                .into_iter()
+                .filter(|link| pool.is_virtual_entity(link.owner_uid))
+                .map(|link| (link.owner_uid, link.skill_id, PassiveSourceKind::Unknown)),
+        )
         .chain(
             managers
                 .battle_rule

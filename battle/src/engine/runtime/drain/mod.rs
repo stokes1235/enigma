@@ -6,7 +6,7 @@ use std::{
 
 use crate::engine::{
     event::{bus::EventBus, dispatcher, payload::BattleEvent},
-    manager::BattleManagers,
+    manager::{BattleManagers, buff::BuffCommand},
     runtime::{
         determinism::RoundDeterminism,
         executor::{RuleExecutionError, RuleOutcome, execute_rule_op_with},
@@ -21,7 +21,10 @@ use crate::engine::{
     skill::{
         action::{SkillPhase, SkillTarget},
         effect::SkillEffectCatalog,
-        rule::{SetupStage, output::RuleOp},
+        rule::{
+            SetupStage,
+            output::{BattleCommand, RuleOp},
+        },
         subscriber::SubscriberError,
         target::{TargetContext, TargetPool, TargetRequest, TargetResolver, targets_enemy},
     },
@@ -32,6 +35,7 @@ mod command_prepare;
 mod entry;
 mod model;
 mod reactions;
+mod paid_ultimate;
 mod skill_dispatch;
 mod state;
 
@@ -42,7 +46,7 @@ use model::{
     DefenderCardCleanupOwner, DrainBudget, MAX_DRAIN_DEPTH, MAX_DRAIN_OPERATIONS, QueuedOp,
     ReactionBatch, SubscriberContext, SubscriberDeathGroup, assign_subscriber_death_groups,
     queued_death_event_group_completion, queued_death_event_group_settlement,
-    queued_death_settlement, queued_defeated_entity_halo_cleanup,
+    queued_death_settlement, queued_defeated_entity_cleanup,
     queued_defeated_owner_card_cleanup, queued_terminal_settlement, required_buff_act_definition,
 };
 pub use model::{DrainError, DrainResult, ReactionLane};
@@ -54,6 +58,26 @@ use reactions::{
 use reactions::{dispatch_event_groups, dispatch_owner_reactions, dispatch_reactions};
 use skill_dispatch::drain_skill;
 use state::DrainState;
+
+fn push_death(
+    frames: &mut [SemanticFrame],
+    path: &[usize],
+    managers: &mut BattleManagers,
+    death: crate::engine::manager::hp::DeathTransition,
+) {
+    if let Some(change) = managers.fight_task.record_kill(death.target_uid, 1) {
+        push_change(
+            frames,
+            path,
+            crate::engine::runtime::change::BattleChange::FightTask(change),
+        );
+    }
+    push_change(
+        frames,
+        path,
+        crate::engine::runtime::change::BattleChange::Death(death),
+    );
+}
 
 fn drain_queue(
     managers: &mut BattleManagers,
@@ -131,6 +155,7 @@ fn grouped_hp_events(
 
 fn split_active_hit_event_groups(
     event_groups: Vec<Vec<BattleEvent>>,
+    post_damage_expiry: &[BattleEvent],
 ) -> (Vec<Vec<BattleEvent>>, Vec<Vec<BattleEvent>>) {
     let mut immediate_groups = Vec::new();
     let mut deferred_groups = Vec::new();
@@ -148,6 +173,7 @@ fn split_active_hit_event_groups(
         });
         let (deferred, immediate): (Vec<_>, Vec<_>) = events.into_iter().partition(|event| {
             matches!(event, BattleEvent::Hit(_))
+                || post_damage_expiry.contains(event)
                 || defers_hp_loss
                     && matches!(
                         event,
@@ -375,6 +401,22 @@ fn drain_queue_with_deferred(
             parent_path
         };
         match op {
+            RuleOp::ProtectionRoundEnd(cast) => {
+                let ops = cast.next_cast(managers, &base_pool.runtime_view(managers));
+                let parent = frame_path.or(parent_path);
+                prepend(queue, ops.into_iter().map(|op| {
+                    let is_skill = matches!(op, RuleOp::Skill(_));
+                    QueuedOp {
+                        op,
+                        trigger: if is_skill { SkillOpTrigger::Active } else { trigger.clone() },
+                        skill_execution: None,
+                        frame_path: if is_skill { None } else { parent.clone() },
+                        parent_path: if is_skill { parent.clone() } else { None },
+                        frame_group: None, independent_parent_group: None, frame_owner: None,
+                        subscriber: None, caster_frame: None,
+                    }
+                }));
+            }
             RuleOp::ImmediateReservePromotion => {
                 let parent_path = frame_path
                     .as_deref()
@@ -406,12 +448,9 @@ fn drain_queue_with_deferred(
                         .as_deref()
                         .or(frame_path.as_deref())
                         .expect("death event group completion keeps its parent frame");
-                    let mut settlements =
-                        queued_defeated_entity_halo_cleanup(managers, transition, parent_path)
-                            .into_iter()
-                            .collect::<Vec<_>>();
-                    settlements.push(queued_death_event_group_settlement(transition, parent_path));
-                    prepend(queue, settlements);
+                    let cleanup = queued_defeated_entity_cleanup(managers, transition, parent_path);
+                    let settlement = queued_death_event_group_settlement(transition, parent_path);
+                    prepend(queue, cleanup.around(settlement));
                 }
             }
             RuleOp::SubscriberGroupComplete => {
@@ -427,12 +466,8 @@ fn drain_queue_with_deferred(
                     .collect::<Vec<_>>();
                 let mut settlements = Vec::new();
                 for (death, parent_path) in &deaths {
-                    if let Some(cleanup) =
-                        queued_defeated_entity_halo_cleanup(managers, *death, parent_path)
-                    {
-                        settlements.push(cleanup);
-                    }
-                    settlements.push(queued_death_settlement(*death, parent_path));
+                    let cleanup = queued_defeated_entity_cleanup(managers, *death, parent_path);
+                    settlements.extend(cleanup.around(queued_death_settlement(*death, parent_path)));
                 }
                 if let Some((death, parent_path)) = deaths.first() {
                     settlements.push(queued_terminal_settlement(
@@ -482,12 +517,60 @@ fn drain_queue_with_deferred(
                     .ok_or(DrainError::MissingActiveSkillContext)?;
                 execution.freeze_rate_amounts(&managers.gauge);
             }
+            RuleOp::ExpandActiveSkillTargets {
+                additional_count,
+                consume,
+            } => {
+                let frame_path = frame_path.ok_or(DrainError::MissingActiveSkillContext)?;
+                let action_path = active_skill_scope_path(&result.frames, &frame_path)
+                    .ok_or(DrainError::MissingActiveSkillContext)?;
+                let expanded = queue
+                    .iter_mut()
+                    .find_map(|queued| {
+                        (matches!(queued.trigger, SkillOpTrigger::Active)
+                            && queued.frame_path.as_ref() == Some(&action_path)
+                            && matches!(queued.op, RuleOp::Skill(_)))
+                        .then_some(queued.skill_execution.as_mut())
+                        .flatten()
+                    })
+                    .ok_or(DrainError::MissingActiveSkillContext)?
+                    .expand_skill_targets(managers, pool, additional_count);
+                if expanded && let Some(consume) = consume {
+                    drain_command(
+                        managers,
+                        base_pool,
+                        pool,
+                        catalog,
+                        determinism,
+                        context,
+                        queue,
+                        &mut result,
+                        state,
+                        &mut bus,
+                        &mut pending_hits,
+                        RuleOp::Command(BattleCommand::Buff(BuffCommand::Consume(consume))),
+                        trigger,
+                        skill_execution,
+                        Some(frame_path),
+                        parent_path,
+                        frame_group,
+                        independent_parent_group,
+                        frame_owner,
+                        subscriber,
+                        caster_frame,
+                    )?;
+                }
+            }
             command @ (RuleOp::Command(_)
             | RuleOp::Publish(_)
             | RuleOp::SkillLifecycle(_)
             | RuleOp::ActionHandSettlement { .. }
             | RuleOp::DeathSettlement(_)
             | RuleOp::BeginSkillAction { .. }
+            | RuleOp::PaySkillAction { .. }
+            | RuleOp::DebitUltimate { .. }
+            | RuleOp::PayDelegatedUltimate { .. }
+            | RuleOp::PaidSkillStarted(_)
             | RuleOp::BuffFeatureMarker { .. }
             | RuleOp::EffectMarker { .. }
             | RuleOp::SceneChange { .. }
@@ -594,27 +677,25 @@ fn drain_death_settlement_queue(
     nested
 }
 
-fn drain_defeated_entity_halo_cleanup(
+fn drain_defeated_entity_cleanup(
     managers: &mut BattleManagers,
     pool: &TargetPool,
     catalog: &SkillEffectCatalog,
     determinism: &mut RoundDeterminism,
-    cleanup: Option<QueuedOp>,
+    path: &[usize],
+    death: crate::engine::manager::hp::DeathTransition,
     result: &mut DrainResult,
     state: &mut DrainState,
 ) -> Result<(), DrainError> {
-    let Some(cleanup) = cleanup else {
-        return Ok(());
-    };
-    drain_nested_queue(
-        managers,
-        pool,
-        catalog,
-        determinism,
-        VecDeque::from([cleanup]),
-        result,
-        state,
-    )
+    let cleanup = queued_defeated_entity_cleanup(managers, death, path);
+    if let Some(halo) = cleanup.halo {
+        drain_nested_queue(managers, pool, catalog, determinism, VecDeque::from([halo]), result, state)?;
+    }
+    push_death(&mut result.frames, path, managers, death);
+    if !cleanup.array.is_empty() {
+        drain_nested_queue(managers, pool, catalog, determinism, cleanup.array.into(), result, state)?;
+    }
+    Ok(())
 }
 
 fn commit_terminal(
@@ -643,10 +724,10 @@ fn commit_terminal(
 }
 
 fn invocation_frame_target(
-    target: crate::engine::skill::action::SkillTarget,
+    invocation: &crate::engine::skill::action::SkillInvocation,
     trigger: &SkillOpTrigger,
 ) -> Option<i64> {
-    match target {
+    invocation.frame_target.or_else(|| match invocation.target {
         crate::engine::skill::action::SkillTarget::Explicit(uid) => Some(uid),
         crate::engine::skill::action::SkillTarget::Inherited => match trigger {
             SkillOpTrigger::Event(event) => event.target_uid(),
@@ -654,7 +735,7 @@ fn invocation_frame_target(
         },
         crate::engine::skill::action::SkillTarget::Configured
         | crate::engine::skill::action::SkillTarget::LogicRule(_) => None,
-    }
+    })
 }
 
 fn attach_buff_grant_relation(
@@ -695,6 +776,14 @@ fn attach_relation(
                 relation: BuffGrantRelation::Normal,
             })
         }
+        BuffCommand::GrantWithDuration(mut extended) if consequence == ConsequencePolicy::ChildBuffGrant => {
+            extended.relation = Some(BuffGrantRelation::Child);
+            BuffCommand::GrantWithDuration(extended)
+        }
+        BuffCommand::GrantWithDuration(mut extended) if consequence == ConsequencePolicy::NormalBuffGrant => {
+            extended.relation = Some(BuffGrantRelation::Normal);
+            BuffCommand::GrantWithDuration(extended)
+        }
         BuffCommand::GrantSourceRelative(mut stateful)
             if consequence == ConsequencePolicy::ChildBuffGrant =>
         {
@@ -722,6 +811,7 @@ fn output_frame_path(
         OutputOwner::CausingEvent
         | OutputOwner::ActionSkillReaction
         | OutputOwner::NestedLifecycleMechanic
+        | OutputOwner::InitialSovereignBoost
         | OutputOwner::SetupParent
         | OutputOwner::SetupOrFinalSettlementParent => {
             unreachable!("conditional output ownership must be resolved before draining")

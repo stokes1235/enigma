@@ -36,26 +36,41 @@ pub(super) fn supports(behavior: &ParsedBehavior) -> bool {
     behavior.args.is_empty()
 }
 
+pub(super) fn supports_targets(behavior: &ParsedBehavior) -> bool {
+    if !behavior.raw_args.is_empty() && behavior.raw_args.len() != 2 {
+        return false;
+    }
+    match (behavior.arg(0), behavior.arg_list(1)) {
+        (Some(0), Some(ids)) => matches!(ids.as_slice(), [102 | 103]),
+        (Some(1), Some(ids)) => !ids.is_empty() && ids.iter().all(|id| *id > 0),
+        _ => false,
+    }
+}
+
 pub(super) struct Handler;
 
 impl BehaviorHandler for Handler {
     fn emit_ops(context: BehaviorOpContext<'_>, behavior: &ParsedBehavior) -> Option<Vec<RuleOp>> {
         if behavior.spec.kind == BehaviorKind::KillTargets {
-            let [0, target_code] = behavior.args.as_slice() else {
-                return None;
+            if !supports_targets(behavior) { return None; }
+            let targets = match behavior.arg(0)? {
+                0 => TargetResolver::resolve_with_managers_and_context(
+                    &TargetRequest { code: behavior.arg(1)?, raw: Vec::new() },
+                    context.active_skill_id,
+                    context.source_uid,
+                    context.pool,
+                    context.determinism,
+                    Some(context.managers),
+                    *context.target,
+                ),
+                1 => {
+                    let model_ids = behavior.arg_list(1)?;
+                    context.pool.main_allies(context.source_uid).iter()
+                        .filter(|entity| model_ids.contains(&entity.model_id))
+                        .map(|entity| entity.uid).collect()
+                }
+                _ => return None,
             };
-            let targets = TargetResolver::resolve_with_managers_and_context(
-                &TargetRequest {
-                    code: *target_code,
-                    raw: Vec::new(),
-                },
-                context.active_skill_id,
-                context.source_uid,
-                context.pool,
-                context.determinism,
-                Some(context.managers),
-                *context.target,
-            );
             let origin = super::command_origin(behavior)?;
             return Some(
                 targets
@@ -152,7 +167,44 @@ mod tests {
     }
 
     #[test]
-    fn kill_targets_resolves_its_configured_selector_without_killing_the_caster() {
+    fn model_selector_only_kills_matching_living_active_allies() {
+        crate::test_support::init_config();
+        let entity = |uid, team, model_id, hp| FightEntityInfo {
+            uid: Some(uid), team_type: Some(team), model_id: Some(model_id),
+            current_hp: Some(hp), ..Default::default()
+        };
+        let fight = Fight {
+            attacker: Some(FightTeam { entitys: vec![entity(90, 1, 801630304, 100)], ..Default::default() }),
+            defender: Some(FightTeam {
+                entitys: vec![entity(10, 2, 801630303, 0), entity(11, 2, 801630304, 100),
+                    entity(12, 2, 801630305, 100), entity(13, 2, 801630306, 100)],
+                sub_entitys: vec![entity(14, 2, 801630304, 100)],
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let managers = BattleManagers::seeded(&fight);
+        let pool = TargetPool::from_fight(&fight);
+        let mut determinism = RoundDeterminism::default();
+        let mut modifiers = crate::engine::skill::action::SkillModifiers::default();
+        let mut target = crate::engine::skill::target::TargetContext::default();
+        let behavior = ParsedBehavior::from_spec(
+            crate::engine::skill::behavior::classify::BehaviorSpec::new(60019, "KillTargets"),
+            vec![1], vec!["1".into(), "801630304,801630306".into()],
+        );
+        let ops = super::super::rule_ops(BehaviorOpContext {
+            source_uid: 10, source_team: 2, target_uid: 10, active_skill_id: 6190238,
+            transfer_count: 1, event: None, managers: &managers, pool: &pool,
+            determinism: &mut determinism, modifiers: &mut modifiers, target: &mut target,
+        }, &behavior).unwrap();
+        assert_eq!(ops.iter().filter_map(|op| match op {
+            RuleOp::Command(BattleCommand::Hp(HpCommand::Kill(kill))) => Some(kill.target_uid),
+            _ => None,
+        }).collect::<Vec<_>>(), vec![11, 13]);
+    }
+
+    #[test]
+    fn selector_kills_commit_to_hp() {
         let entity = |uid, hp| FightEntityInfo {
             uid: Some(uid),
             team_type: Some(1),
@@ -171,7 +223,7 @@ mod tests {
             }),
             ..Default::default()
         };
-        let managers = BattleManagers::seeded(&fight);
+        let mut managers = BattleManagers::seeded(&fight);
         let pool = TargetPool::from_fight(&fight);
         let mut determinism = RoundDeterminism::default();
         let mut modifiers = crate::engine::skill::action::SkillModifiers::default();
@@ -182,7 +234,7 @@ mod tests {
             vec!["0".into(), "102".into()],
         );
 
-        let ops = Handler::emit_ops(
+        let ops = super::super::rule_ops(
             BehaviorOpContext {
                 source_uid: 10,
                 source_team: 1,
@@ -211,6 +263,43 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec![11, 12]
         );
+        for op in ops {
+            let RuleOp::Command(BattleCommand::Hp(command)) = op else {
+                panic!("selector kill must use the HP manager");
+            };
+            let changes = managers.hp.execute_command(command).unwrap();
+            assert!(changes.death.is_some());
+            assert!(changes.kill.is_some());
+        }
+        assert_eq!(managers.hp.current(10), 100);
+        assert_eq!(managers.hp.current(11), 0);
+        assert_eq!(managers.hp.current(12), 0);
+
+        let behavior = ParsedBehavior::new(60019, "KillTargets", vec![0, 103]);
+        let ops = super::super::rule_ops(
+            BehaviorOpContext {
+                source_uid: 10,
+                source_team: 1,
+                target_uid: 11,
+                active_skill_id: 1,
+                transfer_count: 1,
+                event: None,
+                managers: &managers,
+                pool: &pool,
+                determinism: &mut determinism,
+                modifiers: &mut modifiers,
+                target: &mut target,
+            },
+            &behavior,
+        )
+        .unwrap();
+        let [RuleOp::Command(BattleCommand::Hp(command))] = ops.as_slice() else {
+            panic!("self selector must emit exactly one kill");
+        };
+        let changes = managers.hp.execute_command(*command).unwrap();
+        assert!(changes.death.is_some());
+        assert!(changes.kill.is_some());
+        assert_eq!(managers.hp.current(10), 0);
     }
 
     #[test]

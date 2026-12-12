@@ -61,7 +61,7 @@ pub fn grant(managers: &mut BattleManagers, owner_uid: i64) -> Option<ExtraRound
             str_param: Some(String::new()),
             team_type: feature.team_type,
         },
-        cards: managers.card.hand().to_vec(),
+        cards: managers.card.visible_cards(),
         deck_count: managers.card.deck_num(),
         linked_skill: *linked_skill,
     })

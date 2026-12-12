@@ -12,10 +12,14 @@ pub mod eureka;
 pub mod ex_point;
 pub mod field;
 pub mod fight_progress;
+pub mod fight_task;
 pub mod gauge;
+pub mod hedone_counter;
 pub mod hp;
 pub mod indicator;
 pub mod injury;
+pub mod player;
+mod ripple;
 pub mod revive;
 pub mod shield;
 pub mod summon;
@@ -54,6 +58,7 @@ use self::{
 /// mutation and returns semantic changes for events and packet projection.
 #[derive(Debug, Clone, Default)]
 pub struct BattleManagers {
+    pub(crate) rouge: crate::rouge::RougeRuntime,
     catalog_data: Option<crate::catalog::BattleCatalog>,
     fight_version: i32,
     terminal_outcome: Option<crate::engine::round::outcome::BattleOutcome>,
@@ -69,12 +74,15 @@ pub struct BattleManagers {
     pub hp: HpManager,
     pub indicator: indicator::IndicatorManager,
     pub injury: injury::InjuryManager,
+    pub player: player::BattlePlayerManager,
     pub ex_point: ExPointManager,
     pub eureka: EurekaManager,
     pub gauge: gauge::GaugeManager,
+    pub hedone_counter: hedone_counter::HedoneCounterManager,
     pub nuo_di_ka: crate::engine::mechanic::nuo_di_ka::NuoDiKa,
     pub field: field::FieldManager,
     pub fight_progress: fight_progress::FightProgressManager,
+    pub fight_task: fight_task::FightTaskManager,
     pub upgrade: UpgradeManager,
     pub summon: SummonManager,
     pub toughness: toughness::ToughnessManager,
@@ -92,6 +100,8 @@ struct HpPlan {
     team_shared: Option<hp::TeamSharedShieldPlan>,
     team_shared_buff: Option<BuffPlan>,
     share: Option<ShareHurtPlan>,
+    ripple: Option<ripple::BalancePlan>,
+    foundation_counter: Option<FoundationCounterPlan>,
     hp_loss_state: Vec<HpLossStatePlan>,
 }
 
@@ -105,6 +115,11 @@ struct HpLossStatePlan {
     marker: buff::BuffActInfoMarkerResult,
 }
 
+struct FoundationCounterPlan {
+    buff: BuffPlan,
+    marker: buff::BuffActInfoMarkerResult,
+}
+
 pub(crate) fn persistent_attribute_delta(
     buffs: &BuffManager,
     hp: &HpManager,
@@ -113,8 +128,9 @@ pub(crate) fn persistent_attribute_delta(
 ) -> i32 {
     use crate::engine::skill::buff_act::{self, registry::BuffActKind};
 
-    let active_features = buffs.active_features(hp);
-    buffs.attribute_delta(uid, attr_id)
+    let field_might = buff_act::moxie_might_field::team_might(buffs, hp, uid, attr_id);
+    let active_features = buffs.active_features_for_owner(hp, uid);
+    field_might + buffs.attribute_delta(uid, attr_id)
         + active_features
             .iter()
             .filter_map(|feature| {
@@ -162,24 +178,23 @@ pub(crate) fn snapshotted_attribute_delta(
         .iter()
         .filter(|feature| feature.owner_uid == uid)
         .map(|feature| {
-            let existing = crate::engine::skill::buff_act::injury_bank::snapshotted_attribute_delta(
+            crate::engine::skill::buff_act::injury_bank::snapshotted_attribute_delta(
                 feature, attr_id, buffs,
-            );
-            if attr_id == crate::engine::entity::attr::AttrId::Attack {
-                existing + crate::engine::skill::buff_act::each_change_attr::guidance_attack_delta(feature, buffs)
-            } else { existing }
+            )
         })
         .sum()
 }
 
 pub(crate) struct HpExecution {
     pub changes: hp::HpChanges,
+    pub(crate) resolved_heal: Option<i32>,
     pub before_hp_markers: Vec<buff::BuffActInfoMarkerResult>,
     pub indicator: Option<crate::engine::skill::rule::output::EffectMarker>,
 }
 
 struct HpCommit {
     changes: hp::HpChanges,
+    pub(crate) resolved_heal: Option<i32>,
     before_hp_markers: Vec<buff::BuffActInfoMarkerResult>,
 }
 
@@ -237,22 +252,13 @@ impl BattleManagers {
             AttrId::CurrentHp => hp.current,
             AttrId::Hp => hp.max,
             AttrId::Attack | AttrId::RealityDef | AttrId::MentalDef | AttrId::CriticalTechnique => {
-                let base = i64::from(self.attribute.base(uid, attr_id));
-                let flat = i64::from(self.buff.fixed_attribute_delta(uid, attr_id))
-                    + i64::from(snapshotted_attribute_delta(
-                        &self.buff, &self.hp, uid, attr_id,
-                    ));
-                let delta = i64::from(
-                    self.attribute.get(uid, attr_id)
-                        + self.persistent_attribute_delta(uid, attr_id),
-                );
-                (base + flat + base * delta / 1000).clamp(0, i64::from(i32::MAX)) as i32
+                self.attribute.primary_with_buffs(uid, attr_id, &self.buff, &self.hp)
             }
-            AttrId::CriticalDmg => {
-                self.attribute.get(uid, attr_id)
-                    + self.persistent_attribute_delta(uid, attr_id)
-                    + self.buff.fixed_attribute_delta(uid, attr_id)
-            }
+            AttrId::CriticalRate | AttrId::CriticalDmg => self
+                .attribute
+                .get(uid, attr_id)
+                .saturating_add(self.persistent_attribute_delta(uid, attr_id))
+                .saturating_add(self.buff.fixed_attribute_delta(uid, attr_id)),
             _ => self.attribute.get(uid, attr_id) + self.persistent_attribute_delta(uid, attr_id),
         }
     }
@@ -282,6 +288,7 @@ impl BattleManagers {
     ) -> Result<BuffChanges, BuffCommandError> {
         let resist_roll = match &command {
             BuffCommand::Grant(grant)
+            | BuffCommand::GrantWithDuration(buff::BuffGrantWithDuration { grant, .. })
             | BuffCommand::GrantOnDeath(grant)
             | BuffCommand::GrantRelated(buff::RelatedBuffGrant { grant, .. })
             | BuffCommand::GrantIndependent(grant)
@@ -331,6 +338,7 @@ impl BattleManagers {
     ) -> Result<BuffPlan, BuffCommandError> {
         let source_uid = match &command {
             BuffCommand::Grant(grant)
+            | BuffCommand::GrantWithDuration(buff::BuffGrantWithDuration { grant, .. })
             | BuffCommand::GrantOnDeath(grant)
             | BuffCommand::GrantRelated(buff::RelatedBuffGrant { grant, .. })
             | BuffCommand::GrantIndependent(grant)
@@ -343,6 +351,7 @@ impl BattleManagers {
             }),
             BuffCommand::GrantStateful(grant)
             | BuffCommand::GrantChild(grant)
+            | BuffCommand::GrantArray { grant, .. }
             | BuffCommand::GrantInternalChild(grant) => Some(if grant.source_uid != 0 {
                 grant.source_uid
             } else {
@@ -365,12 +374,18 @@ impl BattleManagers {
             _ => None,
         };
         let source_attack = source_uid.map(|uid| self.attack(uid));
+        let source_max_hp = source_uid
+            .map(|uid| self.origin_attribute(uid, crate::engine::entity::attr::AttrId::Hp));
         let mut plan = self.buff.plan_with_source_attack(
             &self.hp,
             command,
             buff::GrantInputs {
                 source_attack,
+                source_max_hp,
                 resist_roll,
+                snapshot_strength: None,
+                duration_status_mask: 0,
+                duration_delta: 0,
             },
         )?;
         let fanout_attacks = plan
@@ -387,28 +402,50 @@ impl BattleManagers {
         {
             plan.initialize_added_act_info_without_markers(act_info);
         }
+        if let Some((source_uid, target_uid, buff_id, removed_buff_uids)) =
+            plan.after_add_attribute_route()
+            && let Some(act_info) = crate::engine::skill::buff_act::each_change_attr_one_way_after_add::definition_snapshot(
+                self,
+                buff_id,
+                source_uid,
+                target_uid,
+                &removed_buff_uids,
+            )
+        {
+            plan.initialize_added_and_fanout_act_info_without_markers(act_info);
+        }
+        if let Some((source_uid, target_uid, buff_id)) = plan.each_change_attr_route() {
+            let values = crate::engine::skill::buff_act::each_change_attr::definition_snapshot(
+                self, buff_id, source_uid, target_uid,
+            );
+            plan.add_attr_snapshots(values);
+        }
         Ok(plan)
     }
 
     fn attack(&self, uid: i64) -> i32 {
         let attack = crate::engine::entity::attr::AttrId::Attack;
-        let base = self.attribute.base(uid, attack);
+        let base = i128::from(self.attribute.base(uid, attack));
         let active_features = self.buff.active_features(&self.hp);
         let dynamic = active_features
             .iter()
             .filter(|feature| feature.owner_uid == uid)
             .map(|feature| {
-                crate::engine::skill::buff_act::attack_attribute_delta(
+                i128::from(crate::engine::skill::buff_act::attack_attribute_delta(
                     feature, attack, &self.buff, &self.hp,
-                )
+                ))
             })
-            .sum::<i32>();
-        let flat = snapshotted_attribute_delta(&self.buff, &self.hp, uid, attack);
-        let rate = 1000
-            + self.attribute.get(uid, attack)
-            + self.buff.attribute_delta(uid, attack)
+            .sum::<i128>();
+        let flat = i128::from(snapshotted_attribute_delta(
+            &self.buff, &self.hp, uid, attack,
+        ));
+        let rate = 1000i128
+            + i128::from(self.attribute.get(uid, attack))
+            + i128::from(self.buff.attribute_delta(uid, attack))
             + dynamic;
-        base * rate.max(0) / 1000 + flat
+        // Attribute snapshots can legitimately be large even when the final
+        // value fits in i32. Clamp after scaling instead of overflowing first.
+        (base * rate.max(0) / 1000 + flat).clamp(i128::from(i32::MIN), i128::from(i32::MAX)) as i32
     }
 
     pub(crate) fn commit_buff(&mut self, plan: BuffPlan) -> BuffChanges {
@@ -438,8 +475,8 @@ impl BattleManagers {
                         buff_uid,
                         value,
                     });
+                    self.hp.set_shield(target_uid, 0);
                 }
-                self.hp.set_shield(target_uid, 0);
             }
         }
         changes
@@ -459,10 +496,10 @@ impl BattleManagers {
     ) -> Result<HpExecution, hp::HpCommandError> {
         let commit = self.execute_hp_commit_with_target_count(command, 1)?;
         let indicator = self
-            .indicator
-            .record_damage(commit.changes.target_uid, commit.changes.applied_damage());
+            .record_damage_indicator(commit.changes.target_uid, commit.changes.applied_damage());
         Ok(HpExecution {
             changes: commit.changes,
+                resolved_heal: commit.resolved_heal,
             before_hp_markers: commit.before_hp_markers,
             indicator,
         })
@@ -530,16 +567,51 @@ impl BattleManagers {
         Ok(commits
             .into_iter()
             .map(|commit| {
-                let indicator = self
-                    .indicator
-                    .record_damage(commit.changes.target_uid, commit.changes.applied_damage());
+                let indicator = self.record_damage_indicator(
+                    commit.changes.target_uid,
+                    commit.changes.applied_damage(),
+                );
                 HpExecution {
                     changes: commit.changes,
+                resolved_heal: commit.resolved_heal,
                     before_hp_markers: commit.before_hp_markers,
                     indicator,
                 }
             })
             .collect())
+    }
+
+    pub(crate) fn execute_indicator(
+        &mut self,
+        command: indicator::IndicatorCommand,
+    ) -> Option<crate::engine::skill::rule::output::EffectMarker> {
+        let indicator_id = command.indicator_id;
+        let marker = self.indicator.add(command)?;
+        self.fight_task
+            .record_indicator(indicator_id, self.indicator.value(indicator_id));
+        Some(marker)
+    }
+
+    pub(crate) fn execute_indicator_clear(
+        &mut self,
+        command: indicator::IndicatorClearCommand,
+    ) -> Option<crate::engine::skill::rule::output::EffectMarker> {
+        let indicator_id = command.indicator_id;
+        let marker = self.indicator.clear(command)?;
+        self.fight_task.record_indicator(indicator_id, 0);
+        Some(marker)
+    }
+
+    fn record_damage_indicator(
+        &mut self,
+        target_uid: i64,
+        amount: i32,
+    ) -> Option<crate::engine::skill::rule::output::EffectMarker> {
+        let marker = self.indicator.record_damage(target_uid, amount)?;
+        let indicator_id = marker.target_uid as i32;
+        self.fight_task
+            .record_indicator(indicator_id, self.indicator.value(indicator_id));
+        Some(marker)
     }
 
     fn execute_hp_commit_with_target_count(
@@ -567,6 +639,41 @@ impl BattleManagers {
         shared_values: &mut HashMap<i64, i32>,
         share_spent: &mut HashMap<i64, i32>,
     ) -> Result<HpPlan, hp::HpCommandError> {
+        let ripple = ripple::prepare(self, &mut command)?;
+        let mut foundation_counter = None;
+        if let hp::HpCommand::Damage(damage) = &mut command
+            && matches!(
+                damage.effect_kind,
+                hp::DamageEffectKind::Normal | hp::DamageEffectKind::Critical
+            )
+            && matches!(
+                (self.entity.team_type(damage.source_uid), self.entity.team_type(damage.target_uid)),
+                (Some(source_team), Some(target_team)) if source_team != target_team
+            )
+            && let Some(mitigation) = crate::engine::skill::buff_act::foundation::mitigate(
+                self,
+                damage.target_uid,
+                damage.amount,
+            )
+            .map_err(|_| hp::HpCommandError::InvalidFoundationState)?
+        {
+            foundation_counter = crate::engine::skill::buff_act::foundation_counter::update(
+                self,
+                mitigation.source_uid,
+                mitigation.prevented,
+            )
+            .map_err(|_| hp::HpCommandError::InvalidFoundationCounterState)?
+            .map(|update| {
+                Ok(FoundationCounterPlan {
+                    buff: self
+                        .plan_buff(update.command)
+                        .map_err(|_| hp::HpCommandError::InvalidFoundationCounterState)?,
+                    marker: update.marker,
+                })
+            })
+            .transpose()?;
+            damage.amount = mitigation.damage;
+        }
         let share = if let hp::HpCommand::Damage(damage)
         | hp::HpCommand::SettleAccumulatedDamage(damage) = &mut command
             && let Some(split) = crate::engine::skill::buff_act::share_hurt::plan(
@@ -595,17 +702,20 @@ impl BattleManagers {
         } else {
             None
         };
+        let damage_cap = if let hp::HpCommand::Damage(damage)
+        | hp::HpCommand::SettleAccumulatedDamage(damage) = &mut command
+        {
+            crate::engine::skill::buff_act::damage_not_more_than::target_cap(
+                &self.buff,
+                hp,
+                damage.target_uid,
+            )
+        } else {
+            None
+        };
         if let hp::HpCommand::Damage(damage) | hp::HpCommand::SettleAccumulatedDamage(damage) =
             &mut command
-            && let Some(cap) = self
-                .buff
-                .active_features(hp)
-                .into_iter()
-                .filter(|feature| feature.owner_uid == damage.target_uid)
-                .filter_map(|feature| {
-                    crate::engine::skill::buff_act::damage_not_more_than::cap(&feature, hp)
-                })
-                .min()
+            && let Some(cap) = damage_cap
         {
             damage.amount = damage.amount.min(cap);
         }
@@ -672,6 +782,8 @@ impl BattleManagers {
             team_shared,
             team_shared_buff,
             share,
+            ripple,
+            foundation_counter,
             hp_loss_state: Vec::new(),
         })
     }
@@ -697,6 +809,13 @@ impl BattleManagers {
     }
 
     fn commit_hp_preview(&mut self, plan: &HpPlan) {
+        if let Some(ripple) = &plan.ripple {
+            self.commit_buff(ripple.reset.clone());
+            self.commit_buff(ripple.remove.clone());
+        }
+        if let Some(state) = &plan.foundation_counter {
+            self.commit_buff(state.buff.clone());
+        }
         for share in plan.share.iter().flat_map(|share| &share.shares) {
             self.hp
                 .commit_validated_command_with_team_shared(*share, None);
@@ -706,14 +825,20 @@ impl BattleManagers {
     }
 
     fn commit_hp(&mut self, plan: HpPlan) -> HpCommit {
-        let before_hp_markers = plan
-            .hp_loss_state
-            .into_iter()
-            .map(|state| {
-                self.commit_buff(state.buff);
-                state.marker
-            })
-            .collect();
+        let mut before_hp_markers = Vec::new();
+        let ripple_expiry = plan.ripple.map(|ripple| {
+            self.commit_buff(ripple.reset);
+            before_hp_markers.push(ripple.marker);
+            Box::new(self.commit_buff(ripple.remove))
+        });
+        if let Some(state) = plan.foundation_counter {
+            self.commit_buff(state.buff);
+            before_hp_markers.push(state.marker);
+        }
+        before_hp_markers.extend(plan.hp_loss_state.into_iter().map(|state| {
+            self.commit_buff(state.buff);
+            state.marker
+        }));
         let shared_hurt = plan.share.map(|share| {
             let consumed = self.commit_buff(share.consume);
             let shares = share
@@ -728,8 +853,7 @@ impl BattleManagers {
         });
         let toughness = match plan.command {
             hp::HpCommand::Damage(damage) | hp::HpCommand::SettleAccumulatedDamage(damage)
-                if damage.effect_kind != hp::DamageEffectKind::Avoided
-                    && damage.hurt.damage_from == hp::HurtDamageFromType::Skill =>
+                if damage.reduces_toughness() =>
             {
                 self.toughness.reduce(
                     damage.target_uid,
@@ -747,14 +871,21 @@ impl BattleManagers {
         changes.toughness = toughness;
         changes.team_shared_shield_removed = team_shared_shield_removed;
         changes.shared_hurt = shared_hurt;
+        changes.post_damage_expiry = ripple_expiry;
         if let Some(shield) = &mut changes.shield_absorbed {
             shield.buff_uid = self
                 .buff
                 .shield_carrier_uid(changes.target_uid)
                 .unwrap_or_default();
         }
+        crate::rouge::record_hp(
+            self,
+            &changes,
+            matches!(plan.command, hp::HpCommand::Heal(_)),
+        );
         HpCommit {
             changes,
+            resolved_heal: hp::healing::resolved_amount(plan.command),
             before_hp_markers,
         }
     }
@@ -909,6 +1040,38 @@ impl BattleManagers {
         self.execute_ex_point_with(command, resisted)
     }
 
+    pub(crate) fn execute_lowest_ex_point(
+        &mut self,
+        command: ex_point::LowestExPointChange,
+    ) -> Result<Option<ex_point::ExPointChanges>, ex_point::ExPointCommandError> {
+        if command.source_uid == 0 || command.delta <= 0 {
+            return Err(ex_point::ExPointCommandError::InvalidCommand);
+        }
+        let Some(target_uid) = command
+            .candidates
+            .iter()
+            .copied()
+            .filter(|(uid, _)| {
+                self.hp.current(*uid) > 0
+                    && ex_point::ExPointKind::from_wire(self.ex_point.kind(*uid))
+                        == ex_point::ExPointKind::Common
+            })
+            .min_by_key(|(uid, position)| (self.ex_point.get(*uid), *position, *uid))
+            .map(|(uid, _)| uid)
+        else {
+            return Ok(None);
+        };
+        self.execute_ex_point(ex_point::ExPointCommand::Change(ex_point::ExPointChange {
+            origin: command.origin,
+            source_uid: command.source_uid,
+            target_uid,
+            delta: command.delta,
+            config_effect: command.config_effect,
+            effect_type: command.effect_type,
+        }))
+        .map(Some)
+    }
+
     fn execute_ex_point_with(
         &mut self,
         command: ex_point::ExPointCommand,
@@ -937,29 +1100,46 @@ impl BattleManagers {
                 }
                 ex_point::ExPointCommand::Change(change)
             }
+            ex_point::ExPointCommand::Transfer(mut transfer) => {
+                if let Some(target_uid) = self.buff.buff_act_source_uid(
+                    transfer.to_uid,
+                    crate::engine::skill::buff_act::registry::BuffActKind::TransferAddExPoint,
+                ) {
+                    transfer.to_uid = target_uid;
+                }
+                ex_point::ExPointCommand::Transfer(transfer)
+            }
             ex_point::ExPointCommand::Reduce(change) => ex_point::ExPointCommand::Change(change),
             command => command,
         };
-        let target_uid = match command {
-            ex_point::ExPointCommand::Change(change) => Some(change.target_uid),
-            ex_point::ExPointCommand::Reduce(change) => Some(change.target_uid),
-            ex_point::ExPointCommand::Spend(change) => Some(change.target_uid),
-            ex_point::ExPointCommand::Set(change) => Some(change.target_uid),
+        let (gain_target_uid, reduction_target_uid) = match command {
+            ex_point::ExPointCommand::Change(change) if change.delta > 0 => {
+                (Some(change.target_uid), None)
+            }
+            ex_point::ExPointCommand::Change(change) => (None, Some(change.target_uid)),
+            ex_point::ExPointCommand::Reduce(change) => (None, Some(change.target_uid)),
+            ex_point::ExPointCommand::Spend(_) => (None, None),
+            ex_point::ExPointCommand::Set(change) => {
+                (Some(change.target_uid), Some(change.target_uid))
+            }
+            ex_point::ExPointCommand::Transfer(transfer) => {
+                (Some(transfer.to_uid), Some(transfer.from_uid))
+            }
             ex_point::ExPointCommand::ChangeMax(_)
             | ex_point::ExPointCommand::ConfigureSynchronization(_)
             | ex_point::ExPointCommand::RestartSynchronization(_)
             | ex_point::ExPointCommand::CompleteSynchronization(_)
             | ex_point::ExPointCommand::RecordSynchronizationAction(_)
             | ex_point::ExPointCommand::RecordSynchronizationDamage(_)
-            | ex_point::ExPointCommand::PublishSynchronizationHit(_) => None,
+            | ex_point::ExPointCommand::PublishSynchronizationHit(_) => (None, None),
         };
-        let gain_allowed = target_uid.is_none_or(|target_uid| {
+        let gain_allowed = gain_target_uid.is_none_or(|target_uid| {
             !self.buff.has_buff_act_kind(
                 target_uid,
                 crate::engine::skill::buff_act::registry::BuffActKind::ExPointCantAdd,
             )
         });
-        let reduction_allowed = target_uid.is_none_or(|target_uid| {
+        let reduction_allowed = reduction_target_uid.is_none_or(|target_uid| {
             !self.buff.has_buff_act_kind(
                 target_uid,
                 crate::engine::skill::buff_act::registry::BuffActKind::MoxieReductionImmunity,
@@ -973,11 +1153,6 @@ impl BattleManagers {
         &mut self,
         command: EurekaCommand,
     ) -> Result<eureka::EurekaChanges, eureka::EurekaCommandError> {
-        if let EurekaCommand::Change(change) = &command
-            && self.power_gain_is_blocked(change)
-        {
-            return Ok(eureka::EurekaChanges::Unchanged { origin: change.origin });
-        }
         let EurekaCommand::ChangeByProgress {
             mut change,
             progress,
@@ -998,20 +1173,7 @@ impl BattleManagers {
             });
         }
         change.delta = change.delta.saturating_mul(repeats);
-        if self.power_gain_is_blocked(&change) {
-            Ok(eureka::EurekaChanges::Unchanged { origin: change.origin })
-        } else {
-            self.eureka.execute_command(EurekaCommand::Change(change))
-        }
-    }
-
-    fn power_gain_is_blocked(&self, change: &eureka::EurekaChange) -> bool {
-        change.delta > 0 && self.buff.active_features_for_owner(&self.hp, change.target_uid)
-            .iter().any(|feature| {
-                crate::engine::skill::buff_act::is_kind(feature,
-                    crate::engine::skill::buff_act::registry::BuffActKind::PowerUnobtainable)
-                    && feature.values.get(1) == Some(&change.power_id)
-            })
+        self.eureka.execute_command(EurekaCommand::Change(change))
     }
 
     pub(crate) fn execute_entity(
@@ -1054,6 +1216,17 @@ impl BattleManagers {
             entity::EntityOperation::ChangeCareer { .. }
         ) {
             self.register_entity(&changes.entity);
+        }
+        if matches!(
+            changes.operation,
+            entity::EntityOperation::SummonCombatant { .. }
+                | entity::EntityOperation::SummonSpecial { .. }
+        ) && let Some(uid) = changes.entity.uid
+            && let Some(registered) = self.entity.snapshot(uid)
+        {
+            // Registration may apply frozen Rouge difficulty. The summon packet
+            // must project that committed entity, not its unscaled template.
+            changes.entity = registered;
         }
         if matches!(changes.operation, entity::EntityOperation::Transform { .. }) {
             self.project_primary_attributes(&mut changes.entity);
@@ -1347,12 +1520,14 @@ impl BattleManagers {
         let team_type = entity.team_type.unwrap_or_default();
         self.attribute.register_with_catalog(catalog, entity);
         self.hp.register(entity);
+        self.fight_task.register(entity);
         self.toughness.register_configured(catalog, entity);
         self.ex_point.register_configured(catalog, entity);
         self.eureka.register(entity);
         self.buff.register_entity(entity, team_type);
         let entity_order = self.entity.ordered_uids().collect::<Vec<_>>();
         self.buff.sync_entity_order(&entity_order);
+        crate::rouge::difficulty::register_enemy(self, entity.uid.unwrap_or_default());
     }
 
     pub(crate) fn promote_reserves(
@@ -1392,34 +1567,14 @@ impl BattleManagers {
     ) -> anyhow::Result<Option<wave::WaveAdvanced>> {
         self.sync_entities(fight);
         let catalog = self.catalog();
-        let Some(mut roster) = self.wave.advance(catalog)? else {
+        let Some(roster) = self.wave.advance(catalog)? else {
             return Ok(None);
         };
-        let mut compose_ex = Vec::new();
-        if let Some(data) = crate::dungeon::compose::ComposeFightData::from_fight(fight) {
-            for entity in roster.entitys.iter_mut().chain(&mut roster.sub_entitys) {
-                if let Some(ex) = crate::dungeon::compose::apply_entity(
-                    catalog, &data, fight.episode_id.unwrap_or_default(), entity,
-                )? {
-                    compose_ex.push((entity.uid.unwrap_or_default(), ex));
-                }
-            }
-            let mut team = sonettobuf::FightTeam {
-                entitys: std::mem::take(&mut roster.entitys),
-                sub_entitys: std::mem::take(&mut roster.sub_entitys),
-                ..Default::default()
-            };
-            let rules = crate::engine::fight::rules::configured_with_catalog(catalog, fight);
-            crate::dungeon::compose::add_rules(&mut team, 2, &rules);
-            roster.entitys = team.entitys;
-            roster.sub_entitys = team.sub_entitys;
-        }
         self.entity
             .replace_team_roster(catalog, 2, &roster.entitys, &roster.sub_entitys);
         for entity in roster.entitys.iter().chain(&roster.sub_entitys) {
             self.register_entity_state(entity);
         }
-        for (uid, ex) in compose_ex { self.attribute.override_ex(uid, &ex); }
         fight.cur_wave = Some(roster.wave);
         fight.is_record = Some(false);
         self.sync_entities(fight);
@@ -1488,14 +1643,17 @@ impl BattleManagers {
 
     pub(crate) fn begin_reaction_round(&mut self) {
         self.round_rule_fires.clear();
+        self.ex_point.clear_round_ultimate_spend();
         self.buff_act_fires.clear();
+        self.buff.begin_round();
+        // The upcoming round can deal damage before its first queued card.
+        self.hp.begin_round();
         self.configured_rule_progress.begin_round_start();
     }
 
     pub(crate) fn begin_action_round(&mut self) {
         self.configured_rule_progress.begin_action_round();
         self.card.begin_round();
-        self.hp.begin_round();
         self.injury.begin_round();
         self.gauge.begin_combat_round();
         self.field.begin_round();
@@ -1557,13 +1715,20 @@ impl BattleManagers {
     }
 
     /// Seeds every manager from the initial fight snapshot exactly once.
-    pub fn seeded_with_catalog(catalog: crate::catalog::BattleCatalog, fight: &Fight) -> Self {
+    pub fn seeded_with_catalog(
+        catalog: crate::catalog::BattleCatalog,
+        fight: &Fight,
+    ) -> anyhow::Result<Self> {
         let mut managers = Self {
             catalog_data: Some(catalog),
             fight_version: fight.version.unwrap_or_default(),
             ..Self::default()
         };
         managers.attribute.seed_with_catalog(catalog, fight);
+        managers.emitter.seed(fight);
+        if let Some(team) = &fight.attacker {
+            managers.indicator.seed(team);
+        }
         managers.battle_rule = battle_rule::BattleRuleManager::seed_with_catalog(catalog, fight);
         managers.hp.seed(fight);
         managers.toughness.seed_configured(catalog, fight);
@@ -1571,13 +1736,15 @@ impl BattleManagers {
         managers.eureka.seed(fight);
         managers.buff.set_catalog(catalog);
         managers.buff.seed(fight);
+        crate::engine::skill::buff_act::each_change_attr::seed(&mut managers);
         managers.card.set_catalog(catalog);
         managers.card.seed(fight);
         managers.conduit = ConduitManager::configured(catalog, fight);
         managers.entity = entity::EntityManager::configured(catalog, fight);
         managers.fight_progress.seed(fight);
+        managers.fight_task = fight_task::FightTaskManager::seed(catalog, fight)?;
         managers.wave = wave::WaveManager::seed_with_catalog(catalog, fight);
-        managers
+        Ok(managers)
     }
 
     #[cfg(test)]
@@ -1586,12 +1753,14 @@ impl BattleManagers {
             crate::catalog::BattleCatalog::new(crate::test_support::game_data()),
             fight,
         )
+        .expect("test fight must have a valid task snapshot")
     }
 
     /// Projects manager-owned entity state into the response `Fight` snapshot.
     ///
     /// This is a serialization boundary, not a second mutation path.
     pub fn sync_entities(&self, fight: &mut Fight) {
+        crate::rouge::catalyst::sync_team(self, fight);
         self.entity.sync_to_fight(fight);
         for entity in entities_mut(fight) {
             self.project_entity_state(entity);
@@ -1605,19 +1774,15 @@ impl BattleManagers {
             self.project_entity_state(entity);
         }
         self.eureka.sync_fight(fight);
+        self.conduit.sync_fight(fight);
         self.fight_progress.sync_fight(fight);
+        self.fight_task.sync_fight(fight);
         let features = self.buff.active_features(&self.hp);
         if let Some(attacker) = fight.attacker.as_mut() {
             attacker.heat_scale = self.heat_scale_snapshot(1, &features);
-            if let Some(area) = self.conduit.area_snapshot(1) {
-                attacker.device_area = Some(area);
-            }
         }
         if let Some(defender) = fight.defender.as_mut() {
             defender.heat_scale = self.heat_scale_snapshot(2, &features);
-            if let Some(area) = self.conduit.area_snapshot(2) {
-                defender.device_area = Some(area);
-            }
         }
     }
 

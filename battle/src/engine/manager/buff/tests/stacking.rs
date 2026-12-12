@@ -404,6 +404,8 @@ fn value_bearing_type_seven_evicts_the_oldest_same_type_instance() {
     let mut manager = BuffManager::default();
     let definition = BuffDefinition::get(6200501).expect("shared type definition");
     manager.buffs.push(ActiveBuff {
+            array_owner: None,
+            moxie_field: None,
         owner_uid: 10,
         team_type: 1,
         type_id: definition.effective_type_id(),

@@ -11,7 +11,7 @@ impl EffectPacket {
             reserve_id: Some(0),
             team_type: Some(area.team),
             effect_num1: Some(0),
-            device_area_info: Some(area.to_protocol()),
+            device_area_info: Some(area.snapshot()),
             ..Default::default()
         }
     }

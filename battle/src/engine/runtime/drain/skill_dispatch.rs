@@ -11,7 +11,7 @@ pub(super) fn drain_skill(
     queue: &mut VecDeque<QueuedOp>,
     result: &mut DrainResult,
     state: &mut DrainState,
-    invocation: crate::engine::skill::action::SkillInvocation,
+    mut invocation: crate::engine::skill::action::SkillInvocation,
     trigger: SkillOpTrigger,
     skill_execution: Option<SkillExecution>,
     frame_path: Option<FramePath>,
@@ -21,9 +21,41 @@ pub(super) fn drain_skill(
     subscriber: Option<SubscriberContext>,
     caster_frame: Option<FrameOwner>,
 ) -> Result<(), DrainError> {
+    // In "Old Answers" the first defeated diviner sacrifices its partner.
+    // That scripted sacrifice must not also trigger the partner's own
+    // transform-on-death skill, or both mutually exclusive bosses appear.
+    if matches!(invocation.plan.skill_id, 6190238 | 6190239)
+        && let SkillOpTrigger::Event(BattleEvent::EntityDied(death)) = &trigger
+        && death.target_uid == invocation.plan.source_uid
+        && death.source_uid != death.target_uid
+        && managers.entity.team_type(death.source_uid).is_some()
+        && managers.entity.team_type(death.source_uid)
+            == managers.entity.team_type(death.target_uid)
+        && matches!(managers.entity.model_id(death.source_uid),
+            Some(801630301 | 801630302 | 801630303 | 801630304))
+    {
+        return Ok(());
+    }
+    // The armour's hidden final-death marker prevents its dying passive from
+    // reviving it a second time after all three nightmares are resolved.
+    if invocation.plan.skill_id == 901401041
+        && managers.buff.has_active_buff_id(invocation.plan.source_uid, 901401042)
+    {
+        return Ok(());
+    }
+    let active_cast = matches!(trigger, SkillOpTrigger::Active)
+        || matches!(&frame_owner, Some(FrameOwner::BuffAct { .. }));
+    let support_pool = crate::rouge::support_target_pool(
+        managers,
+        pool,
+        invocation.plan.source_uid,
+        invocation.plan.skill_id,
+        invocation.card_index,
+    );
+    let pool = support_pool.as_deref().unwrap_or(pool);
     // After terminal commitment, skip active skills that have not
     // started a frame. Existing-frame continuations may finish settling.
-    if matches!(trigger, SkillOpTrigger::Active)
+    if active_cast
         && frame_path.is_none()
         && managers.terminal_outcome().is_some()
         && !invocation.mode.finishes_selected_conduit_phase()
@@ -31,9 +63,22 @@ pub(super) fn drain_skill(
         cancel_invocation_progress(managers, state, None, &invocation);
         return Ok(());
     }
-    let attack_has_no_target = matches!(trigger, SkillOpTrigger::Active)
+    let paid_ultimate = invocation.paid_ultimate.take();
+    if let Some(paid) = paid_ultimate {
+        if managers.ex_point.get(paid.cost.target_uid) < -paid.cost.delta {
+            return Ok(());
+        }
+        invocation.target = TargetResolver::preferred_enemy(
+            invocation.plan.source_uid,
+            paid.priority_buff,
+            pool,
+            managers,
+        )
+        .map_or(SkillTarget::Configured, SkillTarget::Explicit);
+    }
+    let attack_has_no_target = active_cast
         && attack_has_no_target(&invocation, catalog, pool, managers, determinism, context);
-    if matches!(trigger, SkillOpTrigger::Active)
+    if active_cast
         && base_pool.team_type(invocation.plan.source_uid).is_some()
         && ((frame_path.is_none()
             && base_pool.entity(invocation.plan.source_uid).is_some()
@@ -88,10 +133,26 @@ pub(super) fn drain_skill(
             source_uid: invocation.plan.source_uid,
             skill_id: invocation.plan.skill_id,
             card_index: invocation.card_index,
-            target_uid: invocation_frame_target(invocation.target, &trigger),
+            target_uid: invocation_frame_target(&invocation, &trigger),
         }),
         &trigger,
     );
+    if managers.rouge.context().is_some()
+        && let Some(hero_id) = managers
+            .card
+            .played()
+            .iter()
+            .find(|played| {
+                played.caster_uid == invocation.plan.source_uid
+                    && played.card_index == invocation.card_index
+                    && played.skill_id == invocation.plan.skill_id
+                    && matches!(played.card.card_type, Some(2 | 3))
+            })
+            .and_then(|played| played.card.hero_id)
+        && hero_id > 0
+    {
+        crate::engine::runtime::record::set_support_hero(&mut result.frames, &frame_path, hero_id);
+    }
     if matches!(trigger, SkillOpTrigger::Event(_))
         && let Some(action_path) = active_skill_scope_path(&result.frames, &frame_path)
         && let FrameOwner::Skill {
@@ -104,6 +165,26 @@ pub(super) fn drain_skill(
     }
     if !skill_from_buff_act && let Some(group) = &frame_group {
         *group.borrow_mut() = Some(frame_path.clone());
+    }
+    if let Some(paid) = paid_ultimate {
+        invocation.moxie_spent = -paid.cost.delta;
+        return paid_ultimate::start(
+            queue,
+            &result.frames,
+            paid,
+            QueuedOp {
+                op: RuleOp::Skill(invocation),
+                trigger,
+                skill_execution,
+                frame_path: Some(frame_path),
+                parent_path: None,
+                frame_group: None,
+                independent_parent_group: None,
+                frame_owner: None,
+                subscriber,
+                caster_frame: None,
+            },
+        );
     }
     if invocation.phase.is_none()
         && matches!(trigger, SkillOpTrigger::Active)
@@ -133,26 +214,20 @@ pub(super) fn drain_skill(
             .map(crate::engine::manager::hp::PendingDeath::transition)
             .collect::<Vec<_>>();
         for death in deaths {
-            let cleanup = queued_defeated_entity_halo_cleanup(managers, death, &frame_path);
-            drain_defeated_entity_halo_cleanup(
+            drain_defeated_entity_cleanup(
                 managers,
                 pool,
                 catalog,
                 determinism,
-                cleanup,
+                &frame_path,
+                death,
                 result,
                 state,
             )?;
-            push_change(
-                &mut result.frames,
-                &frame_path,
-                crate::engine::runtime::change::BattleChange::Death(death),
-            );
             defeated_owner_card_cleanups.push(death);
         }
     }
     let mut execution = skill_execution.unwrap_or_else(|| SkillExecution::new(context));
-    execution.initialize_assist_power_baseline(managers, invocation.plan.source_uid);
     if matches!(trigger, SkillOpTrigger::Event(_)) {
         execution.set_causing_skill_target(
             active_skill_target_uid(&result.frames, &frame_path).unwrap_or_default(),
@@ -190,17 +265,19 @@ pub(super) fn drain_skill(
         &mut execution,
         &trigger,
     )?;
-    let configured_target_replaces_selection = matches!(trigger, SkillOpTrigger::Active)
+    let configured_target_replaces_selection = invocation.frame_target.is_none()
+        && matches!(trigger, SkillOpTrigger::Active)
         && execution.configured_target_replaces(
             invocation.target,
             invocation.plan.source_uid,
             pool,
         );
-    let preserves_selected_frame_target = execution.preserves_selected_frame_target(
-        invocation.target,
-        invocation.plan.source_uid,
-        pool,
-    );
+    let preserves_selected_frame_target = invocation.frame_target.is_some()
+        || execution.preserves_selected_frame_target(
+            invocation.target,
+            invocation.plan.source_uid,
+            pool,
+        );
     for &(slot_index, condition_key) in &emission.fired_rules {
         managers.mark_rule_fired(
             invocation.plan.source_uid,
@@ -265,9 +342,7 @@ pub(super) fn drain_skill(
         match op {
             RuleOp::Skill(child) => {
                 let after_current_action = child.start.waits_for_current_action();
-                let mut child_context = context;
-                child_context.assist_power_action_owner = 0;
-                let mut child_execution = SkillExecution::new(child_context);
+                let mut child_execution = SkillExecution::new(context);
                 if !after_current_action {
                     child_execution.inherit_assassination_marks(&execution);
                 }

@@ -248,6 +248,7 @@ mod tests {
         let managers = managers(48, 90);
         let subscriber = subscriber(&managers, EventKind::ExPointOverflow);
         let event = BattleEvent::ExPointOverflow(ExPointChangeEvent {
+            spent: false,
             origin: CommandOrigin {
                 domain: RuleDomain::Behavior,
                 key: DefinitionKey::new(60292, "AddDeviceExPoint"),
@@ -294,6 +295,7 @@ mod tests {
             )))
         ));
         let event = BattleEvent::ExPointChanged(ExPointChangeEvent {
+            spent: false,
             origin: super::super::command_origin(&subscriber).unwrap(),
             source_uid: 10,
             target_uid: 10,

@@ -1,0 +1,4 @@
+tools/**/*.cmd text eol=crlf
+tools/**/*.ps1 text eol=crlf
+tools/**/使用说明.txt text eol=crlf
+tools/**/*.toml text eol=lf

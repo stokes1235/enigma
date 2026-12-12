@@ -2,9 +2,20 @@ use crate::engine::skill::buff_act::registry::{BuffActKind, StatReadTiming};
 
 use super::{BuffAddArgs, BuffDefinition, BuffManager};
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct DotState {
     contributions: Vec<DotContribution>,
+    // None keeps the original per-contribution arithmetic for overflow cases.
+    total_damage: Option<i32>,
+}
+
+impl Default for DotState {
+    fn default() -> Self {
+        Self {
+            contributions: Vec::new(),
+            total_damage: Some(0),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -30,6 +41,17 @@ impl BuffManager {
 
     pub fn grant_value(&self, buff_uid: i64, act_id: i32) -> Option<i32> {
         self.grant_values.get(&(buff_uid, act_id)).copied()
+    }
+
+    pub fn attr_snapshot(
+        &self,
+        buff_uid: i64,
+        owner_uid: i64,
+        attr_id: crate::engine::entity::attr::AttrId,
+    ) -> Option<i32> {
+        self.attr_snapshots
+            .get(&(buff_uid, owner_uid, attr_id))
+            .copied()
     }
 
     pub(super) fn accumulate_act_value(&mut self, buff_uid: i64, act_id: i32, delta: i32) {
@@ -81,6 +103,17 @@ impl BuffManager {
         }
     }
 
+    pub(crate) fn commit_attr_snapshots(
+        &mut self,
+        buff_uid: i64,
+        snapshots: &[(i64, crate::engine::entity::attr::AttrId, i32)],
+    ) {
+        for &(owner_uid, attr_id, value) in snapshots {
+            self.attr_snapshots
+                .insert((buff_uid, owner_uid, attr_id), value);
+        }
+    }
+
     pub(super) fn seed_grant_values(&mut self) {
         let buffs = self
             .buffs
@@ -103,11 +136,10 @@ impl BuffManager {
         definition: &BuffDefinition,
         source_uid: i64,
         source_attack: Option<i32>,
+        source_max_hp: Option<i32>,
         args: BuffAddArgs,
+        new_instance: bool,
     ) -> Vec<DotSnapshotPlan> {
-        let Some(source_attack) = source_attack else {
-            return Vec::new();
-        };
         let stacks = definition
             .layer(args.layer, args.layer_specified, args.count)
             .max(1);
@@ -124,12 +156,20 @@ impl BuffManager {
                 let [act_id, args @ ..] = feature.values.as_slice() else {
                     return None;
                 };
-                let permille = match (feature.kind, args) {
-                    (Some(BuffActKind::Poison), [permille, ..]) => *permille,
-                    (Some(BuffActKind::Dot), [0, attr_id, permille])
-                        if *attr_id == crate::engine::entity::attr::AttrId::Attack.id() =>
-                    {
-                        *permille
+                let (source_attribute, permille, stacks) = match (feature.kind, args) {
+                    (Some(BuffActKind::Poison), [permille, ..]) => {
+                        (source_attack?, *permille, stacks)
+                    }
+                    (Some(BuffActKind::Dot), [0, attr_id, permille]) => {
+                        match crate::engine::entity::attr::AttrId::from_raw(*attr_id) {
+                            Some(crate::engine::entity::attr::AttrId::Attack) => {
+                                (source_attack?, *permille, stacks)
+                            }
+                            Some(crate::engine::entity::attr::AttrId::Hp) if new_instance => {
+                                (source_max_hp?, *permille, 1)
+                            }
+                            _ => return None,
+                        }
                     }
                     _ => return None,
                 };
@@ -138,7 +178,7 @@ impl BuffManager {
                     contribution: DotContribution {
                         source_uid,
                         damage_per_stack: crate::engine::damage::attribute_scaled_damage(
-                            source_attack,
+                            source_attribute,
                             permille,
                             1,
                         ),
@@ -156,16 +196,58 @@ impl BuffManager {
     ) -> Option<String> {
         let feature = definition.features().iter().find(|feature| {
             feature.stat_read_timing == StatReadTiming::OnGrant
-                && feature.kind == Some(BuffActKind::AttrFixFromInjuryBank)
+                && matches!(
+                    feature.kind,
+                    Some(BuffActKind::AttrFixFromInjuryBank | BuffActKind::ModifyAttrByBuffLayer)
+                )
         })?;
-        let [act_id, _attr_id, injury_rate, base, ..] = feature.values.as_slice() else {
+        let [act_id, args @ ..] = feature.values.as_slice() else {
             return None;
         };
-        let injury = self.injury_bank_value(source_uid)?;
-        Some(format!(
-            "{act_id}#{}",
-            base.saturating_add(injury.saturating_mul(*injury_rate) / 1000)
-        ))
+        match (feature.kind, args) {
+            (Some(BuffActKind::ModifyAttrByBuffLayer), _) => {
+                crate::engine::skill::buff_act::modify_attr_by_buff_layer::grant_params(
+                    *act_id, args, source_uid, self,
+                )
+            }
+            (Some(BuffActKind::AttrFixFromInjuryBank), [_attr_id, injury_rate, base, ..]) => {
+                let injury = self.injury_bank_value(source_uid)?;
+                Some(format!(
+                    "{act_id}#{}",
+                    base.saturating_add(injury.saturating_mul(*injury_rate) / 1000)
+                ))
+            }
+            _ => None,
+        }
+    }
+
+    /// Older fights stored no snapshot for layer-based bonuses. Recover it from
+    /// the applier once, after both teams have been loaded.
+    pub(super) fn restore_layer_bonus_params(&mut self) {
+        for index in 0..self.buffs.len() {
+            let active = &self.buffs[index];
+            if active
+                .buff
+                .act_common_params
+                .as_deref()
+                .is_some_and(|value| !value.is_empty())
+            {
+                continue;
+            }
+            let Some(definition) = active.definition.as_ref() else {
+                continue;
+            };
+            if !definition
+                .features()
+                .iter()
+                .any(|feature| feature.kind == Some(BuffActKind::ModifyAttrByBuffLayer))
+            {
+                continue;
+            }
+            let source_uid = active.buff.from_uid.unwrap_or(active.owner_uid);
+            self.buffs[index].buff.act_common_params =
+                self.plan_grant_params(definition, source_uid);
+        }
     }
 
     fn injury_bank_value(&self, owner_uid: i64) -> Option<i32> {
@@ -196,6 +278,12 @@ impl BuffManager {
     pub(super) fn commit_grant_snapshots(&mut self, buff_uid: i64, plans: &[DotSnapshotPlan]) {
         for plan in plans {
             let state = self.act_states.entry((buff_uid, plan.act_id)).or_default();
+            state.total_damage = state.total_damage.and_then(|total| {
+                plan.contribution
+                    .damage_per_stack
+                    .checked_mul(plan.contribution.stacks)
+                    .and_then(|damage| total.checked_add(damage))
+            });
             state.contributions.push(plan.contribution);
         }
     }
@@ -210,13 +298,13 @@ impl BuffManager {
             active.owner_uid == owner_uid && active.buff.uid == Some(triggering_buff_uid)
         })?;
         let state = self.act_states.get(&(triggering_buff_uid, act_id))?;
-        Some(
+        Some(state.total_damage.unwrap_or_else(|| {
             state
                 .contributions
                 .iter()
                 .map(|contribution| contribution.damage_per_stack * contribution.stacks)
-                .sum(),
-        )
+                .sum()
+        }))
     }
 
     pub fn dot_remaining_damage_for_owner(
@@ -232,15 +320,20 @@ impl BuffManager {
         let state = self.act_states.get(&(triggering_buff_uid, act_id))?;
         Some(
             state
-                .contributions
-                .iter()
-                .map(|contribution| {
-                    contribution
-                        .damage_per_stack
-                        .saturating_mul(contribution.stacks)
-                        .saturating_mul(duration)
-                })
-                .sum(),
+                .total_damage
+                .and_then(|total| total.checked_mul(duration))
+                .unwrap_or_else(|| {
+                    state
+                        .contributions
+                        .iter()
+                        .map(|contribution| {
+                            contribution
+                                .damage_per_stack
+                                .saturating_mul(contribution.stacks)
+                                .saturating_mul(duration)
+                        })
+                        .sum()
+                }),
         )
     }
 
@@ -251,11 +344,14 @@ impl BuffManager {
             .retain(|(state_buff_uid, _), _| *state_buff_uid != buff_uid);
         self.grant_values
             .retain(|(state_buff_uid, _), _| *state_buff_uid != buff_uid);
+        self.attr_snapshots
+            .retain(|(state_buff_uid, _, _), _| *state_buff_uid != buff_uid);
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use super::{DotContribution, DotSnapshotPlan, DotState};
     use sonettobuf::{Fight, FightEntityInfo, FightTeam, HeroAttribute};
 
     use crate::engine::{
@@ -265,6 +361,102 @@ mod tests {
         },
         skill::rule::{DefinitionKey, RuleDomain},
     };
+
+    #[test]
+    fn poison_cached_contributions_preserve_different_sources_and_overflow_fallback() {
+        let mut manager = super::BuffManager::default();
+        let mut expected = 0;
+        for i in 0..2000 {
+            let contribution = DotContribution {
+                source_uid: (i % 3) as i64,
+                damage_per_stack: i % 71 + 1,
+                stacks: i % 5 + 1,
+            };
+            expected += contribution.damage_per_stack * contribution.stacks;
+            manager.commit_grant_snapshots(
+                5,
+                &[DotSnapshotPlan {
+                    act_id: 803,
+                    contribution,
+                }],
+            );
+        }
+        let state = manager.act_states.get(&(5, 803)).unwrap();
+        let reference: i32 = state
+            .contributions
+            .iter()
+            .map(|c| c.damage_per_stack * c.stacks)
+            .sum();
+        assert_eq!(state.total_damage, Some(expected));
+        assert_eq!(reference, expected);
+        assert_eq!(
+            state.total_damage.and_then(|n| n.checked_mul(3)),
+            Some(expected * 3)
+        );
+
+        // A large duration cannot use multiplication after summation: retain
+        // the existing per-contribution saturating arithmetic instead.
+        let state = DotState {
+            contributions: vec![DotContribution {
+                source_uid: 1,
+                damage_per_stack: 2_000_000_000,
+                stacks: 1,
+            }],
+            total_damage: Some(2_000_000_000),
+        };
+        assert!(state.total_damage.and_then(|n| n.checked_mul(2)).is_none());
+        assert_eq!(
+            state.contributions[0].damage_per_stack.saturating_mul(2),
+            i32::MAX
+        );
+    }
+
+    #[test]
+    #[ignore = "manual subtotal-only timing comparison"]
+    fn poison_many_contributions_benchmark() {
+        let mut manager = super::BuffManager::default();
+        for i in 0..5000 {
+            manager.commit_grant_snapshots(
+                5,
+                &[DotSnapshotPlan {
+                    act_id: 803,
+                    contribution: DotContribution {
+                        source_uid: (i % 3) as i64,
+                        damage_per_stack: i % 100 + 1,
+                        stacks: i % 3 + 1,
+                    },
+                }],
+            );
+        }
+        let state = manager.act_states.get(&(5, 803)).unwrap();
+        let repeat = 3000;
+        let started = std::time::Instant::now();
+        let mut old = 0;
+        for _ in 0..repeat {
+            let state = std::hint::black_box(state);
+            old = std::hint::black_box(
+                state
+                    .contributions
+                    .iter()
+                    .map(|c| c.damage_per_stack * c.stacks)
+                    .sum::<i32>(),
+            );
+        }
+        let old_time = started.elapsed();
+        let started = std::time::Instant::now();
+        let mut new = 0;
+        for _ in 0..repeat {
+            let state = std::hint::black_box(state);
+            new = std::hint::black_box(state.total_damage.unwrap());
+        }
+        let new_time = started.elapsed();
+        assert_eq!(old, new);
+        println!(
+            "POISON_SUBTOTAL_BENCH contributions=5000 repeats={repeat} old_us={} new_us={} result={new}",
+            old_time.as_micros(),
+            new_time.as_micros()
+        );
+    }
 
     #[test]
     fn poison_keeps_each_buff_uid_attack_snapshot_independent() {
@@ -413,6 +605,67 @@ mod tests {
                 .buff
                 .dot_damage_for_owner(-1, 803, added.buff.uid.expect("poison has a uid")),
             Some(360)
+        );
+    }
+
+    #[test]
+    fn source_max_hp_dot_keeps_one_snapshot_when_layers_refresh() {
+        crate::test_support::init_config();
+        let source = |uid, hp| FightEntityInfo {
+            uid: Some(uid),
+            team_type: Some(1),
+            current_hp: Some(hp),
+            attr: Some(HeroAttribute {
+                hp: Some(hp),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let fight = Fight {
+            attacker: Some(FightTeam {
+                entitys: vec![source(10, 11_400), source(20, 10_280)],
+                ..Default::default()
+            }),
+            defender: Some(FightTeam {
+                entitys: vec![FightEntityInfo {
+                    uid: Some(-1),
+                    team_type: Some(2),
+                    current_hp: Some(100_000),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let mut managers = BattleManagers::seeded(&fight);
+        let grant = |source_uid, layer| {
+            BuffCommand::Grant(BuffGrant {
+                origin: CommandOrigin {
+                    domain: RuleDomain::Behavior,
+                    key: DefinitionKey::new(1, "AddBuff"),
+                },
+                source_uid,
+                target_uid: -1,
+                buff_id: 105300115,
+                amount: Some(layer),
+                occurrences: 1,
+                child_uid_reservations: 0,
+            })
+        };
+        let buff_uid = managers
+            .execute_buff(grant(10, 18))
+            .unwrap()
+            .change
+            .added
+            .unwrap()
+            .buff
+            .uid
+            .unwrap();
+        managers.execute_buff(grant(20, 14)).unwrap();
+
+        assert_eq!(
+            managers.buff.dot_damage_for_owner(-1, 202, buff_uid),
+            Some(570)
         );
     }
 }

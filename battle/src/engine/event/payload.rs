@@ -5,6 +5,14 @@ use crate::engine::manager::gauge::{GaugeChangeKind, GaugeKey};
 use crate::engine::{event::kind::EventKind, skill::rule::CommandOrigin};
 use sonettobuf::CardInfo;
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct SovereignCardCreatedEvent {
+    pub origin: CommandOrigin,
+    pub owner_uid: i64,
+    pub index: usize,
+    pub team_type: i32,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SkillEffectStartedEvent {
     pub action: Box<crate::engine::skill::action::SkillActionEvent>,
@@ -94,8 +102,38 @@ pub struct EntityDiedEvent {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HealResolvedEvent {
+    pub source_uid: i64,
+    pub target_uid: i64,
+    pub amount: i32,
+    pub cast: Option<HealCast>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HealCast {
+    Direct(i32),
+    Reaction(i32),
+}
+
+impl HealCast {
+    pub fn skill_id(self) -> i32 {
+        match self {
+            Self::Direct(skill_id) | Self::Reaction(skill_id) => skill_id,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct UltimateMoxiePaidEvent {
+    pub source_uid: i64,
+    pub team: i32,
+    pub amount: i32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ExPointChangeEvent {
     pub origin: CommandOrigin,
+    pub spent: bool,
     pub source_uid: i64,
     pub target_uid: i64,
     pub kind: ExPointKind,
@@ -235,6 +273,7 @@ pub enum BattleEvent {
         skill_id: i32,
         target_uid: i64,
         amount: i32,
+        from_attack: bool,
         buff_uid: Option<i64>,
     },
     // A ShareHurt split: `source_uid` attacked `target_uid`, which shared damage with `participant_uids`.
@@ -254,6 +293,7 @@ pub enum BattleEvent {
         target_uid: i64,
         amount: i32,
     },
+    HealResolved(HealResolvedEvent),
     ToughnessBroken {
         source_uid: i64,
         target_uid: i64,
@@ -266,11 +306,13 @@ pub enum BattleEvent {
         winning_team: i32,
     },
     ExPointChanged(ExPointChangeEvent),
+    UltimateMoxiePaid(UltimateMoxiePaidEvent),
     ExPointOverflow(ExPointChangeEvent),
     EurekaChanged(EurekaChangeEvent),
     ConduitActivated(ConduitActivatedEvent),
     GaugeChanged(GaugeChangeEvent),
     CardChanged(CardChangeEvent),
+    SovereignCardCreated(SovereignCardCreatedEvent),
     FieldChanged(FieldChangeEvent),
     SummonChanged(SummonChangeEvent),
     ShellChanged(ShellChangeEvent),
@@ -310,12 +352,15 @@ impl BattleEvent {
             | Self::DamageShared { source_uid, .. }
             | Self::HpHealed { source_uid, .. }
             | Self::ToughnessBroken { source_uid, .. } => Some(*source_uid),
+            Self::HealResolved(heal) => Some(heal.source_uid),
             Self::Hit(hit) => Some(hit.source_uid),
             Self::EntityDied(death) => Some(death.source_uid),
             Self::ExPointChanged(change) | Self::ExPointOverflow(change) => Some(change.source_uid),
+            Self::UltimateMoxiePaid(payment) => Some(payment.source_uid),
             Self::EurekaChanged(change) => Some(change.source_uid),
             Self::ConduitActivated(change) => Some(change.source_uid),
             Self::GaugeChanged(change) => Some(change.source_uid),
+            Self::SovereignCardCreated(change) => Some(change.owner_uid),
             Self::SummonChanged(change) => Some(change.owner_uid),
             Self::ShellChanged(change) => Some(change.source_uid),
             Self::EnterFight
@@ -348,13 +393,16 @@ impl BattleEvent {
             Self::BuffRejected(change) => Some(change.target_uid),
             Self::BuffStateChanged(change) => Some(change.target_uid),
             Self::BuffFeatureTriggered(trigger) => Some(trigger.target_uid),
+            Self::HealResolved(heal) => Some(heal.target_uid),
             Self::Hit(hit) => Some(hit.target_uid),
             Self::EntityDied(death) => Some(death.target_uid),
             Self::ExPointChanged(change) | Self::ExPointOverflow(change) => Some(change.target_uid),
+            Self::UltimateMoxiePaid(payment) => Some(payment.source_uid),
             Self::EurekaChanged(change) => Some(change.target_uid),
             Self::ConduitActivated(change) => Some(change.source_uid),
             Self::SummonChanged(change) => Some(change.owner_uid),
             Self::ShellChanged(change) => Some(change.target_uid),
+            Self::SovereignCardCreated(change) => Some(change.owner_uid),
             Self::EnterFight
             | Self::BattleTerminalCommitted { .. }
             | Self::RoundStart
@@ -392,16 +440,19 @@ impl BattleEvent {
             Self::HpLost { .. } => EventKind::HpLost,
             Self::DamageShared { .. } => EventKind::DamageShared,
             Self::HpHealed { .. } => EventKind::HpHealed,
+            Self::HealResolved(_) => EventKind::HealResolved,
             Self::Hit(_) => EventKind::TargetAttacked,
             Self::ToughnessBroken { .. } => EventKind::ToughnessBroken,
             Self::EntityDied(_) => EventKind::EntityDied,
             Self::BattleTerminalCommitted { .. } => EventKind::BattleTerminalCommitted,
             Self::ExPointChanged(_) => EventKind::ExPointChanged,
+            Self::UltimateMoxiePaid(_) => EventKind::UltimateMoxiePaid,
             Self::ExPointOverflow(_) => EventKind::ExPointOverflow,
             Self::EurekaChanged(_) => EventKind::EurekaChanged,
             Self::ConduitActivated(_) => EventKind::ConduitActivated,
             Self::GaugeChanged(_) => EventKind::GaugeChanged,
             Self::CardChanged(_) => EventKind::CardChanged,
+            Self::SovereignCardCreated(_) => EventKind::SovereignCardCreated,
             Self::FieldChanged(_) => EventKind::FieldChanged,
             Self::SummonChanged(_) => EventKind::SummonChanged,
             Self::ShellChanged(change) => match change.kind {
@@ -495,8 +546,8 @@ mod subscription_tests {
     #[test]
     fn skill_cast_uses_the_hit_passives_phase_not_action_completion() {
         let action = crate::engine::skill::action::SkillActionEvent {
-            card_index: 0,
             source_uid: 1,
+            card_index: 0,
             skill_id: 2,
             target_uid: -1,
             target_uids: vec![-1],

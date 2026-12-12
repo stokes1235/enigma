@@ -37,6 +37,7 @@ impl HpManager {
             fake_hp_consumed: None,
             team_shared_shield_absorbed: None,
             team_shared_shield_removed: None,
+            post_damage_expiry: None,
             shared_hurt: None,
             shield_absorbed: None,
             shield_granted: None,
@@ -106,12 +107,7 @@ impl HpManager {
                 changes.kill = Some(value.config_effect);
             }
             HpCommand::Heal(value) => {
-                // A dead source remains in the target pool while its death
-                // effects run. Ordinary healing must not resurrect it; only
-                // the explicit revive effect may restore a defeated entity.
-                if before > 0 || value.kind == HpHealKind::Revive {
-                    changes.hp = self.heal(target_uid, value.amount, value.config_effect);
-                }
+                changes.hp = self.heal(target_uid, value.amount, value.config_effect);
                 if let Some(change) = &mut changes.hp {
                     change.effect_type = match value.kind {
                         HpHealKind::Normal => 0,
@@ -182,12 +178,15 @@ impl HpManager {
                 && (changes.damage.is_some() || changes.hp.and_then(|change| change.hurt).is_some())
             {
                 *self.total_damage_dealt.entry(source_uid).or_default() += applied_damage;
+                let peak = self.peak_damage_dealt.entry(source_uid).or_default();
+                *peak = (*peak).max(applied_damage);
             }
         }
         if matches!(command, HpCommand::Heal(_))
             && let Some(healed) = changes.hp.filter(|change| change.delta > 0)
         {
             *self.total_healing_done.entry(source_uid).or_default() += i64::from(healed.delta);
+            *self.total_healing_received.entry(target_uid).or_default() += i64::from(healed.delta);
         }
         changes
     }

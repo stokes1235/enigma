@@ -1,53 +1,89 @@
 use super::*;
 
 #[test]
-fn compose_research_uses_current_card_rank_and_target_burn_layers() {
+fn psychubes_apply_hp_status_and_rank_conditions_to_the_correct_target() {
     crate::test_support::init_config();
-    let effects = SkillEffectCatalog::from_roots(config::configs::get(), [113330004, 113330006], []);
     let fight = Fight {
         attacker: Some(FightTeam {
             entitys: vec![FightEntityInfo {
-                uid: Some(10), current_hp: Some(100),
-                passive_skill: vec![113330004, 113330006], ..Default::default()
-            }], ..Default::default()
+                uid: Some(10),
+                current_hp: Some(100),
+                skill_group1: vec![30230111, 30230112, 30230113],
+                attr: Some(sonettobuf::HeroAttribute {
+                    hp: Some(100),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            }],
+            ..Default::default()
         }),
         defender: Some(FightTeam {
-            entitys: vec![
-                FightEntityInfo {
-                    uid: Some(-1), current_hp: Some(100),
-                    buffs: vec![BuffInfo { uid: Some(1), buff_id: Some(4150001),
-                        layer: Some(3), from_uid: Some(10), ..Default::default() }],
+            entitys: [(-1, 75, false), (-2, 50, false), (-3, 75, true)]
+                .into_iter()
+                .map(|(uid, hp, has_buff)| FightEntityInfo {
+                    uid: Some(uid),
+                    current_hp: Some(hp),
+                    attr: Some(sonettobuf::HeroAttribute {
+                        hp: Some(100),
+                        ..Default::default()
+                    }),
+                    buffs: has_buff
+                        .then_some(BuffInfo {
+                            uid: Some(300),
+                            buff_id: Some(31020112),
+                            from_uid: Some(uid),
+                            count: Some(2),
+                            ..Default::default()
+                        })
+                        .into_iter()
+                        .collect(),
                     ..Default::default()
-                },
-                FightEntityInfo { uid: Some(-2), current_hp: Some(100), ..Default::default() },
-            ], ..Default::default()
+                })
+                .collect(),
+            ..Default::default()
         }),
         ..Default::default()
     };
     let managers = BattleManagers::seeded(&fight);
     let pool = TargetPool::from_fight(&fight);
-    let collect = |rank, target| {
+    let effects = SkillEffectCatalog::from_game_db(config::configs::get());
+    let collect = |passive, target_uid, rank| {
         let mut modifiers = crate::engine::skill::action::SkillModifiers::default();
-        emit_passive_attack_attributes(&mut modifiers, 10, 30880111, &[113330004, 113330006],
-            RateRuntime { effects: &effects, managers: &managers, pool: &pool,
-                context: TargetContext { active_skill_rank: rank, active_skill_is_attack: true,
-                    active_skill_source_uid: 10, hit_source_uid: 10, hit_target_uid: target,
-                    runtime_target_uid: target, ..Default::default() } },
-            &mut RoundDeterminism::default());
+        emit_passive_attack_attributes(
+            &mut modifiers,
+            10,
+            30230112,
+            &[passive],
+            RateRuntime {
+                effects: &effects,
+                managers: &managers,
+                pool: &pool,
+                context: TargetContext {
+                    active_skill_id: 30230112,
+                    active_skill_source_uid: 10,
+                    active_skill_is_attack: true,
+                    active_skill_rank: rank,
+                    hit_source_uid: 10,
+                    hit_target_uid: target_uid,
+                    runtime_target_uid: target_uid,
+                    ..Default::default()
+                },
+            },
+            &mut RoundDeterminism::default(),
+        );
         modifiers.attack_attributes
     };
-    let total = |items: &[(AttrId, i32)], wanted| items.iter()
-        .filter(|(id, _)| *id == wanted).map(|(_, value)| *value).sum::<i32>();
-    let rank_two = collect(2, -1);
-    assert_eq!(total(&rank_two, AttrId::CriticalDmg), 120);
-    assert_eq!(total(&rank_two, AttrId::UltimateMight), 150);
-    assert_eq!(total(&rank_two, AttrId::IncantationMight), 150);
-    let rank_three = collect(3, -2);
-    assert_eq!(total(&rank_three, AttrId::CriticalDmg), 0);
-    assert_eq!(total(&rank_three, AttrId::UltimateMight), 200);
-    assert_eq!(total(&rank_three, AttrId::IncantationMight), 200);
-    let rank_one = collect(1, -2);
-    assert!(rank_one.is_empty());
+    assert_eq!(collect(420411, -1, 2), vec![(AttrId::DmgBonus, 80)]);
+    assert!(collect(420411, -2, 2).is_empty());
+    assert_eq!(
+        collect(422511, -1, 2),
+        vec![(AttrId::CriticalRate, 60), (AttrId::CriticalDmg, 60)]
+    );
+    assert!(collect(422511, -3, 2).is_empty());
+    assert_eq!(collect(424711, -1, 2), vec![(AttrId::UltimateMight, 120)]);
+    assert!(collect(423621, -1, 1).is_empty());
+    assert_eq!(collect(423621, -1, 2), vec![(AttrId::DmgBonus, 60)]);
+    assert_eq!(collect(423621, -1, 3), vec![(AttrId::DmgBonus, 80)]);
 }
 
 #[test]
@@ -218,7 +254,66 @@ fn outgoing_restraint_modifier_only_applies_to_the_weaker_afflatus() {
 }
 
 #[test]
-fn passive_attr_fix_uses_held_moxie_for_the_current_attack() {
+fn balance_psychube_checks_the_attacked_targets_afflatus() {
+    crate::test_support::init_config();
+    let fight = Fight {
+        attacker: Some(FightTeam {
+            entitys: vec![FightEntityInfo {
+                uid: Some(10),
+                career: Some(1),
+                current_hp: Some(100),
+                passive_skill: vec![431411],
+                ..Default::default()
+            }],
+            ..Default::default()
+        }),
+        defender: Some(FightTeam {
+            entitys: [(-1, 1), (-2, 4)]
+                .into_iter()
+                .map(|(uid, career)| FightEntityInfo {
+                    uid: Some(uid),
+                    career: Some(career),
+                    current_hp: Some(100),
+                    ..Default::default()
+                })
+                .collect(),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let managers = BattleManagers::seeded(&fight);
+    let pool = TargetPool::from_fight(&fight);
+    let effects = SkillEffectCatalog::from_game_db(config::configs::get());
+    let collect = |target| {
+        let mut modifiers = crate::engine::skill::action::SkillModifiers::default();
+        emit_passive_attack_attributes(
+            &mut modifiers,
+            10,
+            30230111,
+            &[431411],
+            RateRuntime {
+                effects: &effects,
+                managers: &managers,
+                pool: &pool,
+                context: TargetContext {
+                    active_skill_source_uid: 10,
+                    active_skill_is_attack: true,
+                    hit_source_uid: 10,
+                    hit_target_uid: target,
+                    runtime_target_uid: target,
+                    ..Default::default()
+                },
+            },
+            &mut RoundDeterminism::default(),
+        );
+        modifiers.attack_attributes
+    };
+    assert_eq!(collect(-1), vec![(AttrId::DmgBonus, 60)]);
+    assert!(collect(-2).is_empty());
+}
+
+#[test]
+fn passive_attr_fix_uses_action_start_moxie_after_payment() {
     let mut effects = SkillEffectCatalog::default();
     let mut slot = SkillEffectSlot::new(
         ParsedBehavior::new(10004, "AttrFix", vec![211, 24]),
@@ -238,7 +333,7 @@ fn passive_attr_fix_uses_held_moxie_for_the_current_attack() {
         attacker: Some(FightTeam {
             entitys: vec![FightEntityInfo {
                 uid: Some(10),
-                ex_point: Some(3),
+                ex_point: Some(0),
                 ..Default::default()
             }],
             ..Default::default()
@@ -265,7 +360,10 @@ fn passive_attr_fix_uses_held_moxie_for_the_current_attack() {
                 }),
                 ..Default::default()
             }),
-            context: TargetContext::default(),
+            context: TargetContext {
+                action_start_ex_point: Some(3),
+                ..Default::default()
+            },
         },
         &mut RoundDeterminism::default(),
     );
@@ -424,6 +522,72 @@ fn source_modifier_with_target_999_uses_the_current_hit_target() {
     );
 
     assert_eq!(modifiers.attack_attributes, vec![(AttrId::DmgBonus, 60)]);
+}
+
+#[test]
+fn source_modifier_with_target_999_reaches_a_widened_hit_target() {
+    crate::test_support::init_config();
+    let effects = SkillEffectCatalog::from_roots(config::configs::get(), [31473162], []);
+    let fight = Fight {
+        attacker: Some(FightTeam {
+            entitys: vec![FightEntityInfo {
+                uid: Some(10),
+                current_hp: Some(100),
+                ..Default::default()
+            }],
+            ..Default::default()
+        }),
+        defender: Some(FightTeam {
+            entitys: vec![
+                FightEntityInfo {
+                    uid: Some(-1),
+                    current_hp: Some(200),
+                    ..Default::default()
+                },
+                FightEntityInfo {
+                    uid: Some(-2),
+                    current_hp: Some(100),
+                    buffs: vec![BuffInfo {
+                        uid: Some(1),
+                        buff_id: Some(31470002),
+                        from_uid: Some(10),
+                        duration: Some(3),
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let managers = BattleManagers::seeded(&fight);
+    let pool = TargetPool::from_fight(&fight);
+    let mut modifiers = crate::engine::skill::action::SkillModifiers::default();
+
+    emit_active_target_attack_attributes(
+        &mut modifiers,
+        10,
+        31473162,
+        31473162,
+        RateRuntime {
+            effects: &effects,
+            managers: &managers,
+            pool: &pool,
+            context: TargetContext {
+                hit_source_uid: 10,
+                hit_target_uid: -2,
+                runtime_target_uid: -2,
+                ..Default::default()
+            },
+        },
+        &mut RoundDeterminism::default(),
+    );
+
+    assert_eq!(
+        modifiers.attack_attributes,
+        vec![(AttrId::CriticalRate, 200), (AttrId::CriticalDmg, 400)]
+    );
 }
 
 #[test]
@@ -649,6 +813,80 @@ fn liang_yue_poison_scaling_uses_the_compiled_target_group_count() {
     assert_eq!(
         modifiers.attack_attributes,
         vec![(AttrId::DmgBonus, 100); 3]
+    );
+}
+
+#[test]
+fn liang_overlap_keeps_half_points_in_tigers_attack_attributes() {
+    crate::test_support::init_config();
+    let effects = SkillEffectCatalog::from_game_db(config::configs::get());
+    let fight = Fight {
+        attacker: Some(FightTeam {
+            entitys: vec![FightEntityInfo {
+                uid: Some(10),
+                team_type: Some(1),
+                current_hp: Some(100),
+                buffs: vec![BuffInfo {
+                    uid: Some(11),
+                    buff_id: Some(31100142),
+                    from_uid: Some(10),
+                    duration: Some(3),
+                    act_common_params: Some("897#2#3".into()),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }],
+            ..Default::default()
+        }),
+        defender: Some(FightTeam {
+            entitys: vec![FightEntityInfo {
+                uid: Some(-1),
+                team_type: Some(2),
+                current_hp: Some(100),
+                ..Default::default()
+            }],
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let managers = BattleManagers::seeded(&fight);
+    let pool = TargetPool::from_fight(&fight);
+    let mut modifiers = crate::engine::skill::action::SkillModifiers::default();
+    emit_passive_attack_attributes(
+        &mut modifiers,
+        10,
+        31100151,
+        &[31100151],
+        RateRuntime {
+            effects: &effects,
+            managers: &managers,
+            pool: &pool,
+            context: TargetContext {
+                active_skill_id: 31100151,
+                active_skill_source_uid: 10,
+                active_skill_is_attack: true,
+                hit_source_uid: 10,
+                hit_target_uid: -1,
+                runtime_target_uid: -1,
+                ..Default::default()
+            },
+        },
+        &mut RoundDeterminism::default(),
+    );
+    assert!(
+        modifiers
+            .attack_attributes
+            .contains(&(AttrId::CriticalRate, 75))
+    );
+    assert!(
+        modifiers
+            .attack_attributes
+            .contains(&(AttrId::CriticalDmg, 300))
+    );
+    assert!(
+        modifiers
+            .attack_attributes
+            .contains(&(AttrId::DmgBonus, 150))
     );
 }
 

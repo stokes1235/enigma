@@ -23,6 +23,8 @@ use crate::engine::{
     },
 };
 
+mod free_ultimate;
+
 pub(super) struct Handler;
 
 pub(super) fn supports_consume_power_direct_skill(behavior: &ParsedBehavior) -> bool {
@@ -34,10 +36,20 @@ pub(super) fn supports_consume_power_skill(behavior: &ParsedBehavior) -> bool {
 }
 
 pub(super) fn supports_per_consume_ex_point_direct_use_skill(behavior: &ParsedBehavior) -> bool {
+    match behavior.args.as_slice() {
+        [cost, skill_id, 1, buff_id] => *cost > 0 && *skill_id > 0 && *buff_id > 0,
+        [5, skill_id, 0, buff_id, 1] => *skill_id > 0 && *buff_id > 0,
+        _ => false,
+    }
+}
+
+pub(super) fn supports_direct_use_skill_two(behavior: &ParsedBehavior) -> bool {
     matches!(
         behavior.args.as_slice(),
-        [5, skill_id, 0, buff_id, 1] if *skill_id > 0 && *buff_id > 0
-    )
+        [skill_id, 0, 0, extra_kind]
+            if *skill_id > 0
+                && skill_kind_from_is_extra(*extra_kind) == Some(ExtraSkillKind::Reinforced)
+    ) && behavior.raw_args.len() <= 4
 }
 
 pub(super) fn supports_random_skill(behavior: &ParsedBehavior) -> bool {
@@ -54,6 +66,17 @@ pub(super) fn supports_drive(behavior: &ParsedBehavior) -> bool {
 pub(super) fn supports_consume_buff_use_skill(behavior: &ParsedBehavior) -> bool {
     matches!(behavior.args.as_slice(), [buff_id, amount, skill_id, _]
         if *buff_id > 0 && *amount > 0 && *skill_id > 0)
+}
+
+pub(super) fn supports_consume_buff_use_skill2(behavior: &ParsedBehavior) -> bool {
+    matches!(behavior.args.as_slice(), [buff_id, amount, group, star]
+    if *buff_id > 0
+        && *amount > 0
+        && match group {
+            1 | 2 => (1..=3).contains(star),
+            3 => *star == 0,
+            _ => false,
+        })
 }
 
 pub(super) fn supports_consume_buff_use_skill3(behavior: &ParsedBehavior) -> bool {
@@ -74,12 +97,13 @@ pub(super) fn supports_direct_no_action_skill(behavior: &ParsedBehavior) -> bool
     matches!(behavior.args.as_slice(), [skill_id] | [skill_id, _] if *skill_id > 0)
 }
 
-pub(super) fn supports_direct_skill_card(behavior: &ParsedBehavior) -> bool {
-    matches!(behavior.args.as_slice(), [skill_id, 0] if *skill_id > 0)
+pub(super) fn supports_nested_skill(behavior: &ParsedBehavior) -> bool {
+    (behavior.raw_args.is_empty() || behavior.raw_args.len() == 1)
+        && matches!(behavior.args.as_slice(), [skill_id] if *skill_id > 0)
 }
 
-pub(super) fn supports_use_extra_skill(behavior: &ParsedBehavior) -> bool {
-    matches!(behavior.args.as_slice(), [skill_id] if *skill_id > 0)
+pub(super) fn supports_direct_skill_card(behavior: &ParsedBehavior) -> bool {
+    matches!(behavior.args.as_slice(), [skill_id, 0] if *skill_id > 0)
 }
 
 pub(super) fn supports_group_and_star_skill(behavior: &ParsedBehavior) -> bool {
@@ -137,6 +161,42 @@ impl BehaviorHandler for Handler {
                         amount: *amount,
                         depleted: DepletedBuff::Remove,
                     }))),
+                ])
+            }
+            BehaviorKind::ConsumeBuffUseSkill2 => {
+                let [buff_id, amount, group, star] = behavior.args.as_slice() else {
+                    return None;
+                };
+                if context
+                    .managers
+                    .buff
+                    .buff_id_amount(context.source_uid, *buff_id)
+                    < *amount
+                {
+                    return Some(Vec::new());
+                }
+                let Some(skill_id) = loadout_skill(context.pool, context.source_uid, *group, *star)
+                else {
+                    return Some(Vec::new());
+                };
+                let origin = super::command_origin(behavior)?;
+                let mut invocation: crate::engine::skill::action::SkillInvocation =
+                    crate::engine::skill::action::SkillRequest {
+                        source_uid: context.source_uid,
+                        skill_id,
+                    }
+                    .into();
+                invocation.target =
+                    crate::engine::skill::action::SkillTarget::Explicit(context.target_uid);
+                Some(vec![
+                    RuleOp::Command(BattleCommand::Buff(BuffCommand::Consume(BuffConsume {
+                        origin,
+                        target_uid: context.source_uid,
+                        selector: BuffSelector::ExactId(*buff_id),
+                        amount: *amount,
+                        depleted: DepletedBuff::Remove,
+                    }))),
+                    RuleOp::Skill(invocation),
                 ])
             }
             BehaviorKind::ConsumeBuffUseSkill3 => {
@@ -335,40 +395,7 @@ impl BehaviorHandler for Handler {
                 ])
             }
             BehaviorKind::PerConsumeExPointDirectUseSkill => {
-                let [5, skill_id, 0, buff_id, 1] = behavior.args.as_slice() else {
-                    return Some(Vec::new());
-                };
-                if *skill_id <= 0
-                    || *buff_id <= 0
-                    || ExPointKind::from_wire(context.managers.ex_point.kind(context.source_uid))
-                        != ExPointKind::Common
-                    || context.managers.ex_point.get(context.source_uid) < 5
-                {
-                    return Some(Vec::new());
-                }
-                let origin = super::command_origin(behavior)?;
-                let mut invocation: crate::engine::skill::action::SkillInvocation =
-                    crate::engine::skill::action::SkillRequest {
-                        source_uid: context.source_uid,
-                        skill_id: *skill_id,
-                    }
-                    .into();
-                invocation.target =
-                    crate::engine::skill::action::SkillTarget::Explicit(context.target_uid);
-                Some(vec![
-                    RuleOp::Skill(invocation),
-                    RuleOp::Command(BattleCommand::ExPoint(ExPointCommand::Spend(
-                        ExPointChange {
-                            origin,
-                            source_uid: context.source_uid,
-                            target_uid: context.source_uid,
-                            delta: -5,
-                            config_effect: 0,
-                            effect_type: sonettobuf::effect_type_enum::EffectType::Expointchange
-                                as i32,
-                        },
-                    ))),
-                ])
+                per_consume_ex_point_skill(context, behavior)
             }
             BehaviorKind::DirectUseSkill => {
                 let mut invocation: crate::engine::skill::action::SkillInvocation =
@@ -432,26 +459,23 @@ impl BehaviorHandler for Handler {
                 invocation.mode = crate::engine::skill::action::SkillExecutionMode::Active;
                 Some(vec![RuleOp::Skill(invocation)])
             }
-            BehaviorKind::UseExtraSkill => {
-                let [skill_id] = behavior.args.as_slice() else {
-                    return None;
-                };
-                if *skill_id <= 0 {
-                    return None;
-                }
-                // The behavior targets its own caster; the invoked skill chooses
-                // its own targets according to its configuration.
-                let mut invocation: crate::engine::skill::action::SkillInvocation =
-                    crate::engine::skill::action::SkillRequest {
-                        source_uid: context.target_uid,
-                        skill_id: *skill_id,
-                    }
-                    .into();
-                invocation.mode = crate::engine::skill::action::SkillExecutionMode::Active;
-                Some(vec![RuleOp::Skill(invocation)])
-            }
             BehaviorKind::DirectUseSkillNoAct => direct_no_action_skill(context, behavior),
             BehaviorKind::DirectUseSkillNoAct2 => direct_no_action_skill(context, behavior),
+            BehaviorKind::DirectUseSkillNotExtra => {
+                let mut invocation: crate::engine::skill::action::SkillInvocation =
+                    crate::engine::skill::action::SkillRequest {
+                        source_uid: context.source_uid,
+                        skill_id: behavior.arg(0)?,
+                    }
+                    .into();
+                invocation.target =
+                    crate::engine::skill::action::SkillTarget::Explicit(context.target_uid);
+                invocation.mode = crate::engine::skill::action::SkillExecutionMode::Direct;
+                invocation.frame_target = Some(context.target_uid);
+                invocation.target_observed_extra_action = Some(false);
+                Some(vec![RuleOp::Skill(invocation)])
+            }
+            BehaviorKind::FreeUltimate => free_ultimate::cast(context),
             BehaviorKind::DirectUseBigSkill => direct_big_skill_rule_ops(context, behavior),
             BehaviorKind::DirectUseGroupAndStarSkill => {
                 let [group, star, ..] = behavior.args.as_slice() else {
@@ -583,7 +607,7 @@ impl BehaviorHandler for Handler {
                         }
                         .into();
                     invocation.extra_skill_kind = Some(ExtraSkillKind::ExtraAction);
-                    invocation.mode = crate::engine::skill::action::SkillExecutionMode::Active;
+                    invocation.mode = crate::engine::skill::action::SkillExecutionMode::NestedExtra;
                     ops.push(RuleOp::Skill(invocation));
                 }
                 Some(ops)
@@ -603,6 +627,52 @@ impl BehaviorHandler for Handler {
     }
 }
 
+fn per_consume_ex_point_skill(
+    context: BehaviorOpContext<'_>,
+    behavior: &ParsedBehavior,
+) -> Option<Vec<RuleOp>> {
+    use crate::engine::skill::action::{
+        SkillExecutionMode, SkillInvocation, SkillRequest, SkillTarget,
+    };
+
+    if !supports_per_consume_ex_point_direct_use_skill(behavior) {
+        return Some(Vec::new());
+    }
+    let source_uid = context.source_uid;
+    let points = &context.managers.ex_point;
+    let cost = behavior.args[0];
+    let current = points.get(source_uid);
+    if ExPointKind::from_wire(points.kind(source_uid)) != ExPointKind::Common || current < cost {
+        return Some(Vec::new());
+    }
+    let payment = ExPointChange {
+        origin: super::command_origin(behavior)?,
+        source_uid,
+        target_uid: source_uid,
+        delta: -cost,
+        config_effect: 0,
+        effect_type: sonettobuf::effect_type_enum::EffectType::Expointchange as i32,
+    };
+    let mut invocation: SkillInvocation = SkillRequest {
+        source_uid,
+        skill_id: behavior.args[1],
+    }
+    .into();
+
+    if behavior.args[2] == 0 {
+        invocation.target = SkillTarget::Explicit(context.target_uid);
+        let spend = RuleOp::DebitUltimate { action: invocation.plan, cost: ExPointCommand::Spend(payment) };
+        return Some(vec![RuleOp::Skill(invocation), spend]);
+    }
+
+    invocation.mode = SkillExecutionMode::Direct;
+    invocation.paid_ultimate = Some(crate::engine::skill::action::PaidUltimate {
+        cost: payment,
+        priority_buff: behavior.args[3],
+    });
+    Some((0..current/cost).map(|_| RuleOp::Skill(invocation.clone())).collect())
+}
+
 fn direct_big_skill_rule_ops(
     context: BehaviorOpContext<'_>,
     behavior: &ParsedBehavior,
@@ -615,42 +685,36 @@ fn direct_big_skill_rule_ops(
         .entity(context.target_uid)
         .and_then(|entity| (entity.ex_skill > 0).then_some(entity.ex_skill))?;
     let consumed = context.managers.ex_point.get(context.target_uid).max(0);
-    let refund = consumed.min(
-        context
-            .pool
-            .catalog()
-            .skill_big_skill_point(skill_id)
-            .max(0),
-    );
+    let refund_cap = context
+        .pool
+        .catalog()
+        .skill_big_skill_point(skill_id)
+        .max(0);
     let origin = super::command_origin(behavior)?;
-    let ex_point = |delta| {
-        RuleOp::Command(BattleCommand::ExPoint(ExPointCommand::Change(
-            ExPointChange {
+    let action = crate::engine::skill::action::SkillRequest {
+        source_uid: context.target_uid,
+        skill_id,
+    };
+    let mut ops = Vec::with_capacity(2);
+    if consumed > 0 {
+        ops.push(RuleOp::PayDelegatedUltimate {
+            action,
+            cost: ExPointChange {
                 origin,
-                source_uid: context.target_uid,
-                target_uid: context.target_uid,
-                delta,
+                source_uid: action.source_uid,
+                target_uid: action.source_uid,
+                delta: -consumed,
                 config_effect: 0,
                 effect_type: sonettobuf::effect_type_enum::EffectType::Expointchange as i32,
             },
-        )))
-    };
-    let mut ops = Vec::with_capacity(3);
-    if consumed > 0 {
-        ops.push(ex_point(-consumed));
+            refund_cap,
+        });
     }
-    let mut invocation: crate::engine::skill::action::SkillInvocation =
-        crate::engine::skill::action::SkillRequest {
-            source_uid: context.target_uid,
-            skill_id,
-        }
-        .into();
+    let mut invocation: crate::engine::skill::action::SkillInvocation = action.into();
     invocation.mode = crate::engine::skill::action::SkillExecutionMode::DirectBig;
-    invocation.additional_moxie = consumed;
+    invocation.trigger =
+        crate::engine::skill::action::SkillTrigger::Explicit(context.active_skill_id);
     ops.push(RuleOp::Skill(invocation));
-    if refund > 0 {
-        ops.push(ex_point(refund));
-    }
     Some(ops)
 }
 
@@ -679,8 +743,7 @@ fn references(behavior: &ParsedBehavior) -> RuleReferences {
         | BehaviorKind::DirectUseSkillCard
         | BehaviorKind::DirectUseSkillNoAct
         | BehaviorKind::DirectUseSkillNoAct2
-        | BehaviorKind::DirectUseSkillNotExtra
-        | BehaviorKind::UseExtraSkill => behavior.arg(0).into_iter().collect(),
+        | BehaviorKind::DirectUseSkillNotExtra => behavior.arg(0).into_iter().collect(),
         BehaviorKind::RandomUseSkill => behavior
             .raw_args
             .first()
@@ -694,6 +757,7 @@ fn references(behavior: &ParsedBehavior) -> RuleReferences {
     };
     let buffs = match behavior.spec.kind {
         BehaviorKind::ConsumeBuffUseSkill
+        | BehaviorKind::ConsumeBuffUseSkill2
         | BehaviorKind::ConsumeBuffUseSkill3
         | BehaviorKind::ConsumeTargetBuffUseSkill => behavior.arg(0).into_iter().collect(),
         BehaviorKind::RemoveBuffUseSkill => behavior.arg(0).into_iter().collect(),
@@ -804,7 +868,6 @@ pub fn direct_skill_id_for_power_event(behavior: &ParsedBehavior) -> Option<i32>
         BehaviorKind::DirectUseSkill
             | BehaviorKind::DirectUseSkillNoAct
             | BehaviorKind::DirectUseSkillNotExtra
-            | BehaviorKind::UseExtraSkill
     )
     .then(|| behavior.arg(0))
     .flatten()
@@ -922,6 +985,17 @@ fn skill_from_group_and_star(
     let skills = match group {
         1 => Skill::get_skill_groups_with_destiny(source.model_id, 0, None).0,
         2 => Skill::get_skill_groups_with_destiny(source.model_id, 0, None).1,
+        3 => return (source.ex_skill > 0).then_some(source.ex_skill),
+        _ => return None,
+    };
+    skills.get(star.saturating_sub(1) as usize).copied()
+}
+
+fn loadout_skill(pool: &TargetPool, source_uid: i64, group: i32, star: i32) -> Option<i32> {
+    let source = pool.entity(source_uid)?;
+    let skills = match group {
+        1 => &source.skill_group1,
+        2 => &source.skill_group2,
         3 => return (source.ex_skill > 0).then_some(source.ex_skill),
         _ => return None,
     };

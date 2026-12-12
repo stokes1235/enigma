@@ -4,6 +4,8 @@ use crate::engine::round::state::continuation_round_shell;
 
 use super::{BattleRuntime, change, drain, executor, project_result, record};
 
+mod rouge;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(i32)]
 pub enum ClothSkillType {
@@ -43,8 +45,16 @@ impl TryFrom<i32> for ClothSkillType {
 
 impl BattleRuntime {
     pub fn use_cloth_skill(&mut self, request: UseClothSkillRequest) -> Option<UseClothSkillReply> {
+        self.use_cloth_skill_with_legacy_tuning(request, false)
+    }
+
+    pub fn use_cloth_skill_with_legacy_tuning(
+        &mut self,
+        request: UseClothSkillRequest,
+        legacy_tuning: bool,
+    ) -> Option<UseClothSkillReply> {
         let mut next = self.clone();
-        let reply = next.use_cloth_skill_inner(request)?;
+        let reply = next.use_cloth_skill_inner(request, legacy_tuning)?;
         *self = next;
         Some(reply)
     }
@@ -52,12 +62,14 @@ impl BattleRuntime {
     fn use_cloth_skill_inner(
         &mut self,
         request: UseClothSkillRequest,
+        legacy_tuning: bool,
     ) -> Option<UseClothSkillReply> {
         self.pending_redeal = None;
         let skill_type = ClothSkillType::try_from(request.r#type?).ok()?;
         let fight_version = self.fight.version.unwrap_or_default();
         let absorb_hurt_map_layout = self.absorb_hurt_map_layout;
         let steps = match skill_type {
+            ClothSkillType::Rouge => self.use_rouge_catalyst(&request)?,
             ClothSkillType::ClothSkill => {
                 let source_uid = request.from_id.unwrap_or_default();
                 let skill_id = request.skill_id?;
@@ -85,38 +97,49 @@ impl BattleRuntime {
                 .runtime_view(&self.managers);
                 self.managers.begin_cloth_sequence();
                 let special_steps = match skill_id {
-                    30010501 | 30010502 => Some(self.unfinished_tune_steps(
-                        skill_id, request.to_id.unwrap_or_default(), &pool,
-                        fight_version, absorb_hurt_map_layout,
+                    30010501 | 30010502 if !legacy_tuning => Some(self.unfinished_tune_steps(
+                        skill_id,
+                        request.to_id.unwrap_or_default(),
+                        &pool,
+                        fight_version,
+                        absorb_hurt_map_layout,
                     )?),
-                    30010701 | 30010702 => Some(self.atonal_sequence_steps(
-                        skill_id, request.to_id.unwrap_or_default(),
-                        fight_version, absorb_hurt_map_layout,
+                    30010701 | 30010702 if !legacy_tuning => Some(self.atonal_sequence_steps(
+                        skill_id,
+                        request.to_id.unwrap_or_default(),
+                        fight_version,
+                        absorb_hurt_map_layout,
                     )?),
                     _ => None,
                 };
-                let result = if special_steps.is_none() { Some(drain::run_skill(
-                    &mut self.managers,
-                    &pool,
-                    &self.catalog,
-                    &mut self.determinism,
-                    crate::engine::skill::target::TargetContext {
-                        battle_id: self.fight.battle_id.unwrap_or_default(),
-                        current_round: self.round_state.cur_round,
-                        runtime_target_uid: request.to_id.unwrap_or_default(),
-                        ..Default::default()
-                    },
-                    crate::engine::skill::action::SkillRequest {
-                        source_uid,
-                        skill_id,
-                    }
-                    .into(),
-                    crate::engine::skill::action::SkillModifiers::default(),
-                )
-                .inspect_err(|error| tracing::warn!(?error, "cloth skill execution failed"))
-                .ok()?) } else { None };
+                let result = if special_steps.is_none() {
+                    Some(
+                        drain::run_skill(
+                            &mut self.managers,
+                            &pool,
+                            &self.catalog,
+                            &mut self.determinism,
+                            crate::engine::skill::target::TargetContext {
+                                battle_id: self.fight.battle_id.unwrap_or_default(),
+                                current_round: self.round_state.cur_round,
+                                runtime_target_uid: request.to_id.unwrap_or_default(),
+                                ..Default::default()
+                            },
+                            crate::engine::skill::action::SkillRequest {
+                                source_uid,
+                                skill_id,
+                            }
+                            .into(),
+                            crate::engine::skill::action::SkillModifiers::default(),
+                        )
+                        .inspect_err(|error| tracing::warn!(?error, "cloth skill execution failed"))
+                        .ok()?,
+                    )
+                } else {
+                    None
+                };
                 self.round_state.power -= cost;
-                if skill_id == 30010502 {
+                if skill_id == 30010502 && !legacy_tuning {
                     let rule = self.catalog_data?.cloth_power(&self.fight)?;
                     self.round_state.power = rule.add(self.round_state.power, 10);
                 }
@@ -133,16 +156,19 @@ impl BattleRuntime {
                         skill.cd = Some(cooldown);
                     }
                 }
-                let redeal = result.as_ref().and_then(|result| result.outcomes.iter().find_map(|outcome| {
-                    let executor::RuleOutcome::Card(changes) = outcome else {
-                        return None;
-                    };
-                    (changes.kind == crate::engine::manager::card::CardChangeKind::RedealtKeepRanks)
-                        .then(|| RedealCardInfoPush {
-                            card_group: changes.after.clone(),
-                            deal_card_group: Vec::new(),
-                        })
-                }));
+                let redeal = result.as_ref().and_then(|result| {
+                    result.outcomes.iter().find_map(|outcome| {
+                        let executor::RuleOutcome::Card(changes) = outcome else {
+                            return None;
+                        };
+                        (changes.kind
+                            == crate::engine::manager::card::CardChangeKind::RedealtKeepRanks)
+                            .then(|| RedealCardInfoPush {
+                                card_group: changes.visible_after.clone(),
+                                deal_card_group: Vec::new(),
+                            })
+                    })
+                });
                 self.pending_redeal =
                     match crate::engine::fight::versions::redeal_wire_layout(fight_version)? {
                         crate::engine::fight::versions::RedealWireLayout::Version6 => redeal,
@@ -152,7 +178,9 @@ impl BattleRuntime {
                     steps
                 } else {
                     project_result(result?, fight_version, absorb_hurt_map_layout)
-                        .inspect_err(|error| tracing::warn!(%error, "cloth skill projection failed"))
+                        .inspect_err(
+                            |error| tracing::warn!(%error, "cloth skill projection failed"),
+                        )
                         .ok()?
                 }
             }
@@ -390,7 +418,7 @@ impl BattleRuntime {
                         trigger: record::FrameTrigger::Active,
                         items: vec![
                             record::FrameItem::Cue(record::RoundCue::RedealHandSync {
-                                cards: self.managers.card.hand().to_vec(),
+                                cards: self.managers.card.visible_cards(),
                             }),
                             record::FrameItem::Cue(record::RoundCue::DeckCount {
                                 count: self.managers.card.deck_num(),
@@ -416,10 +444,11 @@ impl BattleRuntime {
                 let owner_uid = request.from_id?;
                 let granted =
                     crate::engine::mechanic::extra_round::grant(&mut self.managers, owner_uid)?;
-                self.round_state.grant_extra_round(crate::engine::skill::action::SkillRequest {
-                    source_uid: owner_uid,
-                    skill_id: granted.linked_skill,
-                });
+                self.round_state
+                    .grant_extra_round(crate::engine::skill::action::SkillRequest {
+                        source_uid: owner_uid,
+                        skill_id: granted.linked_skill,
+                    });
                 let team_type = granted.marker.team_type;
                 let frames = [
                     record::SemanticFrame {
@@ -531,6 +560,21 @@ impl BattleRuntime {
             self.managers.card.ai_queue(),
         );
         self.managers.sync_entities(&mut self.fight);
+        if matches!(
+            skill_type,
+            ClothSkillType::Rouge | ClothSkillType::ExtraRound
+        ) {
+            round.ex_point_info = self.managers.ex_point_info(&self.fight);
+        }
+        let hero_sp_attributes = self.managers.hero_sp_attributes(&self.fight);
+        if skill_type != ClothSkillType::Rouge
+            && hero_sp_attributes == self.round_state.hero_sp_attributes
+        {
+            round.hero_sp_attributes.clear();
+        } else {
+            self.round_state.hero_sp_attributes = hero_sp_attributes.clone();
+            round.hero_sp_attributes = hero_sp_attributes;
+        }
         round.fight_step = steps;
         self.round = Some(round.clone());
         Some(UseClothSkillReply { round: Some(round) })
@@ -543,51 +587,109 @@ impl BattleRuntime {
         version: i32,
         layout: crate::engine::fight::versions::AbsorbHurtMapLayout,
     ) -> Option<Vec<FightStep>> {
-        use crate::engine::manager::card::{CardAddGenerated, CardAddTemporary, CardCommand, TemporaryCardKind};
+        use crate::engine::manager::card::{
+            CardAddGenerated, CardAddTemporary, CardCommand, TemporaryCardKind,
+        };
         use crate::engine::skill::rule::{CommandOrigin, DefinitionKey, RuleDomain};
-        let origin = |opcode, name| CommandOrigin { domain: RuleDomain::Behavior,
-            key: DefinitionKey::new(opcode, name) };
+        let origin = |opcode, name| CommandOrigin {
+            domain: RuleDomain::Behavior,
+            key: DefinitionKey::new(opcode, name),
+        };
         let catalog = self.catalog_data?;
         let team = self.fight.attacker.as_ref()?;
         if skill_id == 30010701 {
             let index = usize::try_from(selection.checked_sub(1)?).ok()?;
             let selected = self.managers.card.hand().get(index)?;
-            if !crate::engine::mechanic::card::CardMechanic.is_device_card(&self.managers, selected) {
+            if !crate::engine::mechanic::card::CardMechanic.is_device_card(&self.managers, selected)
+            {
                 return None;
             }
             let owner_uid = selected.uid?;
-            let owner = team.entitys.iter().find(|hero| hero.uid == Some(owner_uid)
-                && self.managers.hp.current(owner_uid) > 0)?;
-            let candidates = catalog.device_card_weights(owner).into_iter().flat_map(|(id, count)| {
-                std::iter::repeat_n(crate::engine::manager::card::pool::card_for(owner, Some(id)), count).flatten()
-            }).collect::<Vec<_>>();
-            let replacement = self.determinism.draw_cards(&candidates, 1).into_iter().next()?;
-            let removed = self.managers.execute_card(CardCommand::Dissolve {
-                origin: origin(30010701, "AtonalDiscardDeviceCard"), card_index: index,
-            }).ok()?;
-            let added = self.managers.execute_card(CardCommand::AddGenerated(CardAddGenerated {
-                origin: origin(30010701, "AtonalDrawDeviceCard"), target_uid: owner_uid,
-                skill_id: replacement.skill_id?, hero_id: owner.model_id, team_type: 1,
-            })).ok()?;
-            return project_changes([
-                change::BattleChange::Card(Box::new(removed)),
-                change::BattleChange::Card(Box::new(added)),
-            ], version, layout).ok();
+            let owner = team.entitys.iter().find(|hero| {
+                hero.uid == Some(owner_uid) && self.managers.hp.current(owner_uid) > 0
+            })?;
+            let candidates = catalog
+                .device_card_weights(owner)
+                .into_iter()
+                .flat_map(|(id, count)| {
+                    std::iter::repeat_n(
+                        crate::engine::manager::card::pool::card_for(owner, Some(id)),
+                        count,
+                    )
+                    .flatten()
+                })
+                .collect::<Vec<_>>();
+            let replacement = self
+                .determinism
+                .draw_cards(&candidates, 1)
+                .into_iter()
+                .next()?;
+            let removed = self
+                .managers
+                .execute_card(CardCommand::Dissolve {
+                    origin: origin(30010701, "AtonalDiscardDeviceCard"),
+                    card_index: index,
+                })
+                .ok()?;
+            let added = self
+                .managers
+                .execute_card(CardCommand::AddGenerated(CardAddGenerated {
+                    origin: origin(30010701, "AtonalDrawDeviceCard"),
+                    target_uid: owner_uid,
+                    skill_id: replacement.skill_id?,
+                    hero_id: owner.model_id,
+                    team_type: 1,
+                }))
+                .ok()?;
+            return project_changes(
+                [
+                    change::BattleChange::Card(Box::new(removed)),
+                    change::BattleChange::Card(Box::new(added)),
+                ],
+                version,
+                layout,
+            )
+            .ok();
         }
-        if skill_id != 30010702 { return None; }
-        let owner = team.entitys.iter().find(|hero| hero.uid.is_some_and(|uid|
-            self.managers.hp.current(uid) > 0) && !catalog.device_card_weights(hero).is_empty())?;
+        if skill_id != 30010702 {
+            return None;
+        }
+        let owner = team.entitys.iter().find(|hero| {
+            hero.uid
+                .is_some_and(|uid| self.managers.hp.current(uid) > 0)
+                && !catalog.device_card_weights(hero).is_empty()
+        })?;
         let owner_uid = owner.uid?;
-        let generated_skill = self.catalog.get(skill_id)?.slots.iter()
-            .find(|slot| slot.behavior.spec.kind == crate::engine::skill::behavior::classify::BehaviorKind::AddSpTempCard2)?
-            .behavior.arg(0)?;
-        let added = self.managers.execute_card(CardCommand::AddTemporary(CardAddTemporary {
-            origin: origin(60300, "AddSpTempCard2"), target_uid: owner_uid,
-            skill_id: generated_skill, hero_id: owner.model_id, reserve_id: i64::from(owner.model_id?),
-            team_type: 1, kind: TemporaryCardKind::ConfiguredSkill,
-        })).ok()?;
+        let generated_skill = self
+            .catalog
+            .get(skill_id)?
+            .slots
+            .iter()
+            .find(|slot| {
+                slot.behavior.spec.kind
+                    == crate::engine::skill::behavior::classify::BehaviorKind::AddSpTempCard2
+            })?
+            .behavior
+            .arg(0)?;
+        let added = self
+            .managers
+            .execute_card(CardCommand::AddTemporary(CardAddTemporary {
+                origin: origin(60300, "AddSpTempCard2"),
+                target_uid: owner_uid,
+                skill_id: generated_skill,
+                hero_id: owner.model_id,
+                reserve_id: i64::from(owner.model_id?),
+                team_type: 1,
+                kind: TemporaryCardKind::HeroSkill,
+            }))
+            .ok()?;
         let card = added.added.clone()?;
-        let mut steps = project_changes([change::BattleChange::Card(Box::new(added))], version, layout).ok()?;
+        let mut steps = project_changes(
+            [change::BattleChange::Card(Box::new(added))],
+            version,
+            layout,
+        )
+        .ok()?;
         let step = steps.first_mut()?;
         let mut effect = crate::engine::packet::card::CardPacket::add_hand_card(owner_uid, card);
         effect.effect_type = Some(sonettobuf::effect_type_enum::EffectType::Addsphandcard as i32);
@@ -615,19 +717,29 @@ impl BattleRuntime {
         let mut changes = Vec::new();
         match skill_id {
             30010501 => {
-                let target = pool.attacker_main.iter()
+                let target = pool
+                    .attacker_main
+                    .iter()
                     .find(|target| target.uid == target_uid && target.current_hp > 0)?;
                 let catalog = self.catalog_data?;
-                let first_rank = |group: &[i32]| group.iter().copied()
-                    .find(|id| catalog.skill_rank(*id) == 1);
-                let ids = [first_rank(&target.skill_group1)?, first_rank(&target.skill_group2)?];
+                let first_rank = |group: &[i32]| {
+                    group
+                        .iter()
+                        .copied()
+                        .find(|id| catalog.skill_rank(*id) == 1)
+                };
+                let ids = [
+                    first_rank(&target.skill_group1)?,
+                    first_rank(&target.skill_group2)?,
+                ];
                 for id in ids {
-                    let added = self.managers.execute_card(CardCommand::AddSelectedPrecast(
-                        CardAddPrecast {
+                    let added = self
+                        .managers
+                        .execute_card(CardCommand::AddSelectedPrecast(CardAddPrecast {
                             origin: origin(60032, "AddSkillCard"),
                             card: selected_precast_card(target_uid, target.model_id, id),
-                        },
-                    )).ok()?;
+                        }))
+                        .ok()?;
                     changes.push(change::BattleChange::Card(Box::new(added)));
                 }
             }
@@ -638,14 +750,19 @@ impl BattleRuntime {
                     let skill = card.skill_id.unwrap_or_default();
                     let model = card.hero_id.unwrap_or_default();
                     let owner = pool.entity(card.uid.unwrap_or_default());
-                    skill > 0 && !self.catalog.is_big_skill(skill)
+                    skill > 0
+                        && !self.catalog.is_big_skill(skill)
                         && !catalog.skill_is_ultimate_for_model(skill, model)
                         && !owner.is_some_and(|owner| owner.ex_skill == skill)
                 });
                 if let Some(card_index) = index {
-                    let removed = self.managers.execute_card(CardCommand::Dissolve {
-                        origin: origin(60031, "RemoveRightCard"), card_index,
-                    }).ok()?;
+                    let removed = self
+                        .managers
+                        .execute_card(CardCommand::Dissolve {
+                            origin: origin(60031, "RemoveRightCard"),
+                            card_index,
+                        })
+                        .ok()?;
                     changes.push(change::BattleChange::Card(Box::new(removed)));
                 }
             }

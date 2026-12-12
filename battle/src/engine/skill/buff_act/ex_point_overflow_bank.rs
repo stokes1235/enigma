@@ -24,7 +24,14 @@ pub fn rule_ops(
         return Some(Vec::new());
     }
     match event {
-        BattleEvent::Kind(EventKind::PostActionRefill) => {
+        BattleEvent::Kind(EventKind::PostActionRefill)
+            if !matches!(subscriber.buff_id, 31400008 | 30620132) =>
+        {
+            replenishment_rule_ops(managers, subscriber)
+        }
+        BattleEvent::Kind(EventKind::RoundEndAfterSideFinalExpiry)
+            if matches!(subscriber.buff_id, 31400008 | 30620132) =>
+        {
             replenishment_rule_ops(managers, subscriber)
         }
         BattleEvent::ExPointOverflow(change) => store_rule_ops(managers, subscriber, change),
@@ -257,6 +264,7 @@ mod tests {
             raw: "806#3".to_owned(),
         };
         let event = BattleEvent::ExPointOverflow(ExPointChangeEvent {
+            spent: false,
             origin: CommandOrigin {
                 domain: RuleDomain::Behavior,
                 key: DefinitionKey::new(1, "AddExPoint"),
@@ -321,9 +329,36 @@ mod tests {
     }
 
     #[test]
+    fn melania_bank_replenishes_at_round_end_not_before_enemy_actions() {
+        let managers = managers_with_bank(2, 3);
+        let mut melania = subscriber(EventKind::PostActionRefill);
+        melania.buff_id = 30620132;
+        assert!(
+            rule_ops(
+                &managers,
+                &melania,
+                &BattleEvent::Kind(EventKind::PostActionRefill)
+            )
+            .unwrap()
+            .is_empty()
+        );
+        assert_eq!(
+            rule_ops(
+                &managers,
+                &melania,
+                &BattleEvent::Kind(EventKind::RoundEndAfterSideFinalExpiry)
+            )
+            .unwrap()
+            .len(),
+            1
+        );
+    }
+
+    #[test]
     fn replenishment_consumes_only_the_amount_the_manager_applied() {
         let managers = managers_with_bank(2, 4);
         let event = BattleEvent::ExPointChanged(ExPointChangeEvent {
+            spent: false,
             origin: super::super::command_origin(&subscriber(EventKind::ExPointChanged)).unwrap(),
             source_uid: 10,
             target_uid: 10,
@@ -363,6 +398,7 @@ mod tests {
         let changed_subscriber = subscriber(EventKind::ExPointChanged);
         let origin = super::super::command_origin(&changed_subscriber).unwrap();
         let blocked = BattleEvent::ExPointChanged(ExPointChangeEvent {
+            spent: false,
             origin,
             source_uid: 10,
             target_uid: 10,
@@ -380,6 +416,7 @@ mod tests {
         );
 
         let own_overflow = BattleEvent::ExPointOverflow(ExPointChangeEvent {
+            spent: false,
             origin,
             source_uid: 10,
             target_uid: 10,

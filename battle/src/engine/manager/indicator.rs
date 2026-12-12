@@ -23,6 +23,12 @@ pub struct IndicatorCommand {
     pub config_effect: i32,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct IndicatorClearCommand {
+    pub indicator_id: i32,
+    pub config_effect: i32,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct IndicatorManager {
     damage_targets: HashMap<i64, i32>,
@@ -31,6 +37,23 @@ pub struct IndicatorManager {
 }
 
 impl IndicatorManager {
+    pub(crate) fn seed(&mut self, team: &sonettobuf::FightTeam) {
+        for indicator in &team.indicators {
+            if let (Some(id), Some(value)) = (indicator.inticator_id, indicator.num) {
+                self.totals.insert(id, i64::from(value));
+            }
+        }
+    }
+
+    pub(crate) fn snapshot(&self) -> Vec<sonettobuf::IndicatorInfo> {
+        let mut indicators: Vec<_> = self.totals.iter().map(|(&id, &value)| sonettobuf::IndicatorInfo {
+            inticator_id: Some(id),
+            num: Some(value.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32),
+        }).collect();
+        indicators.sort_by_key(|info| info.inticator_id);
+        indicators
+    }
+
     pub fn add(&mut self, command: IndicatorCommand) -> Option<EffectMarker> {
         if command.indicator_id <= 0 || command.amount == 0 {
             return None;
@@ -60,6 +83,21 @@ impl IndicatorManager {
         })
     }
 
+    pub fn clear(&mut self, command: IndicatorClearCommand) -> Option<EffectMarker> {
+        (command.indicator_id > 0).then(|| {
+            self.totals.remove(&command.indicator_id);
+            EffectMarker {
+                target_uid: i64::from(command.indicator_id),
+                effect_type: sonettobuf::effect_type_enum::EffectType::Indicatorchange as i32,
+                effect_num: 0,
+                effect_num1: None,
+                config_effect: command.config_effect,
+                reserve_id: None,
+                reserve_str: None,
+            }
+        })
+    }
+
     pub fn track_damage(&mut self, indicator_id: IndicatorId, target_uid: i64) {
         self.damage_targets.insert(target_uid, indicator_id as i32);
     }
@@ -84,8 +122,12 @@ impl IndicatorManager {
     }
 
     pub fn total(&self, indicator_id: IndicatorId) -> i32 {
+        self.value(indicator_id as i32)
+    }
+
+    pub fn value(&self, indicator_id: i32) -> i32 {
         self.totals
-            .get(&(indicator_id as i32))
+            .get(&indicator_id)
             .copied()
             .unwrap_or_default()
             .clamp(0, i64::from(i32::MAX)) as i32

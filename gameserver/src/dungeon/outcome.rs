@@ -8,9 +8,39 @@ pub enum FightResult {
     OutOfRoundFail = 2,
 }
 
+pub fn act128_score_for_progress(active: &ActiveBattle) -> i32 {
+    if configs::get()
+        .activity128_battle(active.episode_id, active.battle_id)
+        .is_some_and(|route| route.activity_id == 13916)
+    {
+        let (base, rule) = active.runtime.regular_mane_scores();
+        base.saturating_add(rule)
+    } else {
+        active.runtime.activity_score()
+    }
+}
+
 pub fn act128_score_extra(active: &ActiveBattle) -> Option<String> {
-    configs::get().activity128_battle(active.episode_id, active.battle_id)?;
-    Some(serde_json::json!({ "score": active.runtime.activity_score() }).to_string())
+    let route = configs::get().activity128_battle(active.episode_id, active.battle_id)?;
+    let score = act128_score_for_progress(active);
+    if route.activity_id == 13916 {
+        let (base, rule) = active.runtime.regular_mane_scores();
+        let evaluations = active
+            .runtime
+            .regular_mane_evaluations(base)
+            .into_iter()
+            .map(|id| id.to_string())
+            .collect::<Vec<_>>()
+            .join("#");
+        Some(
+            serde_json::json!({
+                "score": base, "baseScore": base, "ruleScore": rule, "evaluate": evaluations
+            })
+            .to_string(),
+        )
+    } else {
+        Some(serde_json::json!({ "score": score }).to_string())
+    }
 }
 
 pub async fn act128_score_dungeon_updates(

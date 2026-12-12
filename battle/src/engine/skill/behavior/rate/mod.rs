@@ -1,6 +1,10 @@
 use crate::engine::{
     entity::attr::AttrId,
-    manager::{BattleManagers, conduit::ConduitCommand},
+    manager::{
+        BattleManagers,
+        conduit::ConduitCommand,
+        ex_point::{ExPointChange, ExPointCommand, LowestExPointChange},
+    },
     runtime::determinism::RoundDeterminism,
     skill::{
         action::{PostImmediateTargetBuffModifier, SkillModifiers, SkillRateModifier},
@@ -8,7 +12,10 @@ use crate::engine::{
             AttackModifierContext, BehaviorOpContext, classify::BehaviorKind,
             registry::BehaviorHandler,
         },
-        condition::{conditions_fire_count, registry as condition_registry, satisfied_conditions},
+        condition::{
+            ParsedCondition, ParsedConditionKind, conditions_fire_count,
+            registry as condition_registry, satisfied_conditions,
+        },
         effect::{ParsedBehavior, SkillEffectCatalog, SkillEffectSlot},
         rule::output::{BattleCommand, RuleOp},
         target::{TargetContext, TargetPool, TargetResolver},
@@ -52,6 +59,7 @@ impl BehaviorHandler for Handler {
                     target_uid: context.source_uid,
                     effect_type: sonettobuf::effect_type_enum::EffectType::Twinsupcount as i32,
                     effect_num: consumed,
+                    effect_num1: None,
                     config_effect: behavior.spec.key.opcode,
                     reserve_id: None,
                     reserve_str: None,
@@ -196,21 +204,11 @@ impl BehaviorHandler for Handler {
             }
             return Some(Vec::new());
         }
-        if behavior.spec.kind == BehaviorKind::SkillRateUpBuffType {
-            let target_uid = context.target.runtime_target_uid;
-            let [rate, limit, statuses @ ..] = behavior.args.as_slice() else {
-                return None;
-            };
-            let count = context.managers.buff
-                .visible_buff_status_type_count(target_uid, statuses)
-                .min(*limit);
-            let delta = count.saturating_mul(*rate);
-            if context.active_skill_id != 0 && target_uid != 0 && delta != 0 {
-                context.modifiers.rates.push(SkillRateModifier::fixed(
-                    target_uid, behavior.spec.key.opcode, delta, true,
-                ));
-            }
-            return Some(Vec::new());
+        if behavior.spec.kind == BehaviorKind::ConsumeExPointAddAttr {
+            return consume_ex_point_ops(context, behavior);
+        }
+        if behavior.spec.kind == BehaviorKind::ExPointCompareFix {
+            return ex_point_compare_ops(context, behavior);
         }
         let additional_moxie = context.target.additional_moxie;
         emit(
@@ -229,23 +227,18 @@ impl BehaviorHandler for Handler {
         context: AttackModifierContext<'_>,
         behavior: &ParsedBehavior,
     ) -> bool {
+        if behavior.spec.kind == BehaviorKind::ConsumeExPointAddAttr
+            && context.owner_skill_id != context.operation.active_skill_id
+        {
+            return false;
+        }
         if behavior.spec.kind != BehaviorKind::BulletCritRateAlter {
             return Self::emit_ops(context.operation, behavior).is_some();
         }
         let [base_rate, bonus_rate, max_count] = behavior.args.as_slice() else {
             return false;
         };
-        let Some(group_ids) =
-            context
-                .conditions
-                .iter()
-                .find_map(|condition| match &condition.kind {
-                    crate::engine::skill::condition::ParsedConditionKind::BuffGroup(ids) => {
-                        Some(ids.as_slice())
-                    }
-                    _ => None,
-                })
-        else {
+        let Some(group_ids) = bullet_groups(context.conditions) else {
             return false;
         };
         let count = context
@@ -257,6 +250,209 @@ impl BehaviorHandler for Handler {
         context.operation.modifiers.excess_crit_conversion_rate += base_rate + bonus_rate * count;
         true
     }
+
+    fn supports_slot(slot: &SkillEffectSlot) -> bool {
+        slot.behavior.spec.kind != BehaviorKind::ConsumeExPointAddAttr
+            || (slot.target.code == crate::engine::skill::target::request::SOURCE_TARGET_CODE
+                && slot.condition_target.code
+                    == crate::engine::skill::target::request::SOURCE_TARGET_CODE
+                && slot.target.raw.is_empty()
+                && slot.condition_target.raw.is_empty()
+                && !slot.target_from_condition
+                && matches!(
+                    slot.conditions.as_slice(),
+                    [condition]
+                        if condition.opcode == 203
+                            && condition.type_name == "None"
+                            && condition.raw_args.is_empty()
+                            && matches!(
+                                condition.kind,
+                                ParsedConditionKind::None(
+                                    crate::engine::skill::condition::none::NoneMode::SkillActionStart
+                                )
+                            )
+                )
+                && slot.compiled_route.as_ref().is_ok_and(|route| {
+                    matches!(route.branches.as_slice(), [branch] if {
+                        matches!(
+                            branch.driver,
+                            Some(crate::engine::skill::rule::route::ConditionDriver::Trigger(
+                                trigger
+                            )) if trigger.key
+                                == crate::engine::skill::rule::DefinitionKey::new(203, "None")
+                                && trigger.event
+                                    == crate::engine::event::kind::EventKind::SkillAction
+                                && trigger.phase
+                                    == Some(crate::engine::skill::action::SkillPhase::Immediate)
+                        )
+                            && branch.conditions.as_slice()
+                                == [crate::engine::skill::rule::RuleDescriptor::new(
+                                    crate::engine::skill::rule::RuleDomain::Condition,
+                                    crate::engine::skill::rule::DefinitionKey::new(203, "None"),
+                                )]
+                    })
+                }))
+    }
+
+    fn matches_attack_context(conditions: &[ParsedCondition]) -> bool {
+        bullet_groups(conditions).is_some()
+    }
+}
+
+pub(super) fn supports_consume_ex_point_add_attr(behavior: &ParsedBehavior) -> bool {
+    matches!(
+        behavior.args.as_slice(),
+        [attr, per_point, ally_gain, double_at, multiplier_attr, multiplier]
+            if AttrId::from_raw(*attr) == Some(AttrId::UltimateMight)
+                && *per_point > 0
+                && *ally_gain > 0
+                && *double_at > 0
+                && AttrId::from_raw(*multiplier_attr) == Some(AttrId::UltimateMightMultiplier)
+                && *multiplier >= 0
+    )
+}
+
+pub(super) fn supports_ex_point_compare(behavior: &ParsedBehavior) -> bool {
+    matches!(behavior.args.as_slice(), [threshold, gain, spend, rate]
+        if *threshold > 0 && *gain >= 0 && (0..=*threshold).contains(spend) && *rate >= 0)
+}
+
+fn ex_point_compare_ops(
+    context: BehaviorOpContext<'_>,
+    behavior: &ParsedBehavior,
+) -> Option<Vec<RuleOp>> {
+    let [threshold, gain, spend, rate] = behavior.args.as_slice() else {
+        return None;
+    };
+    let uid = context.source_uid;
+    let enhanced = context.managers.ex_point.get(uid) >= *threshold;
+    if enhanced {
+        context.modifiers.rates.push(SkillRateModifier::fixed(
+            0, behavior.spec.key.opcode, *rate, true,
+        ));
+    }
+    let delta = if enhanced { -*spend } else { *gain };
+    if delta == 0 {
+        return Some(Vec::new());
+    }
+    let change = ExPointChange {
+        origin: super::command_origin(behavior)?,
+        source_uid: uid,
+        target_uid: uid,
+        delta,
+        config_effect: behavior.config_effect,
+        effect_type: sonettobuf::effect_type_enum::EffectType::Expointchange as i32,
+    };
+    Some(vec![RuleOp::Command(BattleCommand::ExPoint(if delta < 0 {
+        ExPointCommand::Spend(change)
+    } else {
+        ExPointCommand::Change(change)
+    }))])
+}
+
+fn consume_ex_point_ops(
+    context: BehaviorOpContext<'_>,
+    behavior: &ParsedBehavior,
+) -> Option<Vec<RuleOp>> {
+    if context.event.is_some() {
+        return None;
+    }
+    let [_, _, ally_gain, _, _, _] = behavior.args.as_slice() else {
+        return None;
+    };
+    let action_source_uid = if context.target.active_skill_source_uid != 0 {
+        context.target.active_skill_source_uid
+    } else {
+        context.source_uid
+    };
+    let action_skill_id = if context.target.active_skill_id != 0 {
+        context.target.active_skill_id
+    } else {
+        context.active_skill_id
+    };
+    let additional_moxie = context
+        .managers
+        .ex_point
+        .get(action_source_uid)
+        .saturating_sub(
+            context
+                .pool
+                .catalog()
+                .skill_big_skill_point(action_skill_id)
+                .max(0),
+        )
+        .max(0);
+    let first_consumption = context.target.additional_moxie == 0;
+    if first_consumption {
+        context.target.additional_moxie = additional_moxie;
+    }
+    let additional_moxie = context.target.additional_moxie.max(0);
+    if !emit(
+        context.modifiers,
+        context.source_uid,
+        context.target_uid,
+        Some(context.managers),
+        context.active_skill_id,
+        additional_moxie,
+        behavior,
+    ) {
+        return None;
+    }
+    if additional_moxie == 0 {
+        return Some(Vec::new());
+    }
+    let origin = super::command_origin(behavior)?;
+    let change = |target_uid, delta, spend| {
+        let change = ExPointChange {
+            origin,
+            source_uid: action_source_uid,
+            target_uid,
+            delta,
+            config_effect: 0,
+            effect_type: sonettobuf::effect_type_enum::EffectType::Expointchange as i32,
+        };
+        RuleOp::Command(BattleCommand::ExPoint(if spend {
+            ExPointCommand::Spend(change)
+        } else {
+            ExPointCommand::Change(change)
+        }))
+    };
+    let mut ops = first_consumption
+        .then(|| change(action_source_uid, -additional_moxie, true))
+        .into_iter()
+        .collect::<Vec<_>>();
+    if *ally_gain <= 0 {
+        return Some(ops);
+    }
+    let candidates = context
+        .pool
+        .main_allies(action_source_uid)
+        .iter()
+        .filter(|ally| ally.uid != action_source_uid)
+        .map(|ally| (ally.uid, ally.position))
+        .collect::<Vec<_>>();
+    if !candidates.is_empty() {
+        ops.extend((0..additional_moxie).map(|_| {
+            RuleOp::Command(BattleCommand::LowestExPoint(LowestExPointChange {
+                origin,
+                source_uid: action_source_uid,
+                candidates: candidates.clone(),
+                delta: *ally_gain,
+                config_effect: 0,
+                effect_type: sonettobuf::effect_type_enum::EffectType::Expointchange as i32,
+            }))
+        }));
+    }
+    Some(ops)
+}
+
+fn bullet_groups(conditions: &[ParsedCondition]) -> Option<&[i32]> {
+    conditions
+        .iter()
+        .find_map(|condition| match &condition.kind {
+            ParsedConditionKind::BuffGroup(ids) => Some(ids.as_slice()),
+            _ => None,
+        })
 }
 
 pub(super) fn supports_conduit_rate(behavior: &ParsedBehavior) -> bool {
@@ -336,6 +532,7 @@ fn conduit_power_up_ops(
             target_uid: context.source_uid,
             effect_type: sonettobuf::effect_type_enum::EffectType::Twinspowerupcount as i32,
             effect_num: spent,
+            effect_num1: None,
             config_effect: behavior.spec.key.opcode,
             reserve_id: None,
             reserve_str: None,
@@ -405,7 +602,7 @@ pub struct RateRuntime<'a> {
     pub context: TargetContext,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ModifierSide {
     Source,
     IncomingTarget,
@@ -496,6 +693,7 @@ fn collect_attack_modifier_slot(
         return false;
     };
     for conditions in condition_sets {
+        let rate_count_before = modifiers.rates.len();
         let targets = TargetResolver::resolve_with_managers_and_context(
             &slot.target,
             active_skill_id,
@@ -518,14 +716,19 @@ fn collect_attack_modifier_slot(
         let targets_owner = targets.contains(&owner_uid);
         let targets_subject =
             modifier_subject.is_some_and(|target_uid| targets.contains(&target_uid));
-        let applies_to_current_attack = targets_owner || targets_subject;
+        let uses_current_hit_target = slot.target_from_condition
+            && slot.condition_target.code == 0
+            && !targets_owner
+            && !targets_subject
+            && modifier_subject.is_some();
+        let applies_to_current_attack = targets_owner || targets_subject || uses_current_hit_target;
         if !applies_to_current_attack {
             continue;
         }
         let condition_targets =
             if condition_registry::conditions_use_active_skill_target_group(&conditions) {
                 targets.clone()
-            } else if slot.target_from_condition && targets_subject {
+            } else if uses_current_hit_target || slot.target_from_condition && targets_subject {
                 vec![modifier_subject.unwrap_or_default()]
             } else {
                 TargetResolver::resolve_with_managers_and_context(
@@ -538,6 +741,25 @@ fn collect_attack_modifier_slot(
                     context,
                 )
             };
+        // An overlapping Liang card counts as half of each color. Attribute
+        // modifiers retain that fraction instead of truncating repeat counts.
+        if let [condition] = conditions.as_slice() {
+            if let ParsedConditionKind::PerRedOrBlue { selector, divisor } = condition.kind {
+                if slot.behavior.spec.key.opcode == 10004 && slot.behavior.spec.kind == BehaviorKind::AttrFix {
+                    if let [raw_attr, rate] = slot.behavior.args.as_slice() {
+                        if let Some(attr) = AttrId::from_raw(*raw_attr) {
+                            let twice = crate::engine::skill::buff_act::red_or_blue_count::points_twice(managers, owner_uid, selector);
+                            let amount = i64::from(*rate).saturating_mul(i64::from(twice)) / (2 * i64::from(divisor.max(1)));
+                            if amount != 0 {
+                                modifiers.attack_attributes.push((attr, amount.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32));
+                                return true;
+                            }
+                        }
+                    }
+                    continue;
+                }
+            }
+        }
         let fire_count = conditions_fire_count(
             &conditions,
             owner_uid,
@@ -560,7 +782,9 @@ fn collect_attack_modifier_slot(
             continue;
         }
         let modifier_target_uid = if incoming_side
-            || (side == ModifierSide::Source && targets_subject && !targets_owner)
+            || (side == ModifierSide::Source
+                && (targets_subject || uses_current_hit_target)
+                && !targets_owner)
         {
             modifier_subject.unwrap_or_default()
         } else {
@@ -591,6 +815,15 @@ fn collect_attack_modifier_slot(
             );
         }
         if collected {
+            if crate::engine::diagnostics::enabled(crate::engine::diagnostics::TraceArea::Damage)
+                && modifiers.rates.len() > rate_count_before
+            {
+                eprintln!(
+                    "attack modifier rate side={side:?} owner={owner_uid} skill={owner_skill_id} active_skill={active_skill_id} opcode={} rates={:?}",
+                    slot.behavior.spec.key.opcode,
+                    &modifiers.rates[rate_count_before..],
+                );
+            }
             modifiers.consume_team_injury_count_round = modifiers
                 .consume_team_injury_count_round
                 .or_else(|| team_injury_count_key(&conditions));
@@ -682,7 +915,7 @@ pub fn emit_passive_attack_attributes(
         }
     }
 
-    magic_circle::emit_attack_attributes(
+    magic_circle::emit_attributes(
         &mut modifiers.attack_attributes,
         source_uid,
         active_skill_id,
@@ -691,6 +924,7 @@ pub fn emit_passive_attack_attributes(
         pool,
         determinism,
         context,
+        None,
     );
 }
 
@@ -768,6 +1002,13 @@ pub(crate) fn incoming_target_attack_modifiers(
         );
     }
     let mut modifiers = SkillModifiers::default();
+    modifiers.attack_attributes.extend(
+        crate::engine::skill::buff_act::hedone_fix_attr::incoming_attributes(
+            managers,
+            target_uid,
+            managers.conduit.owns_skill(source_uid, active_skill_id),
+        ),
+    );
     for passive_skill in passive_skills {
         if context.target_observed_extra_action {
             let attributes = managers
@@ -837,19 +1078,27 @@ pub fn emit(
                 .saturating_add(behavior.arg(0).unwrap_or_default());
             return true;
         }
-        (10004, BehaviorKind::AttrFix) => {
+        (10004, BehaviorKind::AttrFix) | (10010, BehaviorKind::AttrFixExPoint) => {
             let [attr_id, delta] = behavior.args.as_slice() else {
                 return true;
             };
             let Some(attr_id) = AttrId::from_raw(*attr_id) else {
                 return true;
             };
-            if active_skill_id != 0 && *delta != 0 {
-                modifiers.attack_attributes.push((attr_id, *delta));
+            let amount = if behavior.spec.kind == BehaviorKind::AttrFixExPoint {
+                managers.map_or(0, |m| delta.saturating_mul(m.ex_point.get(source_uid)))
+            } else {
+                *delta
+            };
+            if active_skill_id != 0 && amount != 0 {
+                modifiers.attack_attributes.push((attr_id, amount));
             }
             return true;
         }
         (10001, BehaviorKind::SkillRateUp) => behavior.args.first().copied().unwrap_or_default(),
+        (10009, BehaviorKind::SkillRateUpExPoint) => managers.map_or(0, |m| {
+            m.ex_point.get(source_uid).saturating_mul(behavior.arg(0).unwrap_or_default())
+        }),
         (10002, BehaviorKind::SkillRateUp1) => managers
             .map(|managers| status_skill_rate(&managers.buff, source_uid, behavior))
             .unwrap_or_default(),
@@ -870,7 +1119,7 @@ pub fn emit(
             let [
                 attr_id,
                 per_point,
-                minimum,
+                _ally_gain,
                 double_at,
                 multiplier_attr,
                 multiplier,
@@ -881,9 +1130,6 @@ pub fn emit(
             let Some(attr_id) = AttrId::from_raw(*attr_id) else {
                 return true;
             };
-            if additional_moxie < *minimum {
-                return true;
-            }
             let mut delta = per_point * additional_moxie;
             if additional_moxie >= *double_at
                 && AttrId::from_raw(*multiplier_attr) == Some(AttrId::UltimateMightMultiplier)
@@ -955,12 +1201,6 @@ pub(super) fn supports_status_skill_rate(behavior: &ParsedBehavior) -> bool {
         && behavior
             .arg_list(2)
             .is_some_and(|statuses| statuses.iter().all(|status| *status > 0))
-}
-
-pub(super) fn supports_target_status_type_rate(behavior: &ParsedBehavior) -> bool {
-    matches!(behavior.args.as_slice(), [rate, limit, statuses @ ..]
-        if *rate > 0 && *limit > 0 && !statuses.is_empty()
-            && statuses.iter().all(|status| *status > 0))
 }
 
 pub(super) fn supports_card_rank_skill_rate(behavior: &ParsedBehavior) -> bool {

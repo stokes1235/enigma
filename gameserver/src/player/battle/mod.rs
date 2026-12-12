@@ -14,6 +14,8 @@ use sonettobuf::{
 use sqlx::SqlitePool;
 use std::io::Read;
 
+pub(crate) mod capture;
+
 #[derive(Clone, Debug, Default)]
 pub struct BattleState {
     active: Option<ActiveBattle>,
@@ -29,6 +31,17 @@ impl BattleState {
         self.active
             .as_ref()
             .map(|active| crate::dungeon::matches_saved_dungeon_start(active, request))
+    }
+
+    pub fn finished_boss_rush(&self) -> Option<&ActiveBattle> {
+        self.active.as_ref().filter(|active| {
+            active.runtime.is_finished()
+                && active.fight_id.is_some()
+                && !active.is_replay.unwrap_or(false)
+                && config::configs::get()
+                    .activity128_battle(active.episode_id, active.battle_id)
+                    .is_some()
+        })
     }
 
     pub fn active_snapshot(&self) -> Option<ActiveBattle> {
@@ -59,6 +72,28 @@ impl BattleState {
 
     pub fn clear_active(&mut self) {
         self.active = None;
+    }
+
+    pub async fn discard_retired_rouge(
+        &mut self,
+        pool: &SqlitePool,
+        player_id: i64,
+    ) -> Result<(), AppError> {
+        let Some(fight_id) = self
+            .active
+            .as_ref()
+            .filter(|active| crate::rouge::fight::matches_battle(active))
+            .and_then(|active| active.fight_id)
+        else {
+            return Ok(());
+        };
+        if !battle::load_active_fight(pool, player_id)
+            .await?
+            .is_some_and(|row| row.id == fight_id)
+        {
+            self.clear_active();
+        }
+        Ok(())
     }
 
     pub fn complete_active(&mut self, pending_record: Option<PendingDungeonRecord>) {
@@ -121,18 +156,6 @@ impl BattleState {
             .unwrap_or_default()
     }
 
-    pub fn reconnect_cards(&self) -> Option<CardInfoPush> {
-        self.active.as_ref().map(ActiveBattle::card_info_push)
-    }
-
-    pub fn plan_auto_round(&self, request: &AutoRoundRequest) -> Result<AutoRoundReply, AppError> {
-        Ok(self
-            .active
-            .as_ref()
-            .ok_or(AppError::InvalidRequest)?
-            .plan_auto_round(request))
-    }
-
     pub fn replay_episode_id(&self) -> Result<i32, AppError> {
         self.active
             .as_ref()
@@ -163,11 +186,33 @@ struct BattleCheckpoint {
     tower_context: Option<crate::logic::battle_setup::tower::BattleContext>,
     act229_context: Option<Act229BattleContext>,
     #[serde(default)]
-    compose_data: Option<::battle::dungeon::compose::ComposeFightData>,
+    weekwalk_context: Option<logic::weekwalk::WeekwalkBattleContext>,
+    #[serde(default)]
+    weekwalk_v2_context: Option<logic::exploration::weekwalk_v2::BattleContext>,
     #[serde(default)]
     rounds: Vec<CommittedRound>,
     #[serde(default)]
     pending_cloth_skill_opers: Vec<UseClothSkillRequest>,
+    #[serde(default = "legacy_tuning_default")]
+    legacy_tuning: bool,
+    #[serde(default)]
+    rouge_snapshot: Option<RougeBattleSnapshot>,
+}
+
+fn legacy_tuning_default() -> bool {
+    true
+}
+
+/// Freeze both the engine-only context and the protocol attributes/life used
+/// at entry. A later bag change must not alter any part of replayed combat.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct RougeBattleSnapshot {
+    #[serde(default)]
+    player_level: Option<i32>,
+    fight: sonettobuf::Fight,
+    ex_attributes: Vec<(i64, sonettobuf::HeroExAttribute)>,
+    sp_attributes: Vec<(i64, sonettobuf::HeroSpAttribute)>,
+    context: Option<::battle::rouge::RougeContext>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -203,9 +248,18 @@ pub struct ActiveBattle {
     pub(crate) start_request: Option<StartDungeonRequest>,
     pub(crate) tower_context: Option<crate::logic::battle_setup::tower::BattleContext>,
     pub(crate) act229_context: Option<Act229BattleContext>,
-    pub(crate) compose_data: Option<::battle::dungeon::compose::ComposeFightData>,
+    pub(crate) weekwalk_context: Option<logic::weekwalk::WeekwalkBattleContext>,
+    pub(crate) weekwalk_v2_context: Option<logic::exploration::weekwalk_v2::BattleContext>,
     pub(crate) rounds: Vec<CommittedRound>,
     pub(crate) pending_cloth_skill_opers: Vec<UseClothSkillRequest>,
+    pub(crate) legacy_tuning: bool,
+    pub(crate) rouge_snapshot: Option<RougeBattleSnapshot>,
+    /// Speculative entry state: saved together with the fight instance, never
+    /// replayed on reconnect. The old state protects against concurrent edits.
+    pub(crate) rouge_entry: Option<(
+        database::models::game::rouge::RougeRun,
+        database::models::game::rouge::RougeRun,
+    )>,
 }
 
 #[cfg(test)]
@@ -234,9 +288,13 @@ impl Default for ActiveBattle {
             start_request: None,
             tower_context: None,
             act229_context: None,
-            compose_data: None,
+            weekwalk_context: None,
+            weekwalk_v2_context: None,
             rounds: Vec::new(),
             pending_cloth_skill_opers: Vec::new(),
+            legacy_tuning: false,
+            rouge_snapshot: None,
+            rouge_entry: None,
         }
     }
 }
@@ -265,7 +323,7 @@ impl ActiveBattle {
         let mut next = self.clone();
         let reply = next
             .runtime
-            .use_cloth_skill(request)
+            .use_cloth_skill_with_legacy_tuning(request, next.legacy_tuning)
             .ok_or(AppError::InvalidRequest)?;
         next.pending_cloth_skill_opers.push(request);
         let redeal = next.runtime.take_redeal_card_push();
@@ -285,10 +343,20 @@ impl ActiveBattle {
             .fight_group
             .as_ref()
             .ok_or(AppError::InvalidRequest)?;
-        let compose_data = crate::tower_compose::battle_data(
-            pool, player_id, episode_id, request.params.as_deref(),
-        ).await?;
-        let mut built = crate::logic::battle_setup::dungeon::build_fight(
+        let rouge_entry = if config::configs::get()
+            .episode
+            .get(episode_id)
+            .is_some_and(|episode| episode.chapter_id == crate::rouge::fight::ROUGE_CHAPTER_ID)
+        {
+            let before = database::db::game::rouge::get_run(pool, player_id, 1)
+                .await?
+                .ok_or(AppError::InvalidRequest)?;
+            let after = crate::logic::rouge::project_battle_entry(&before, episode_id)?;
+            Some((before, after))
+        } else {
+            None
+        };
+        let built = crate::logic::battle_setup::dungeon::build_fight_with_rouge_run(
             pool,
             player_id,
             episode_id,
@@ -299,15 +367,13 @@ impl ActiveBattle {
                 use_record,
             },
             request.params.as_deref(),
+            rouge_entry.as_ref().map(|(_, after)| after),
         )
         .await?;
-        if let Some(data) = &compose_data {
-            ::battle::dungeon::compose::apply_to_built(
-                ::battle::catalog::BattleCatalog::new(config::configs::get()), &mut built, data,
-            )?;
-        }
         let seed = initial_battle_seed(pool, player_id, episode_id, use_record).await?;
-        Self::prepare_from_built(request, built, None, None, Some(seed))
+        let mut active = Self::prepare_from_built(request, built, None, None, Some(seed))?;
+        active.rouge_entry = rouge_entry;
+        Ok(active)
     }
 
     pub async fn from_built(
@@ -372,6 +438,7 @@ impl ActiveBattle {
             )
             .await?,
         );
+        capture::start(&active, pool, player_id, false).await;
         Ok(active)
     }
 
@@ -412,7 +479,15 @@ impl ActiveBattle {
 
         let checkpoint = self.checkpoint_json()?;
         let entry_cost = serde_json::to_string(costs)?;
+        let rouge_entry = if self.chapter_id == crate::rouge::fight::ROUGE_CHAPTER_ID {
+            Some(self.rouge_entry.as_ref().ok_or(AppError::InvalidRequest)?)
+        } else {
+            None
+        };
         let mut tx = pool.begin().await?;
+        if let Some((before, after)) = &rouge_entry {
+            crate::logic::rouge::flow::save(&mut *tx, before, after).await?;
+        }
         let consumed = reward::RewardManager::new(player_id)
             .consume(&mut tx, costs)
             .await?;
@@ -431,55 +506,28 @@ impl ActiveBattle {
         .await?;
         tx.commit().await?;
         self.fight_id = Some(fight_id);
+        self.rouge_entry = None;
+        capture::start(self, pool, player_id, false).await;
         Ok(consumed)
-    }
-
-    /// Exploration encounters have their own persisted context and no normal
-    /// episode entry cost. Bind both records in a single transaction.
-    pub async fn activate_explore(
-        &mut self,
-        pool: &SqlitePool,
-        player_id: i64,
-        pending: &crate::logic::explore_battle::PendingBattle,
-    ) -> Result<(), AppError> {
-        let layout = config::explore_layout::layout(pending.map_id)?
-            .ok_or(AppError::InvalidRequest)?;
-        if self.fight_id.is_some() || pending.fight_id.is_some()
-            || self.battle_id != pending.battle_id || self.episode_id != layout.episode_id
-            || self.chapter_id != layout.chapter_id
-        {
-            return Err(AppError::InvalidRequest);
-        }
-        let checkpoint = self.checkpoint_json()?;
-        let entry_cost = serde_json::to_string(&RewardSet::default())?;
-        let mut tx = pool.begin().await?;
-        let fight_id = battle::create_fight_instance_in_transaction(
-            &mut tx,
-            battle::NewFightInstance {
-                user_id: player_id,
-                episode_id: self.episode_id,
-                battle_id: self.battle_id,
-                multiplication: 1,
-                entry_cost: &entry_cost,
-                checkpoint: &checkpoint,
-                created_at: ServerTime::now_ms(),
-            },
-        ).await?;
-        crate::logic::explore_battle::bind_fight(&mut tx, player_id, pending, fight_id).await?;
-        tx.commit().await?;
-        self.fight_id = Some(fight_id);
-        Ok(())
     }
 
     fn from_built_with_seed(
         episode_id: i32,
         battle_id: i32,
         request: StartDungeonRequest,
-        built: ::battle::dungeon::BuiltFight,
+        mut built: ::battle::dungeon::BuiltFight,
         tower_context: Option<crate::logic::battle_setup::tower::BattleContext>,
         act229_context: Option<Act229BattleContext>,
         seed: u64,
     ) -> Result<Self, AppError> {
+        if let Some(entry) = built
+            .rouge
+            .as_mut()
+            .and_then(|context| context.entry.as_mut())
+        {
+            // Both initial start and checkpoint replay pass the same seed.
+            entry.seed = seed;
+        }
         let chapter_id = request.chapter_id.unwrap_or_else(|| {
             config::configs::get()
                 .episode
@@ -497,7 +545,14 @@ impl ActiveBattle {
         let assist_boss_level = attacker
             .and_then(|team| team.assist_boss.as_ref())
             .and_then(|boss| boss.level);
-        let compose_data = ::battle::dungeon::compose::ComposeFightData::from_fight(&built.fight);
+        let rouge_snapshot =
+            (chapter_id == crate::rouge::fight::ROUGE_CHAPTER_ID).then(|| RougeBattleSnapshot {
+                player_level: Some(built.player_level),
+                fight: built.fight.clone(),
+                ex_attributes: built.ex_attributes.clone(),
+                sp_attributes: built.sp_attributes.clone(),
+                context: built.rouge.clone(),
+            });
         let runtime = ::battle::Battle::start(
             ::battle::catalog::BattleCatalog::new(config::configs::get()),
             built,
@@ -528,9 +583,13 @@ impl ActiveBattle {
             start_request: Some(request),
             tower_context,
             act229_context,
-            compose_data,
+            weekwalk_context: None,
+            weekwalk_v2_context: None,
             rounds: Vec::new(),
             pending_cloth_skill_opers: Vec::new(),
+            legacy_tuning: false,
+            rouge_snapshot,
+            rouge_entry: None,
         })
     }
 
@@ -557,7 +616,28 @@ impl ActiveBattle {
                 AppError::InvalidBattleCheckpoint("start request has no fight group".into())
             })?;
         let use_record = checkpoint.start_request.use_record.unwrap_or(false);
-        let mut built = if let Some(context) = checkpoint.tower_context {
+        let built = if let Some(snapshot) = checkpoint.rouge_snapshot {
+            if checkpoint.chapter_id != crate::rouge::fight::ROUGE_CHAPTER_ID {
+                return Err(AppError::InvalidBattleCheckpoint(
+                    "Rouge snapshot on another chapter".into(),
+                ));
+            }
+            let player_level = match snapshot.player_level {
+                Some(level) => level,
+                None => {
+                    database::db::game::player_infos::get_user_basic_info(pool, player_id)
+                        .await?
+                        .1
+                }
+            };
+            ::battle::dungeon::BuiltFight::from_rouge_snapshot(
+                snapshot.fight,
+                player_level,
+                snapshot.ex_attributes,
+                snapshot.sp_attributes,
+                snapshot.context,
+            )
+        } else if let Some(context) = checkpoint.tower_context {
             crate::logic::battle_setup::tower::build_fight(
                 pool,
                 player_id,
@@ -586,15 +666,6 @@ impl ActiveBattle {
             )
             .await?
         };
-        if let Some(data) = &checkpoint.compose_data {
-            ::battle::dungeon::compose::apply_to_built(
-                ::battle::catalog::BattleCatalog::new(config::configs::get()), &mut built, data,
-            )?;
-        } else {
-            crate::tower_compose::prepare_fight_data(
-                &mut built.fight, episode_id, checkpoint.start_request.params.as_deref(),
-            )?;
-        }
         let mut active = Self::from_built_with_seed(
             episode_id,
             record.battle_id,
@@ -605,8 +676,12 @@ impl ActiveBattle {
             checkpoint.seed,
         )?;
         active.fight_id = Some(record.id);
+        active.weekwalk_context = checkpoint.weekwalk_context;
+        active.weekwalk_v2_context = checkpoint.weekwalk_v2_context;
+        active.legacy_tuning = checkpoint.legacy_tuning;
         active
             .replay_committed_progress(&checkpoint.rounds, &checkpoint.pending_cloth_skill_opers)?;
+        capture::start(&active, pool, player_id, true).await;
         Ok(active)
     }
 
@@ -617,9 +692,12 @@ impl ActiveBattle {
             seed: self.seed,
             tower_context: self.tower_context,
             act229_context: self.act229_context,
-            compose_data: self.compose_data.clone(),
+            weekwalk_context: self.weekwalk_context,
+            weekwalk_v2_context: self.weekwalk_v2_context.clone(),
             rounds: self.rounds.clone(),
             pending_cloth_skill_opers: self.pending_cloth_skill_opers.clone(),
+            legacy_tuning: self.legacy_tuning,
+            rouge_snapshot: self.rouge_snapshot.clone(),
         })?)
     }
 
@@ -695,6 +773,9 @@ impl ActiveBattle {
         let mut reply = ::battle::dungeon::start_reply(&self.runtime);
         if let Some(fight) = reply.fight.as_mut() {
             fight.is_record = self.is_replay;
+            if self.weekwalk_context.is_some() {
+                fight.episode_id = Some(0);
+            }
         }
         reply
     }
@@ -704,13 +785,38 @@ impl ActiveBattle {
     }
 
     pub fn begin_round(&mut self, request: BeginRoundRequest) -> Result<BeginRoundReply, AppError> {
-        let mut next = self.clone();
-        let reply = ::battle::dungeon::begin_round(&mut next.runtime, request.clone())
-            .map_err(AppError::Custom)?;
-        next.record_round(request);
+        let (next, reply) = self.clone().advance_round_candidate(request)?;
         let reply = compress_round_steps(reply)?;
         *self = next;
         Ok(reply)
+    }
+
+    pub fn advance_round_candidate(
+        mut self,
+        request: BeginRoundRequest,
+    ) -> Result<(Self, BeginRoundReply), AppError> {
+        let reply = ::battle::dungeon::begin_round_candidate(&mut self.runtime, request.clone())
+            .map_err(|error| {
+                tracing::warn!(
+                    episode_id = self.episode_id,
+                    battle_id = self.battle_id,
+                    round = self.current_round(),
+                    request = ?request,
+                    candidate_hand_at_failure = ?self.card_info_push().card_group.iter().enumerate().map(|(index, card)| (
+                        index,
+                        card.uid,
+                        card.skill_id,
+                        card.temp_card,
+                        card.energy,
+                        card.status,
+                    )).collect::<Vec<_>>(),
+                    error = %error,
+                    "begin-round request failed; previous battle state is preserved"
+                );
+                AppError::Custom(error)
+            })?;
+        self.record_round(request);
+        Ok((self, reply))
     }
 
     fn record_round(&mut self, request: BeginRoundRequest) {
@@ -786,7 +892,7 @@ fn average_team_level(team: &sonettobuf::FightTeam) -> Option<i32> {
 
 /// Applies client transport framing after the battle reply is complete.
 /// Framing may encode and compress steps but never filter, reorder, or synthesize them.
-fn compress_round_steps(mut reply: BeginRoundReply) -> Result<BeginRoundReply, AppError> {
+pub(crate) fn compress_round_steps(mut reply: BeginRoundReply) -> Result<BeginRoundReply, AppError> {
     let Some(round) = reply.round.as_mut() else {
         return Ok(reply);
     };

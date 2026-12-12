@@ -20,12 +20,27 @@ pub async fn restore_active_fight(
         return Ok(ActiveFightRestore::Missing);
     };
 
+    if configs::get().episode.get(record.episode_id).is_some_and(|episode| episode.chapter_id == 2901) && database::db::game::rouge::get_run(pool,player_id,1).await?.is_none() {
+        battle::finish_fight_instance(pool,player_id,record.id).await?;
+        return Ok(ActiveFightRestore::Missing);
+    }
     let fight_id = record.id;
     let episode_id = record.episode_id;
     let multiplication = record.multiplication;
     let entry_cost = record.entry_cost.clone();
+    let started = std::time::Instant::now();
+    tracing::info!(player_id, fight_id, episode_id, "Restoring saved battle");
     match ActiveBattle::restore(pool, player_id, record).await {
-        Ok(active) => Ok(ActiveFightRestore::Active(Box::new(active))),
+        Ok(active) => {
+            tracing::info!(
+                player_id,
+                fight_id,
+                episode_id,
+                elapsed_ms = started.elapsed().as_millis() as u64,
+                "Saved battle restored"
+            );
+            Ok(ActiveFightRestore::Active(Box::new(active)))
+        }
         Err(AppError::InvalidBattleCheckpoint(error)) => {
             tracing::warn!(player_id, fight_id, %error, "refunding invalid fight checkpoint");
             let entry_cost = if entry_cost.is_empty() {

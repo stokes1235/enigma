@@ -208,7 +208,10 @@ pub async fn complete_map_element_in_transaction(
     .bind(element_id)
     .execute(&mut **tx)
     .await?;
-    Ok(result.rows_affected() == 1)
+    if result.rows_affected() == 0 { return Ok(false); }
+    sqlx::query("INSERT OR IGNORE INTO user_dungeon_element_settlement_receipts(user_id,element_id) VALUES (?,?)")
+        .bind(user_id).bind(element_id).execute(&mut **tx).await?;
+    Ok(true)
 }
 
 pub async fn get_map_element_records(
@@ -418,7 +421,7 @@ pub async fn finish_puzzle(pool: &SqlitePool, user_id: i64, element_id: i32) -> 
     let mut tx = pool.begin().await?;
     let result = sqlx::query(
         "UPDATE user_dungeon_elements
-         SET is_finished = 1, puzzle_progress = '', puzzle_updated_at = ?
+         SET puzzle_progress = '', puzzle_updated_at = ?
          WHERE user_id = ? AND element_id = ?",
     )
     .bind(ServerTime::now_ms())

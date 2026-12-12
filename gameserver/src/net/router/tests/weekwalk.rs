@@ -1,184 +1,832 @@
 use super::*;
 use sonettobuf::{
-    ChangeWeekwalkHeroGroupSelectRequest, GetWeekwalkInfoReply, GetWeekwalkInfoRequest,
-    WeekwalkDialogHistoryReply, WeekwalkDialogHistoryRequest,
-    WeekwalkVer2ChangeHeroGroupSelectRequest, WeekwalkVer2ChooseSkillRequest, StartDungeonRequest,
+    BeforeStartWeekwalkBattleReply, BeforeStartWeekwalkBattleRequest,
+    ChangeWeekwalkHeroGroupSelectReply, ChangeWeekwalkHeroGroupSelectRequest, EndDungeonReply,
+    EndDungeonRequest, EndFightReply, EndFightRequest, Fight, FightEntityInfo, FightTeam,
+    GetWeekwalkInfoReply, GetWeekwalkInfoRequest, StartDungeonReply, StartDungeonRequest,
+    UpdateTaskPush, WeekwalkDialogHistoryReply, WeekwalkDialogHistoryRequest, WeekwalkDialogReply,
+    WeekwalkDialogRequest, WeekwalkInfoUpdatePush,
 };
 
-fn request<M: Message>(command: CmdId, message: M, tag: u8) -> Vec<u8> {
-    ClientPacket { sequence: 1, cmd_id: command as i16, up_tag: tag, data: message.encode_to_vec() }.encode()
+fn victory_runtime(battle_id: i32) -> ::battle::Battle {
+    let wave = i32::try_from(
+        configs::get()
+            .battle
+            .get(battle_id)
+            .unwrap()
+            .monster_group_ids
+            .split('#')
+            .count(),
+    )
+    .unwrap();
+    ::battle::tooling::unstarted_battle(
+        ::battle::catalog::BattleCatalog::new(configs::get()),
+        Fight {
+            battle_id: Some(battle_id),
+            cur_round: Some(1),
+            cur_wave: Some(wave),
+            attacker: Some(FightTeam {
+                entitys: vec![FightEntityInfo {
+                    uid: Some(1),
+                    current_hp: Some(100),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }),
+            defender: Some(FightTeam {
+                entitys: vec![FightEntityInfo {
+                    uid: Some(-1),
+                    current_hp: Some(0),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }),
+            ..Default::default()
+        },
+    )
+    .unwrap()
 }
 
 #[tokio::test]
-async fn weekwalk_initial_info_history_and_team_commands_reach_the_real_router() {
-    let data_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join("data/excel2json");
-    config::init(data_dir.to_str().unwrap()).unwrap();
-    let pool = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+async fn weekwalk_info_routes_into_a_valid_prebattle_selection() {
+    let data_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .join("data/excel2json");
+    let _ = config::init(data_dir.to_str().unwrap());
+    let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
     database::run_migrations(&pool).await.unwrap();
-    let user_id = 965001_i64;
-    sqlx::query("INSERT INTO users (id, username, created_at, updated_at) VALUES (?, 'weekwalk-isolated-router', 0, 0)")
-        .bind(user_id).execute(&pool).await.unwrap();
-    sqlx::query("INSERT INTO user_open_infos (user_id, open_id, is_open) VALUES (?, 36, 1)")
-        .bind(user_id).execute(&pool).await.unwrap();
-    let state = Box::leak(Box::new(AppState::new(pool, configs::get())));
-    let (outbound, mut packets) = mpsc::channel(16);
-    let mut ctx = ConnectionContext::new(outbound, state);
-    ctx.player = Some(Player::new(user_id, PlayerState::new(user_id, 0)));
+    let player_id = 920;
+    sqlx::query(
+        "INSERT INTO users (id, username, created_at, updated_at)
+         VALUES (?, 'weekwalk-route', 0, 0)",
+    )
+    .bind(player_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    database::db::starter_data::load_all_starter_data(&pool, player_id)
+        .await
+        .unwrap();
+    let hero_list: Vec<i64> =
+        sqlx::query_scalar("SELECT uid FROM heroes WHERE user_id = ? ORDER BY uid LIMIT 4")
+            .bind(player_id)
+            .fetch_all(&pool)
+            .await
+            .unwrap();
 
-    dispatch_command(&mut ctx, request(CmdId::GetWeekwalkInfoCmd, GetWeekwalkInfoRequest {}, 1)).await.unwrap();
-    let CommandPacket::Reply { cmd_id: CmdId::GetWeekwalkInfoCmd, body, result_code: 0, .. } = packets.try_recv().unwrap()
-        else { panic!("missing opening info") };
+    let state = Box::leak(Box::new(AppState::new(pool, configs::get())));
+    let (outbound, mut packets) = mpsc::channel(8);
+    let mut ctx = ConnectionContext::new(outbound, state);
+    ctx.player = Some(Player::new(player_id, PlayerState::new(player_id, 0)));
+
+    let mut data = Vec::new();
+    GetWeekwalkInfoRequest {}.encode(&mut data).unwrap();
+    dispatch_command(
+        &mut ctx,
+        ClientPacket {
+            sequence: 1,
+            cmd_id: CmdId::GetWeekwalkInfoCmd as i16,
+            up_tag: 51,
+            data,
+        }
+        .encode(),
+    )
+    .await
+    .unwrap();
+    let CommandPacket::Reply {
+        cmd_id: CmdId::GetWeekwalkInfoCmd,
+        body,
+        result_code: 0,
+        up_tag: 51,
+        ..
+    } = packets.recv().await.unwrap()
+    else {
+        panic!("Weekwalk info did not reach its handler");
+    };
     let info = GetWeekwalkInfoReply::decode(&*body).unwrap().info.unwrap();
-    assert_eq!(info.map_info[0].id, Some(101));
-    assert_eq!(info.map_info[0].element_infos[0].element_id, Some(10111));
+    assert_eq!(
+        info.issue_id,
+        configs::get()
+            .weekwalk
+            .iter()
+            .filter(|map| map.issue_id > 0 && map.fight_id_front > 0 && map.fight_id_rear > 0)
+            .map(|map| map.issue_id)
+            .max()
+    );
+    assert_eq!(info.max_layer, Some(11));
+    assert_eq!(info.is_open_deep, Some(true));
+    assert_eq!(
+        info.end_time.unwrap() - info.time.unwrap(),
+        30 * 24 * 60 * 60
+    );
+    let map = info.map_info.first().unwrap();
+    let element = map.element_infos.first().unwrap();
+    let element_id = element.element_id.unwrap();
+    assert_eq!(element.visible, Some(true));
+    assert_eq!(map.id, Some(101));
+    assert_eq!(map.element_infos.len(), 5);
+    assert_eq!(map.battle_infos.len(), 5);
+    let expected_battle = map
+        .battle_infos
+        .iter()
+        .find(|battle| battle.element_id == Some(element_id))
+        .unwrap()
+        .battle_id
+        .unwrap();
+    assert!(
+        ctx.player()
+            .unwrap()
+            .weekwalk
+            .dialog(ctx.state.db, map.id.unwrap(), element_id, i32::MAX,)
+            .await
+            .is_err()
+    );
 
-    dispatch_command(&mut ctx, request(CmdId::WeekwalkDialogHistoryCmd, WeekwalkDialogHistoryRequest {
-        layer_id: Some(101), element_id: Some(10111), historylist: vec!["0#7".into()],
-    }, 2)).await.unwrap();
-    let CommandPacket::Reply { cmd_id: CmdId::WeekwalkDialogHistoryCmd, body, result_code: 0, .. } = packets.try_recv().unwrap()
-        else { panic!("missing history reply") };
-    assert_eq!(WeekwalkDialogHistoryReply::decode(&*body).unwrap().historylist, ["0#7"]);
-    assert_eq!(database::db::game::weekwalk::get_weekwalk_info(ctx.state.db, user_id).await.unwrap().1[0]
-        .element_infos[0].historylist, ["0#7"]);
+    let history = vec!["id#101121".to_string()];
+    let mut data = Vec::new();
+    WeekwalkDialogHistoryRequest {
+        element_id: Some(element_id),
+        historylist: history.clone(),
+        layer_id: map.id,
+    }
+    .encode(&mut data)
+    .unwrap();
+    dispatch_command(
+        &mut ctx,
+        ClientPacket {
+            sequence: 2,
+            cmd_id: CmdId::WeekwalkDialogHistoryCmd as i16,
+            up_tag: 52,
+            data,
+        }
+        .encode(),
+    )
+    .await
+    .unwrap();
+    let CommandPacket::Reply {
+        cmd_id: CmdId::WeekwalkDialogHistoryCmd,
+        body,
+        result_code: 0,
+        up_tag: 52,
+        ..
+    } = packets.recv().await.unwrap()
+    else {
+        panic!("Weekwalk dialog history did not reach its handler");
+    };
+    assert_eq!(
+        WeekwalkDialogHistoryReply::decode(&*body)
+            .unwrap()
+            .historylist,
+        history
+    );
+    let (_, stored_maps) = database::db::game::weekwalk::get_weekwalk_info(ctx.state.db, player_id)
+        .await
+        .unwrap();
+    assert_eq!(stored_maps[0].element_infos[0].historylist, history);
 
-    sqlx::query("INSERT INTO user_weekwalk_battles (user_id, map_id, battle_id) VALUES (?, 101, 800101)")
-        .bind(user_id).execute(ctx.state.db).await.unwrap();
-    dispatch_command(&mut ctx, request(CmdId::ChangeWeekwalkHeroGroupSelectCmd, ChangeWeekwalkHeroGroupSelectRequest {
-        layer_id: Some(101), battle_id: Some(800101), select: Some(2),
-    }, 3)).await.unwrap();
-    let CommandPacket::Reply { cmd_id: CmdId::ChangeWeekwalkHeroGroupSelectCmd, result_code: 0, .. } = packets.try_recv().unwrap()
-        else { panic!("missing team reply") };
-    let selected: i32 = sqlx::query_scalar("SELECT hero_group_select FROM user_weekwalk_battles WHERE user_id = ?")
-        .bind(user_id).fetch_one(ctx.state.db).await.unwrap();
-    assert_eq!(selected, 2);
+    let mut data = Vec::new();
+    WeekwalkDialogRequest {
+        element_id: Some(element_id),
+        option: Some(0),
+        layer_id: map.id,
+    }
+    .encode(&mut data)
+    .unwrap();
+    dispatch_command(
+        &mut ctx,
+        ClientPacket {
+            sequence: 3,
+            cmd_id: CmdId::WeekwalkDialogCmd as i16,
+            up_tag: 53,
+            data,
+        }
+        .encode(),
+    )
+    .await
+    .unwrap();
+    let CommandPacket::Reply {
+        cmd_id: CmdId::WeekwalkDialogCmd,
+        body,
+        result_code: 0,
+        up_tag: 53,
+        ..
+    } = packets.recv().await.unwrap()
+    else {
+        panic!("Weekwalk dialog did not reach its handler");
+    };
+    assert_eq!(
+        WeekwalkDialogReply::decode(&*body).unwrap().element_id,
+        Some(element_id)
+    );
+    let CommandPacket::Push {
+        cmd_id: CmdId::WeekwalkInfoUpdatePushCmd,
+        ..
+    } = packets.recv().await.unwrap()
+    else {
+        panic!("Weekwalk dialog did not project its state transition");
+    };
 
-    sqlx::query("INSERT INTO user_weekwalk_v2_battles (user_id, layer_id, battle_id) VALUES (?, 1001, 830101)")
-        .bind(user_id).execute(ctx.state.db).await.unwrap();
-    dispatch_command(&mut ctx, request(CmdId::WeekwalkVer2ChangeHeroGroupSelectCmd, WeekwalkVer2ChangeHeroGroupSelectRequest {
-        layer_id: Some(1001), battle_id: Some(830101), select: Some(3),
-    }, 4)).await.unwrap();
-    let CommandPacket::Reply { cmd_id: CmdId::WeekwalkVer2ChangeHeroGroupSelectCmd, result_code: 0, .. } = packets.try_recv().unwrap()
-        else { panic!("missing v2 team reply") };
-    let selected: i32 = sqlx::query_scalar("SELECT hero_group_select FROM user_weekwalk_v2_battles WHERE user_id = ?")
-        .bind(user_id).fetch_one(ctx.state.db).await.unwrap();
-    assert_eq!(selected, 3);
-    sqlx::query("INSERT INTO user_weekwalk_v2_info (user_id, time_id) VALUES (?, 1)")
-        .bind(user_id).execute(ctx.state.db).await.unwrap();
-    dispatch_command(&mut ctx, request(CmdId::WeekwalkVer2ChooseSkillCmd, WeekwalkVer2ChooseSkillRequest {
-        no: Some(3), skill_ids: vec![2004],
-    }, 5)).await.unwrap();
-    let CommandPacket::Reply { cmd_id: CmdId::WeekwalkVer2ChooseSkillCmd, result_code: 0, .. } = packets.try_recv().unwrap()
-        else { panic!("missing v2 skill reply") };
-    let skills: Vec<i32> = sqlx::query_scalar("SELECT skill_id FROM user_weekwalk_v2_snapshot_skills WHERE user_id = ? AND snapshot_no = 3")
-        .bind(user_id).fetch_all(ctx.state.db).await.unwrap();
-    assert_eq!(skills, [2004]);
-    assert!(packets.try_recv().is_err());
+    let mut data = Vec::new();
+    BeforeStartWeekwalkBattleRequest {
+        element_id: Some(element_id),
+        layer_id: map.id,
+    }
+    .encode(&mut data)
+    .unwrap();
+    dispatch_command(
+        &mut ctx,
+        ClientPacket {
+            sequence: 4,
+            cmd_id: CmdId::BeforeStartWeekwalkBattleCmd as i16,
+            up_tag: 54,
+            data,
+        }
+        .encode(),
+    )
+    .await
+    .unwrap();
+    let CommandPacket::Reply {
+        cmd_id: CmdId::BeforeStartWeekwalkBattleCmd,
+        body,
+        result_code: 0,
+        up_tag: 54,
+        ..
+    } = packets.recv().await.unwrap()
+    else {
+        panic!("Weekwalk prebattle selection did not reach its handler");
+    };
+    let reply = BeforeStartWeekwalkBattleReply::decode(&*body).unwrap();
+    assert_eq!(reply.element_id, Some(element_id));
+    assert_eq!(reply.layer_id, map.id);
+    assert_eq!(
+        ctx.player().unwrap().weekwalk.selected_battle().unwrap(),
+        logic::weekwalk::WeekwalkBattleContext {
+            map_id: map.id.unwrap(),
+            element_id,
+            battle_id: expected_battle,
+        }
+    );
+
+    let mut data = Vec::new();
+    StartDungeonRequest {
+        chapter_id: Some(901),
+        episode_id: Some(90101),
+        fight_group: Some(sonettobuf::FightGroup {
+            hero_list,
+            ..Default::default()
+        }),
+        multiplication: Some(1),
+        ..Default::default()
+    }
+    .encode(&mut data)
+    .unwrap();
+    dispatch_command(
+        &mut ctx,
+        ClientPacket {
+            sequence: 5,
+            cmd_id: CmdId::StartDungeonCmd as i16,
+            up_tag: 55,
+            data,
+        }
+        .encode(),
+    )
+    .await
+    .unwrap();
+    let CommandPacket::Reply {
+        cmd_id: CmdId::StartDungeonCmd,
+        body,
+        result_code: 0,
+        up_tag: 55,
+        ..
+    } = packets.recv().await.unwrap()
+    else {
+        panic!("Weekwalk start did not reach the dungeon handler");
+    };
+    assert!(StartDungeonReply::decode(&*body).unwrap().fight.is_some());
+    let CommandPacket::Push {
+        cmd_id: CmdId::CardInfoPushCmd,
+        ..
+    } = packets.recv().await.unwrap()
+    else {
+        panic!("Weekwalk start did not project its cards");
+    };
+    let active = ctx.player().unwrap().battle.active_snapshot().unwrap();
+    assert_eq!(active.battle_id, expected_battle);
+    assert_eq!(
+        active.weekwalk_context,
+        Some(logic::weekwalk::WeekwalkBattleContext {
+            map_id: map.id.unwrap(),
+            element_id,
+            battle_id: expected_battle,
+        })
+    );
+    assert!(ctx.player().unwrap().weekwalk.selected_battle().is_err());
+    assert!(ctx.player().unwrap().battle.has_active());
 }
 
 #[tokio::test]
-async fn unfinished_weekwalk_battles_are_not_reported_as_battleless_victories() {
-    let data_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join("data/excel2json");
-    config::init(data_dir.to_str().unwrap()).unwrap();
-    let pool = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+async fn fight_end_victory_advances_weekwalk() {
+    let data_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .join("data/excel2json");
+    let _ = config::init(data_dir.to_str().unwrap());
+    let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
     database::run_migrations(&pool).await.unwrap();
-    let user_id = 965002_i64;
-    sqlx::query("INSERT INTO users (id, username, created_at, updated_at) VALUES (?, 'weekwalk-battle-guard', 0, 0)")
-        .bind(user_id).execute(&pool).await.unwrap();
+    let player_id = 923;
+    sqlx::query(
+        "INSERT INTO users (id, username, created_at, updated_at)
+         VALUES (?, 'weekwalk-fight-end', 0, 0)",
+    )
+    .bind(player_id)
+    .execute(&pool)
+    .await
+    .unwrap();
     let state = Box::leak(Box::new(AppState::new(pool, configs::get())));
     let (outbound, mut packets) = mpsc::channel(16);
     let mut ctx = ConnectionContext::new(outbound, state);
-    ctx.player = Some(Player::new(user_id, PlayerState::new(user_id, 0)));
-    for (episode_id, chapter_id) in [(90101, 901), (2600101, 26001)] {
-        dispatch_command(&mut ctx, request(CmdId::StartDungeonCmd, StartDungeonRequest {
-            episode_id: Some(episode_id), chapter_id: Some(chapter_id), ..Default::default()
-        }, 6)).await.unwrap();
-        let CommandPacket::Push { cmd_id: CmdId::ServerErrorInfoPushCmd, .. } = packets.try_recv().unwrap()
-            else { panic!("missing error notification") };
-        let CommandPacket::Reply { cmd_id: CmdId::StartDungeonCmd, result_code, .. } = packets.try_recv().unwrap()
-            else { panic!("missing rejected start") };
-        assert_ne!(result_code, 0);
+    ctx.player = Some(Player::new(player_id, PlayerState::new(player_id, 0)));
+    let info = ctx
+        .player()
+        .unwrap()
+        .weekwalk
+        .info(ctx.state.db)
+        .await
+        .unwrap()
+        .info
+        .unwrap();
+    let map = &info.map_info[0];
+    let element_id = map.element_infos[0].element_id.unwrap();
+    let db = ctx.state.db;
+    ctx.player()
+        .unwrap()
+        .weekwalk
+        .dialog(db, map.id.unwrap(), element_id, 0)
+        .await
+        .unwrap();
+    ctx.player_mut()
+        .unwrap()
+        .weekwalk
+        .select_battle(db, map.id.unwrap(), element_id)
+        .await
+        .unwrap();
+    let context = ctx.player().unwrap().weekwalk.selected_battle().unwrap();
+    let fight_id = database::db::game::battle::create_fight_instance(
+        ctx.state.db,
+        database::db::game::battle::NewFightInstance {
+            user_id: player_id,
+            episode_id: 90101,
+            battle_id: context.battle_id,
+            multiplication: 1,
+            entry_cost: "{}",
+            checkpoint: "{}",
+            created_at: 0,
+        },
+    )
+    .await
+    .unwrap();
+    ctx.player_mut()
+        .unwrap()
+        .battle
+        .restore_active(crate::player::battle::ActiveBattle {
+            chapter_id: 901,
+            episode_id: 90101,
+            battle_id: context.battle_id,
+            fight_id: Some(fight_id),
+            runtime: victory_runtime(context.battle_id),
+            weekwalk_context: Some(context),
+            ..Default::default()
+        });
+    assert!(
+        ctx.player()
+            .unwrap()
+            .battle
+            .active_snapshot()
+            .unwrap()
+            .is_victory()
+    );
+
+    let mut data = Vec::new();
+    EndFightRequest {
+        is_abort: Some(false),
     }
-    let finished: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM user_dungeons WHERE user_id = ?")
-        .bind(user_id).fetch_one(ctx.state.db).await.unwrap();
-    assert_eq!(finished, 0);
-    let fights: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM fight_instances WHERE user_id = ?")
-        .bind(user_id).fetch_one(ctx.state.db).await.unwrap();
-    assert_eq!(fights, 0);
+    .encode(&mut data)
+    .unwrap();
+    dispatch_command(
+        &mut ctx,
+        ClientPacket {
+            sequence: 1,
+            cmd_id: CmdId::FightEndFightCmd as i16,
+            up_tag: 54,
+            data,
+        }
+        .encode(),
+    )
+    .await
+    .unwrap();
+    let packet = packets.recv().await.unwrap();
+    let actual = match &packet {
+        CommandPacket::Reply { cmd_id, .. } | CommandPacket::Push { cmd_id, .. } => *cmd_id,
+    };
+    let CommandPacket::Push {
+        cmd_id: CmdId::WeekwalkInfoUpdatePushCmd,
+        body,
+        ..
+    } = packet
+    else {
+        panic!("Weekwalk victory did not project its progression: {actual:?}");
+    };
+    let update = WeekwalkInfoUpdatePush::decode(&*body)
+        .unwrap()
+        .info
+        .unwrap();
+    let updated_map = &update.map_info[0];
+    assert_eq!(updated_map.element_infos.len(), 5);
+    assert!(updated_map.element_infos.iter().any(|element| {
+        element.element_id == Some(element_id)
+            && element.is_finish == Some(false)
+            && element.index == Some(2)
+    }));
+    let CommandPacket::Push {
+        cmd_id: CmdId::UpdateTaskPushCmd,
+        body,
+        ..
+    } = packets.recv().await.unwrap()
+    else {
+        panic!("Weekwalk victory did not update its reward tasks");
+    };
+    let task_update = UpdateTaskPush::decode(&*body).unwrap();
+    let threshold = task_update
+        .task_info
+        .iter()
+        .find(|task| task.id == 73011)
+        .unwrap();
+    assert_eq!(threshold.progress, 2);
+    assert!(threshold.has_finished);
+    assert!(matches!(
+        packets.recv().await,
+        Some(CommandPacket::Push {
+            cmd_id: CmdId::DungeonEndDungeonPushCmd,
+            ..
+        })
+    ));
+    let CommandPacket::Push {
+        cmd_id: CmdId::FightEndFightPushCmd,
+        ..
+    } = packets.recv().await.unwrap()
+    else {
+        panic!("Weekwalk victory did not end its fight");
+    };
+    let CommandPacket::Reply {
+        cmd_id: CmdId::FightEndFightCmd,
+        body,
+        result_code: 0,
+        up_tag: 54,
+        ..
+    } = packets.recv().await.unwrap()
+    else {
+        panic!("Weekwalk victory did not reply");
+    };
+    EndFightReply::decode(&*body).unwrap();
+    assert!(packets.try_recv().is_err());
+    assert!(!ctx.player().unwrap().battle.has_active());
 }
 
 #[tokio::test]
-async fn opening_dialog_starts_first_configured_battle_and_only_victory_advances_it() {
-    use sonettobuf::{BeforeStartWeekwalkBattleRequest, EndFightRequest, Fight, FightEntityInfo, FightGroup,
-        FightTeam, HeroAttribute, StartDungeonReply, WeekwalkDialogRequest, WeekwalkInfoUpdatePush};
-    let data_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join("data/excel2json");
-    config::init(data_dir.to_str().unwrap()).unwrap();
-    let pool = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+async fn weekwalk_group_selection_routes_and_persists() {
+    let data_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .join("data/excel2json");
+    let _ = config::init(data_dir.to_str().unwrap());
+    let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
     database::run_migrations(&pool).await.unwrap();
-    let user_id = 965003_i64;
-    sqlx::query("INSERT INTO users (id, username, created_at, updated_at) VALUES (?, 'weekwalk-first-battle', 0, 0)")
-        .bind(user_id).execute(&pool).await.unwrap();
-    sqlx::query("INSERT INTO user_open_infos (user_id, open_id, is_open) VALUES (?, 36, 1)")
-        .bind(user_id).execute(&pool).await.unwrap();
-    database::db::game::weekwalk::ensure_initial_shallow_map(&pool, user_id).await.unwrap();
-    let hero_model = database::models::game::heros::UserHeroModel::new(user_id, pool.clone());
-    let mut heroes = Vec::new();
-    for hero_id in [3120, 3088, 3126] { heroes.push(hero_model.create_hero(hero_id).await.unwrap()); }
+    let player_id = 922;
+    sqlx::query(
+        "INSERT INTO users (id, username, created_at, updated_at)
+         VALUES (?, 'weekwalk-group', 0, 0)",
+    )
+    .bind(player_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    database::db::starter_data::load_all_starter_data(&pool, player_id)
+        .await
+        .unwrap();
+    let state = Box::leak(Box::new(AppState::new(pool, configs::get())));
+    let (outbound, mut packets) = mpsc::channel(1);
+    let mut ctx = ConnectionContext::new(outbound, state);
+    ctx.player = Some(Player::new(player_id, PlayerState::new(player_id, 0)));
+    let info = ctx
+        .player()
+        .unwrap()
+        .weekwalk
+        .info(ctx.state.db)
+        .await
+        .unwrap()
+        .info
+        .unwrap();
+    let map = &info.map_info[0];
+    let battle_id = map.battle_infos[0].battle_id.unwrap();
+
+    let mut data = Vec::new();
+    ChangeWeekwalkHeroGroupSelectRequest {
+        layer_id: map.id,
+        battle_id: Some(battle_id),
+        select: Some(1),
+    }
+    .encode(&mut data)
+    .unwrap();
+    dispatch_command(
+        &mut ctx,
+        ClientPacket {
+            sequence: 1,
+            cmd_id: CmdId::ChangeWeekwalkHeroGroupSelectCmd as i16,
+            up_tag: 52,
+            data,
+        }
+        .encode(),
+    )
+    .await
+    .unwrap();
+    let CommandPacket::Reply {
+        cmd_id: CmdId::ChangeWeekwalkHeroGroupSelectCmd,
+        body,
+        result_code: 0,
+        up_tag: 52,
+        ..
+    } = packets.recv().await.unwrap()
+    else {
+        panic!("Weekwalk group selection did not reach its handler");
+    };
+    let reply = ChangeWeekwalkHeroGroupSelectReply::decode(&*body).unwrap();
+    assert_eq!(
+        (reply.layer_id, reply.battle_id, reply.select),
+        (map.id, Some(battle_id), Some(1))
+    );
+    let (_, maps) = database::db::game::weekwalk::get_weekwalk_info(ctx.state.db, player_id)
+        .await
+        .unwrap();
+    assert_eq!(maps[0].battle_infos[0].hero_group_select, Some(1));
+    assert!(
+        ctx.player()
+            .unwrap()
+            .weekwalk
+            .change_group_selection(ctx.state.db, map.id.unwrap(), battle_id, i32::MAX)
+            .await
+            .is_err()
+    );
+}
+
+#[tokio::test]
+async fn dungeon_end_victory_advances_weekwalk_without_dungeon_settlement() {
+    let data_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .join("data/excel2json");
+    let _ = config::init(data_dir.to_str().unwrap());
+    let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
+    database::run_migrations(&pool).await.unwrap();
+    let player_id = 921;
+    sqlx::query(
+        "INSERT INTO users (id, username, created_at, updated_at)
+         VALUES (?, 'weekwalk-dungeon-end', 0, 0)",
+    )
+    .bind(player_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let state = Box::leak(Box::new(AppState::new(pool, configs::get())));
+    let (outbound, mut packets) = mpsc::channel(16);
+    let mut ctx = ConnectionContext::new(outbound, state);
+    ctx.player = Some(Player::new(player_id, PlayerState::new(player_id, 0)));
+
+    let info = ctx
+        .player()
+        .unwrap()
+        .weekwalk
+        .info(ctx.state.db)
+        .await
+        .unwrap()
+        .info
+        .unwrap();
+    let map = info.map_info.first().unwrap();
+    let element_id = map.element_infos.first().unwrap().element_id.unwrap();
+    let map_id = map.id.unwrap();
+    let db = ctx.state.db;
+    ctx.player()
+        .unwrap()
+        .weekwalk
+        .dialog(db, map_id, element_id, 0)
+        .await
+        .unwrap();
+    ctx.player_mut()
+        .unwrap()
+        .weekwalk
+        .select_battle(db, map_id, element_id)
+        .await
+        .unwrap();
+    let context = ctx.player().unwrap().weekwalk.selected_battle().unwrap();
+    let fight_id = database::db::game::battle::create_fight_instance(
+        ctx.state.db,
+        database::db::game::battle::NewFightInstance {
+            user_id: player_id,
+            episode_id: 90101,
+            battle_id: context.battle_id,
+            multiplication: 1,
+            entry_cost: "{}",
+            checkpoint: "{}",
+            created_at: 0,
+        },
+    )
+    .await
+    .unwrap();
+    ctx.player_mut()
+        .unwrap()
+        .battle
+        .restore_active(crate::player::battle::ActiveBattle {
+            chapter_id: 901,
+            episode_id: 90101,
+            battle_id: context.battle_id,
+            fight_id: Some(fight_id),
+            runtime: victory_runtime(context.battle_id),
+            weekwalk_context: Some(context),
+            ..Default::default()
+        });
+    assert!(
+        ctx.player()
+            .unwrap()
+            .battle
+            .active_snapshot()
+            .unwrap()
+            .is_victory()
+    );
+
+    let mut data = Vec::new();
+    EndDungeonRequest {
+        is_abort: Some(false),
+        ..Default::default()
+    }
+    .encode(&mut data)
+    .unwrap();
+    dispatch_command(
+        &mut ctx,
+        ClientPacket {
+            sequence: 1,
+            cmd_id: CmdId::DungeonEndDungeonCmd as i16,
+            up_tag: 61,
+            data,
+        }
+        .encode(),
+    )
+    .await
+    .unwrap();
+    let packet = packets.recv().await.unwrap();
+    let actual = match &packet {
+        CommandPacket::Reply { cmd_id, .. } | CommandPacket::Push { cmd_id, .. } => *cmd_id,
+    };
+    let CommandPacket::Push {
+        cmd_id: CmdId::WeekwalkInfoUpdatePushCmd,
+        body,
+        ..
+    } = packet
+    else {
+        panic!("DungeonEnd did not project Weekwalk progression: {actual:?}");
+    };
+    let update = WeekwalkInfoUpdatePush::decode(&*body)
+        .unwrap()
+        .info
+        .unwrap();
+    assert_eq!(update.map_info[0].element_infos.len(), 5);
+    let CommandPacket::Push {
+        cmd_id: CmdId::UpdateTaskPushCmd,
+        ..
+    } = packets.recv().await.unwrap()
+    else {
+        panic!("DungeonEnd did not update Weekwalk reward tasks");
+    };
+    assert!(matches!(
+        packets.recv().await,
+        Some(CommandPacket::Push {
+            cmd_id: CmdId::DungeonEndDungeonPushCmd,
+            ..
+        })
+    ));
+    assert!(matches!(
+        packets.recv().await,
+        Some(CommandPacket::Push {
+            cmd_id: CmdId::FightEndFightPushCmd,
+            ..
+        })
+    ));
+    let CommandPacket::Reply {
+        cmd_id: CmdId::DungeonEndDungeonCmd,
+        body,
+        result_code: 0,
+        up_tag: 61,
+        ..
+    } = packets.recv().await.unwrap()
+    else {
+        panic!("DungeonEnd did not reply");
+    };
+    EndDungeonReply::decode(&*body).unwrap();
+    assert!(packets.try_recv().is_err());
+    assert!(!ctx.player().unwrap().battle.has_active());
+    assert!(
+        database::db::game::battle::load_active_fight(ctx.state.db, player_id)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    let dungeon_rows: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM user_dungeons WHERE user_id = ?")
+            .bind(player_id)
+            .fetch_one(ctx.state.db)
+            .await
+            .unwrap();
+    assert_eq!(dungeon_rows, 0);
+}
+
+#[tokio::test]
+async fn ordinary_zero_battle_episode_stays_battleless() {
+    let data_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .join("data/excel2json");
+    let _ = config::init(data_dir.to_str().unwrap());
+    let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
+    database::run_migrations(&pool).await.unwrap();
+    let player_id = 922;
+    sqlx::query(
+        "INSERT INTO users (id, username, created_at, updated_at)
+         VALUES (?, 'battleless-sentinel', 0, 0)",
+    )
+    .bind(player_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let mut episode = None;
+    for candidate in configs::get().episode.iter().filter(|episode| {
+        episode.r#type != 9
+            && episode.battle_id == 0
+            && episode.first_battle_id == 0
+            && episode.cost.is_empty()
+            && episode.first_bonus == 0
+            && episode.bonus == 0
+            && episode.reward == 0
+    }) {
+        if crate::dungeon::can_start_episode(&pool, player_id, candidate.chapter_id, candidate.id)
+            .await
+            .unwrap()
+        {
+            episode = Some(candidate);
+            break;
+        }
+    }
+    let episode = episode.expect("config must contain an ordinary battleless episode");
     let state = Box::leak(Box::new(AppState::new(pool, configs::get())));
     let (outbound, mut packets) = mpsc::channel(64);
     let mut ctx = ConnectionContext::new(outbound, state);
-    ctx.player = Some(Player::new(user_id, PlayerState::new(user_id, 0)));
+    ctx.player = Some(Player::new(player_id, PlayerState::new(player_id, 0)));
 
-    for (element_id, option) in [(10111, 1), (10112, 0)] {
-        dispatch_command(&mut ctx, request(CmdId::WeekwalkDialogCmd, WeekwalkDialogRequest {
-            element_id: Some(element_id), layer_id: Some(101), option: Some(option),
-        }, 1)).await.unwrap();
-        assert!(matches!(packets.try_recv().unwrap(), CommandPacket::Reply { cmd_id: CmdId::WeekwalkDialogCmd, result_code: 0, .. }));
-        let CommandPacket::Push { cmd_id: CmdId::WeekwalkInfoUpdatePushCmd, body, .. } = packets.try_recv().unwrap()
-            else { panic!("missing updated map after dialog") };
-        let update = WeekwalkInfoUpdatePush::decode(&*body).unwrap().info.unwrap();
-        assert_eq!(update.map_info[0].element_infos[1].element_id, Some(10112));
+    let mut data = Vec::new();
+    StartDungeonRequest {
+        chapter_id: Some(episode.chapter_id),
+        episode_id: Some(episode.id),
+        multiplication: Some(1),
+        ..Default::default()
     }
-    dispatch_command(&mut ctx, request(CmdId::BeforeStartWeekwalkBattleCmd, BeforeStartWeekwalkBattleRequest {
-        element_id: Some(10112), layer_id: Some(101),
-    }, 2)).await.unwrap();
-    assert!(matches!(packets.try_recv().unwrap(), CommandPacket::Reply { cmd_id: CmdId::BeforeStartWeekwalkBattleCmd, result_code: 0, .. }));
+    .encode(&mut data)
+    .unwrap();
+    dispatch_command(
+        &mut ctx,
+        ClientPacket {
+            sequence: 1,
+            cmd_id: CmdId::StartDungeonCmd as i16,
+            up_tag: 71,
+            data,
+        }
+        .encode(),
+    )
+    .await
+    .unwrap();
 
-    let start = StartDungeonRequest { chapter_id: Some(901), episode_id: Some(90101), multiplication: Some(1),
-        fight_group: Some(FightGroup { hero_list: heroes, cloth_id: Some(7), ..Default::default() }), ..Default::default() };
-    for victory in [false, true] {
-        dispatch_command(&mut ctx, request(CmdId::StartDungeonCmd, start.clone(), 3)).await.unwrap();
-        let CommandPacket::Reply { cmd_id: CmdId::StartDungeonCmd, body, result_code: 0, .. } = packets.try_recv().unwrap()
-            else { panic!("first battle did not start") };
-        let start_reply = StartDungeonReply::decode(&*body).unwrap();
-        assert_eq!(start_reply.fight.unwrap().battle_id, Some(800101));
-        assert!(matches!(packets.try_recv().unwrap(), CommandPacket::Push { cmd_id: CmdId::CardInfoPushCmd, .. }));
-        if victory {
-            let mut active = ctx.player().unwrap().battle.active_snapshot().unwrap();
-            let entity = |uid, hp, side| FightEntityInfo { uid: Some(uid), current_hp: Some(hp), team_type: Some(side),
-                attr: Some(HeroAttribute { hp: Some(100), ..Default::default() }), ..Default::default() };
-            active.runtime = ::battle::tooling::unstarted_battle(::battle::catalog::BattleCatalog::new(configs::get()), Fight {
-                episode_id: Some(90101), battle_id: Some(800101), cur_round: Some(1), cur_wave: Some(2),
-                attacker: Some(FightTeam { entitys: vec![entity(10,100,1)], ..Default::default() }),
-                defender: Some(FightTeam { entitys: vec![entity(-1,0,2)], ..Default::default() }), ..Default::default()
-            });
-            assert!(active.is_victory());
-            ctx.player_mut().unwrap().battle.restore_active(active);
+    let mut reply = None;
+    while let Ok(packet) = packets.try_recv() {
+        if let CommandPacket::Reply {
+            cmd_id: CmdId::StartDungeonCmd,
+            body,
+            result_code: 0,
+            up_tag: 71,
+            ..
+        } = packet
+        {
+            reply = Some(StartDungeonReply::decode(&*body).unwrap());
         }
-        dispatch_command(&mut ctx, request(CmdId::FightEndFightCmd, EndFightRequest { is_abort: Some(!victory) }, 4)).await.unwrap();
-        let mut saw_info = false;
-        let mut saw_end = false;
-        let mut saw_reply = false;
-        while let Ok(packet) = packets.try_recv() {
-            match packet {
-                CommandPacket::Push { cmd_id: CmdId::WeekwalkInfoUpdatePushCmd, .. } => saw_info = true,
-                CommandPacket::Push { cmd_id: CmdId::FightEndFightPushCmd, .. } => saw_end = true,
-                CommandPacket::Reply { cmd_id: CmdId::FightEndFightCmd, result_code: 0, .. } => saw_reply = true,
-                _ => {}
-            }
-        }
-        assert!(saw_info && saw_end && saw_reply);
-        let (_, maps) = database::db::game::weekwalk::get_weekwalk_info(ctx.state.db, user_id).await.unwrap();
-        assert_eq!(maps[0].element_infos[1].index, Some(if victory { 2 } else { 1 }));
-        assert_eq!(maps[0].battle_infos[0].star.unwrap() > 0, victory);
     }
+    let reply = reply.expect("battleless start must reply");
+    assert!(reply.fight.is_none());
+    assert!(reply.round.is_none());
+    assert!(!ctx.player().unwrap().battle.has_active());
 }

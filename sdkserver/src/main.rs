@@ -22,9 +22,18 @@ pub struct AppState {
     pub db: SqlitePool,
 }
 
+fn build_http_client() -> anyhow::Result<Client> {
+    if rustls::crypto::CryptoProvider::get_default().is_none() {
+        // Another caller may install the same process-wide provider first.
+        let _ = rustls::crypto::ring::default_provider().install_default();
+    }
+    Ok(Client::builder().build()?)
+}
+
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     init_tracing();
+    let http_client = build_http_client()?;
 
     let cfg = load_config()?;
     init_config(cfg.clone());
@@ -35,9 +44,7 @@ async fn main() -> anyhow::Result<()> {
     .await?;
 
     let state = AppState {
-        sdk: SdkState {
-            http_client: Client::new(),
-        },
+        sdk: SdkState { http_client },
         db,
     };
 
@@ -59,4 +66,15 @@ async fn main() -> anyhow::Result<()> {
         .serve(app.into_make_service())
         .await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    #[tokio::test]
+    async fn no_provider_tls_client_initializes_and_can_be_built_again() {
+        let client = super::build_http_client().expect("ring-backed client must initialize");
+        assert!(rustls::crypto::CryptoProvider::get_default().is_some());
+        client.get("https://127.0.0.1/").build().unwrap();
+        super::build_http_client().expect("provider initialization must be repeatable");
+    }
 }

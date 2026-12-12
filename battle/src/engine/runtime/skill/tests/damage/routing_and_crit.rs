@@ -503,6 +503,7 @@ fn configured_ignore_beat_back_reaches_the_committed_hit() {
     };
     assert!(
         crate::engine::skill::buff_act::riposte::shielded_ally_rule_ops(
+            &managers,
             &pool,
             &subscriber,
             &BattleEvent::Hit(hit),
@@ -514,6 +515,7 @@ fn configured_ignore_beat_back_reaches_the_committed_hit() {
     counterable.ignore_riposte = false;
     assert!(matches!(
         crate::engine::skill::buff_act::riposte::shielded_ally_rule_ops(
+            &managers,
             &pool,
             &subscriber,
             &BattleEvent::Hit(counterable),
@@ -619,7 +621,7 @@ fn row_damage_applies_configured_excess_crit_conversion() {
 #[test]
 fn excess_crit_conversion_keeps_the_fractional_remainder() {
     assert_eq!(
-        super::super::super::plan::split_excess_crit_conversion(66, 750),
+        crate::engine::damage::handler::split_excess_crit_conversion(66, 750),
         (49, 500)
     );
 }

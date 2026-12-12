@@ -1,7 +1,7 @@
 use config::GameDB;
 
 use crate::engine::skill::condition::{
-    buff::BuffConditionMode, extra::ExtraActionConditionMode, lifecycle::LifecycleMode,
+    buff::BuffConditionMode, card, extra::ExtraActionConditionMode, lifecycle::LifecycleMode,
     none::NoneMode, registry,
 };
 
@@ -46,6 +46,8 @@ pub enum ParsedConditionKind {
         count: i32,
     },
     None(NoneMode),
+    SovereignCardCreated,
+    RankAtLeast(i32),
     BuffId {
         mode: BuffConditionMode,
         buff_ids: Vec<i32>,
@@ -54,6 +56,10 @@ pub enum ParsedConditionKind {
         buff_ids: Vec<i32>,
         compare: ConditionCompare,
         threshold: i32,
+    },
+    PerHighestBuffIdCount {
+        buff_id: i32,
+        divisor: i32,
     },
     BuffIdThreshold {
         buff_ids: Vec<i32>,
@@ -79,6 +85,10 @@ pub enum ParsedConditionKind {
     BuffGroup(Vec<i32>),
     PerBuffGroupCount {
         group_id: i32,
+    },
+    PerRedOrBlue {
+        selector: i32,
+        divisor: i32,
     },
     PerBullet {
         divisor: i32,
@@ -123,7 +133,13 @@ pub enum ParsedConditionKind {
         divisor: i32,
         max_count: i32,
     },
+    PerBuffStatusLayerCount {
+        status_ids: Vec<i32>,
+        divisor: i32,
+        max_count: i32,
+    },
     BuffAdded(Vec<i32>),
+    OtherEntityBuffAdded(Vec<i32>),
     BuffTypeAdded(Vec<i32>),
     BuffRemoved(Vec<i32>),
     BuffExpired(Vec<i32>),
@@ -132,6 +148,10 @@ pub enum ParsedConditionKind {
         buff_ids: Vec<i32>,
         threshold: i32,
         scope: BuffAddedScope,
+    },
+    AccBuffTypeAddedCount {
+        type_ids: Vec<i32>,
+        threshold: i32,
     },
     HpPermille {
         compare: ConditionCompare,
@@ -160,6 +180,7 @@ pub enum ParsedConditionKind {
     CurrentCardEnchant {
         enchant_id: i32,
     },
+    CardAnchor(card::AnchorOrder),
     HandSkillPresence(Vec<i32>),
     RoundUsedMinimumRank {
         minimum_rank: i32,
@@ -206,6 +227,14 @@ pub enum ParsedConditionKind {
         compare_code: i32,
         threshold: i32,
     },
+    PlayerLevel {
+        compare: ConditionCompare,
+        threshold: i32,
+    },
+    IndicatorAtLeast {
+        indicator_id: i32,
+        threshold: i32,
+    },
     PowerIncrChange {
         power_id: i32,
         compare_code: i32,
@@ -218,10 +247,6 @@ pub enum ParsedConditionKind {
     PowerConsumed {
         power_id: i32,
         max_count: i32,
-    },
-    AssistBossLostPowerDifference {
-        step: i32,
-        threshold: i32,
     },
     PerConduitCurrentCost {
         threshold: i32,
@@ -248,6 +273,12 @@ pub enum ParsedConditionKind {
         threshold: i32,
     },
     TargetAttacked,
+    HitDamagePercentMoreThan {
+        threshold_permille: i32,
+    },
+    PerHpLostByHit {
+        interval_permille: i32,
+    },
     AllyAttacked,
     ShareDamage,
     Assassinate,
@@ -313,9 +344,11 @@ pub enum ParsedConditionKind {
         group: i32,
         rank: i32,
     },
-    UseExSkill,
-    TargetUseExSkill,
+    UseExSkill {
+        slot: i32,
+    },
     TeammateUseExSkill,
+    ActiveSkillSourceIsTarget,
     ActiveSkillRank {
         compare: ConditionCompare,
         ranks: Vec<i32>,
@@ -372,6 +405,7 @@ pub enum ParsedConditionKind {
         mode: ExtraActionConditionMode,
         kinds: Vec<i32>,
     },
+    InMagicCircle,
     InMagicCircleId(Vec<i32>),
     NotInMagicCircleId(Vec<i32>),
     AddedMagicCircle(Vec<i32>),
@@ -405,6 +439,7 @@ pub enum TargetIdentityMode {
     TargetIsSelf,
     TargetIsAllyNotSelf,
     TargetModelId,
+    ConditionTargetModelId,
     ActiveSkillSourceModelId,
     TargetPosition,
 }
@@ -518,6 +553,21 @@ pub(super) fn hp_less(_: i32, _: &str, raw_args: &[String]) -> Option<ParsedCond
     Some(ParsedConditionKind::HpPermille {
         compare: ConditionCompare::LessThan,
         threshold: first_i32(raw_args)?,
+    })
+}
+
+pub(super) fn hp_less_permille(
+    _: i32,
+    _: &str,
+    raw_args: &[String],
+) -> Option<ParsedConditionKind> {
+    let [raw_threshold] = raw_args else {
+        return None;
+    };
+    let threshold = parse_i32(raw_threshold)?;
+    (0 < threshold && threshold < 1000).then_some(ParsedConditionKind::HpPermille {
+        compare: ConditionCompare::LessThan,
+        threshold,
     })
 }
 

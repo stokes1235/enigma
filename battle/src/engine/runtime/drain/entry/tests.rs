@@ -21,6 +21,31 @@ fn round_transition_conditions_read_the_completed_round() {
 }
 
 #[test]
+fn tower_interval_uses_completed_round_when_evaluating_its_teammate_gate() {
+    crate::test_support::init_config();
+    let fight = sonettobuf::Fight {
+        attacker: Some(sonettobuf::FightTeam {
+            entitys: vec![sonettobuf::FightEntityInfo {
+                uid: Some(10), team_type: Some(1), current_hp: Some(100), ..Default::default()
+            }], ..Default::default()
+        }), ..Default::default()
+    };
+    let pool = crate::engine::skill::target::TargetPool::from_fight(&fight);
+    let mut managers = crate::engine::manager::BattleManagers::seeded(&fight);
+    let conditions = crate::engine::skill::condition::parse_conditions(config::configs::get(), "24102&45102#2#2");
+    let matches = |next_round, managers: &crate::engine::manager::BattleManagers| {
+        let context = context_for_setup_stage(TargetContext { current_round: next_round, ..Default::default() }, SetupStage::RoundTransitionStart);
+        crate::engine::skill::condition::evaluate::conditions_match(&conditions, 10, &[10], Some(managers), &pool, context)
+    };
+    assert!(!matches(2, &managers));
+    assert!(matches(3, &managers));
+    assert!(!matches(4, &managers));
+    assert!(matches(5, &managers));
+    managers.hp.lose(10, 100, 0);
+    assert!(!matches(5, &managers));
+}
+
+#[test]
 fn round_phase_owns_entity_scope_without_changing_registry_scope() {
     assert!(!SetupFrameContainer::Standalone.owns_entity_scope(Some(SetupFrameScope::Entity), 10));
     assert!(SetupFrameContainer::Standalone.owns_entity_scope(Some(SetupFrameScope::Side), 10));

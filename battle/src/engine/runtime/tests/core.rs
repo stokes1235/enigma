@@ -1,33 +1,68 @@
 use super::*;
 
 #[test]
-fn reconnect_snapshot_includes_current_field_and_clears_removed_field() {
-    use crate::engine::manager::field::{FieldCommand, FieldDefinition, FieldOperation, FieldThreshold};
+fn reconnect_restores_blue_handkerchief_field_and_clears_it_on_removal() {
+    use crate::engine::manager::field::{
+        FieldCommand, FieldDefinition, FieldOperation, FieldThreshold,
+    };
     use crate::engine::skill::rule::{CommandOrigin, DefinitionKey, RuleDomain};
     crate::test_support::init_config();
     let mut runtime = runtime(Fight::default());
-    let origin = CommandOrigin { domain: RuleDomain::Behavior, key: DefinitionKey::new(50019, "AddMagicCircle") };
-    let thresholds = vec![
-        FieldThreshold { level: 1, progress: 0, definition: FieldDefinition { field_id: 30001, duration: 3 } },
-        FieldThreshold { level: 2, progress: 50, definition: FieldDefinition { field_id: 30002, duration: 3 } },
-        FieldThreshold { level: 3, progress: 120, definition: FieldDefinition { field_id: 30003, duration: 2 } },
-    ];
-    runtime.managers.execute_field(FieldCommand { origin, team: 1,
-        operation: FieldOperation::DeployIfAbsent { definition: thresholds[0].definition,
-            create_uid: 10, initial_level: 1, thresholds: thresholds.clone() } }).unwrap();
-    runtime.managers.execute_field(FieldCommand { origin, team: 1,
-        operation: FieldOperation::ChangeProgress { delta: 60 } }).unwrap();
-    runtime.managers.execute_field(FieldCommand { origin, team: 1,
-        operation: FieldOperation::ResolveLevel { thresholds } }).unwrap();
+    let origin = CommandOrigin {
+        domain: RuleDomain::Behavior,
+        key: DefinitionKey::new(50019, "AddMagicCircle"),
+    };
+    let definition = FieldDefinition {
+        field_id: 22100003,
+        duration: 3,
+    };
+    let thresholds = vec![FieldThreshold {
+        level: 1,
+        progress: 0,
+        definition,
+    }];
+    runtime
+        .managers
+        .execute_field(FieldCommand {
+            origin,
+            team: 1,
+            operation: FieldOperation::DeployIfAbsent {
+                definition,
+                create_uid: 10,
+                initial_level: 1,
+                thresholds,
+            },
+        })
+        .unwrap();
     let snapshot = runtime.reconnect_state().0.magic_circle.unwrap();
-    assert_eq!(snapshot.magic_circle_id, Some(30002));
-    assert_eq!(snapshot.create_uid, Some(10));
-    assert_eq!(snapshot.round, Some(3));
-    assert_eq!(snapshot.electric_level, Some(2));
-    assert_eq!(snapshot.electric_progress, Some(60));
-    assert_eq!(snapshot.max_electric_progress, Some(120));
-    runtime.managers.execute_field(FieldCommand { origin, team: 1,
-        operation: FieldOperation::Remove }).unwrap();
+    assert_eq!(
+        (
+            snapshot.magic_circle_id,
+            snapshot.create_uid,
+            snapshot.round
+        ),
+        (Some(22100003), Some(10), Some(3))
+    );
+    runtime
+        .managers
+        .execute_field(FieldCommand {
+            origin,
+            team: 1,
+            operation: FieldOperation::ChangeDuration { delta: -1 },
+        })
+        .unwrap();
+    assert_eq!(
+        runtime.reconnect_state().0.magic_circle.unwrap().round,
+        Some(2)
+    );
+    runtime
+        .managers
+        .execute_field(FieldCommand {
+            origin,
+            team: 1,
+            operation: FieldOperation::Remove,
+        })
+        .unwrap();
     assert!(runtime.reconnect_state().0.magic_circle.is_none());
 }
 
@@ -185,6 +220,7 @@ fn refill_and_all_compositions_grant_cloth_power() {
             &power,
             15,
             crate::engine::manager::card::CardChangeKind::Refilled,
+            false,
             1,
         ),
         17
@@ -194,6 +230,7 @@ fn refill_and_all_compositions_grant_cloth_power() {
             &power,
             15,
             crate::engine::manager::card::CardChangeKind::Composed,
+            false,
             1,
         ),
         17
@@ -203,14 +240,15 @@ fn refill_and_all_compositions_grant_cloth_power() {
             &power,
             15,
             crate::engine::manager::card::CardChangeKind::Played,
+            false,
             0,
         ),
-        15
+        19
     );
 }
 
 #[test]
-fn played_cards_grant_cloth_power_only_after_action_completion() {
+fn committed_cards_grant_cloth_power_without_waiting_for_execution() {
     use crate::engine::{
         manager::card::{CardChangeKind, CardChanges, PlayedCard},
         round::state::RoundState,
@@ -227,18 +265,24 @@ fn played_cards_grant_cloth_power_only_after_action_completion() {
         ..Default::default()
     };
     let managers = crate::engine::manager::BattleManagers::seeded(&fight);
-    let played = |card_index| {
+    let played = |card_index, skill_id| {
         RuleOutcome::Card(Box::new(CardChanges {
             origin: None,
             kind: CardChangeKind::Played,
+            visible_after: Vec::new(),
             before: Vec::new(),
             after: Vec::new(),
             added: None,
             played: Some(PlayedCard {
-                card: Default::default(),
+                card: CardInfo {
+                    skill_id: Some(skill_id),
+                    ..Default::default()
+                },
                 caster_uid: 10,
                 card_index,
+                hand_index: None,
                 skill_id: 100,
+                uses_action_point: false,
                 rank_change_pending: false,
                 rewritten: false,
                 target_uid: Some(-1),
@@ -257,6 +301,7 @@ fn played_cards_grant_cloth_power_only_after_action_completion() {
             entity: None,
             hand_limit: None,
             owner_removal: None,
+            sovereign_boost: None,
             ai_invalidations: Vec::new(),
             ai_queue: None,
             team_cards: None,
@@ -272,24 +317,7 @@ fn played_cards_grant_cloth_power_only_after_action_completion() {
         &managers,
         &mut state,
         &DrainResult {
-            outcomes: vec![played(1)],
-            ..Default::default()
-        },
-    );
-    assert_eq!(state.power, 15);
-
-    round::apply_cloth_power(
-        &fight,
-        &managers,
-        &mut state,
-        &DrainResult {
-            outcomes: vec![
-                played(1),
-                RuleOutcome::SkillLifecycle(SkillLifecycle::ActionCompleted(ActionEvent {
-                    card_index: 1,
-                    ..Default::default()
-                })),
-            ],
+            outcomes: vec![played(1, 100)],
             ..Default::default()
         },
     );
@@ -302,30 +330,53 @@ fn played_cards_grant_cloth_power_only_after_action_completion() {
         &mut state,
         &DrainResult {
             outcomes: vec![
+                played(1, 100),
+                played(2, 100),
                 RuleOutcome::SkillLifecycle(SkillLifecycle::ActionCompleted(ActionEvent {
                     card_index: 1,
                     ..Default::default()
                 })),
-                played(1),
             ],
+            ..Default::default()
+        },
+    );
+    assert_eq!(state.power, 23);
+
+    state.power = 15;
+    round::apply_cloth_power(
+        &fight,
+        &managers,
+        &mut state,
+        &DrainResult {
+            outcomes: vec![RuleOutcome::SkillLifecycle(
+                SkillLifecycle::ActionCompleted(ActionEvent {
+                    card_index: 1,
+                    ..Default::default()
+                }),
+            )],
             ..Default::default()
         },
     );
     assert_eq!(state.power, 15);
 
-    // Atonal Sequence gains its configured device-card reward, only on completion.
-    let energy_fight = Fight { attacker: Some(FightTeam { cloth_id: Some(7), ..Default::default() }), ..Default::default() };
-    let mut energy_play = played(2);
-    if let RuleOutcome::Card(changes) = &mut energy_play {
-        changes.played.as_mut().unwrap().card.skill_id = Some(31446011);
-    }
-    state.power = 20;
-    round::apply_cloth_power(&energy_fight, &managers, &mut state, &DrainResult {
-        outcomes: vec![energy_play, RuleOutcome::SkillLifecycle(SkillLifecycle::ActionCompleted(ActionEvent {
-            card_index: 2, ..Default::default()
-        }))], ..Default::default()
-    });
-    assert_eq!(state.power, 25);
+    let device_fight = Fight {
+        attacker: Some(FightTeam {
+            cloth_id: Some(7),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let device_managers = crate::engine::manager::BattleManagers::seeded(&device_fight);
+    round::apply_cloth_power(
+        &device_fight,
+        &device_managers,
+        &mut state,
+        &DrainResult {
+            outcomes: vec![played(1, 100), played(2, 31446011)],
+            ..Default::default()
+        },
+    );
+    assert_eq!(state.power, 20);
 }
 
 #[test]
@@ -453,28 +504,23 @@ fn end_fight_statistics_project_owned_runtime_history() {
     assert_eq!(stats[0].get_buffs, vec![70015]);
 }
 
-
 #[test]
-fn reconnect_snapshot_restores_emitter_buffs_and_both_inspiration_gauges() {
-    use crate::engine::manager::gauge::{GaugeCommand, GaugeOperation};
-    use crate::engine::manager::buff::{BuffCommand, BuffGrantChild};
-    use crate::engine::skill::rule::{CommandOrigin, DefinitionKey, RuleDomain};
-    use crate::engine::mechanic::impromptu::{inspiration_key, team_energy_key};
+fn attack_statistics_include_an_opening_emitter_once() {
+    use crate::engine::manager::emitter;
+
     crate::test_support::init_config();
-    let mut runtime = runtime(Fight { attacker: Some(FightTeam::default()), ..Default::default() });
-    let uid = crate::engine::manager::emitter::UID;
-    let origin = CommandOrigin { domain: RuleDomain::Lifecycle, key: DefinitionKey::new(0, "ReconnectEmitterTest") };
-    runtime.managers.hp.register(&crate::engine::manager::emitter::activation_entity());
-    runtime.managers.execute_buff(BuffCommand::GrantInternalChild(BuffGrantChild {
-        origin, source_uid: 10, target_uid: uid, buff_id: 31410410, amount: None,
-        params: None, act_info: None,
-    })).unwrap();
-    for (key, amount) in [(inspiration_key(uid), 7), (team_energy_key(1), 8)] {
-        runtime.managers.execute_gauge(GaugeCommand::new(origin, key, GaugeOperation::Enable { max: None })).unwrap();
-        runtime.managers.execute_gauge(GaugeCommand::new(origin, key, GaugeOperation::ChangeValue { delta: amount })).unwrap();
-    }
-    let team = runtime.reconnect_state().0.attacker.unwrap();
-    assert_eq!(team.emitter_info.unwrap().energy, Some(7));
-    assert_eq!(team.energy, Some(8));
-    assert!(team.emitter.unwrap().buffs.iter().any(|buff| buff.buff_id == Some(31410410)));
+    let emitter = emitter::activation_entity();
+    let mut runtime = runtime(Fight {
+        attacker: Some(FightTeam {
+            emitter: Some(emitter.clone()),
+            ..Default::default()
+        }),
+        ..Default::default()
+    });
+    let stats = runtime.attack_statistics();
+    assert_eq!(stats.len(), 1);
+    assert_eq!(stats[0].hero_uid, Some(emitter::UID));
+
+    runtime.fight.attacker.as_mut().unwrap().sub_entitys.push(emitter);
+    assert_eq!(runtime.attack_statistics(), stats);
 }

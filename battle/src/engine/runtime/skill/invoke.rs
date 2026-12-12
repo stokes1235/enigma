@@ -177,6 +177,8 @@ pub(super) fn apply_event_context(
             context.runtime_target_uid = hit.target_uid;
             context.hit_source_uid = hit.source_uid;
             context.hit_target_uid = hit.target_uid;
+            context.hit_resolved_damage = hit.resolved_damage;
+            context.hit_hp_loss = hit.amount;
             context.hit_career_restraint = Some(hit.career_restraint);
             context.hit_damage_from = Some(hit.damage_from);
             if hit.share_count > 0 {
@@ -201,6 +203,9 @@ pub(super) fn apply_event_context(
                     };
             }
         }
+        BattleEvent::SovereignCardCreated(change) => {
+            context.runtime_target_uid = change.owner_uid;
+        }
         BattleEvent::EntityDied(death) => context.runtime_target_uid = death.target_uid,
         BattleEvent::EntityEntered { target_uid }
         | BattleEvent::EntityTransformed { target_uid } => context.runtime_target_uid = *target_uid,
@@ -219,6 +224,9 @@ pub(super) fn apply_event_context(
         }
         BattleEvent::ConduitActivated(change) => {
             context.runtime_target_uid = change.source_uid;
+            context.active_skill_source_uid = change.source_uid;
+            context.active_skill_id = change.skill_id;
+            context.active_skill_mode = crate::engine::skill::action::SkillExecutionMode::Device;
         }
         BattleEvent::GaugeChanged(change) => match change.key.kind {
             crate::engine::manager::gauge::GaugeKind::Bloodtithe => {
@@ -262,6 +270,8 @@ pub(super) fn apply_event_context(
         | BattleEvent::RoundStart
         | BattleEvent::ActionQueueCommitted { .. }
         | BattleEvent::PlayerActionsResolved { .. }
+        | BattleEvent::HealResolved(_)
+        | BattleEvent::UltimateMoxiePaid(_)
         | BattleEvent::BuffsSettled(_)
         | BattleEvent::CardChanged(_)
         | BattleEvent::SummonChanged(_)
@@ -269,6 +279,14 @@ pub(super) fn apply_event_context(
         | BattleEvent::Kind(_) => {}
         BattleEvent::SkillEffectStarted(_) | BattleEvent::SkillAction(_) => unreachable!(),
         BattleEvent::AllyAction(action) => {
+            context.action_order = managers
+                .card
+                .played()
+                .iter()
+                .position(|played| {
+                    played.card_index == action.card_index && played.caster_uid == action.source_uid
+                })
+                .map_or(0, |index| index as i32 + 1);
             context.runtime_target_uid = action.target_uid;
             context.active_skill_id = action.skill_id;
             context.active_skill_source_uid = action.source_uid;

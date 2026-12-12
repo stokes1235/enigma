@@ -14,6 +14,7 @@ use crate::engine::{
         },
     },
 };
+use std::sync::Arc;
 
 pub(in crate::engine::runtime) struct SkillExecution {
     pub(super) modifiers: SkillModifiers,
@@ -22,12 +23,14 @@ pub(in crate::engine::runtime) struct SkillExecution {
     pub(super) configured_targets: Option<Vec<i64>>,
     pub(super) additional_damage_targets: Option<Vec<i64>>,
     pub(super) planned_crits: Option<Vec<(i64, bool)>>,
+    pub(super) action_start_managers: Option<Arc<BattleManagers>>,
     pub(super) assassination_marks_at_action_start:
         Option<Vec<crate::engine::skill::buff_act::assassination::TargetMark>>,
     pub(super) assassination_rate_marks_at_action_start: Option<Vec<(i64, i32)>>,
     pub(super) injured_allies: Vec<i64>,
     pub(super) affected_targets: Vec<i64>,
     pub(super) attacked_targets: Vec<i64>,
+    pub(super) enemy_kill_count: i32,
     triggered_buff_features: Vec<BuffFeatureTriggeredEvent>,
     pub(super) buff_additions: Vec<(i32, i32)>,
     pub(super) buff_addition_targets: Vec<(i64, i32, i32)>,
@@ -39,13 +42,16 @@ pub(in crate::engine::runtime) struct SkillExecution {
     pub(super) pending_additional_damage: Vec<HpCommand>,
     pending_after_damage_ops: Vec<RuleOp>,
     pending_after_damage_frame_owner: Option<crate::engine::runtime::record::FrameOwner>,
-    action_cost: Option<crate::engine::manager::ex_point::ExPointCommand>,
+    payment: Option<crate::engine::skill::action::ActionPayment>,
+    pub(super) moxie_spent: i32,
     // The next slot to run when a phase continues after an earlier slot's changes commit.
     pub(super) resume_slot: usize,
     // The next target in a slot whose prior target must settle first.
     pub(super) resume_target: usize,
     // SkillEffectStarted subscribers settle before the skill's immediate slots.
     pub(super) effect_started: bool,
+    // Action healing modifiers are collected once, after start subscribers settle.
+    pub(super) healing_modifiers_collected: bool,
     // Extra-action opening effects settle once after SkillEffectStarted subscribers.
     pub(super) opening_effects_emitted: bool,
     // An exact immediate-settlement rule defeated this action's source.
@@ -53,17 +59,57 @@ pub(in crate::engine::runtime) struct SkillExecution {
 }
 
 impl SkillExecution {
-    pub(in crate::engine::runtime) fn initialize_assist_power_baseline(
-        &mut self, managers: &BattleManagers, source_uid: i64,
+    pub(in crate::engine::runtime) fn prepare_rouge(
+        &mut self,
+        managers: &BattleManagers,
+        pool: &TargetPool,
+        catalog: &SkillEffectCatalog,
+        invocation: &SkillInvocation,
+        determinism: &mut RoundDeterminism,
     ) {
-        if self.context.assist_power_action_owner == 0 {
-            self.context.assist_power_action_owner = source_uid;
-            self.context.assist_power_consumed_before_action = managers.eureka.round_change(
-                source_uid, crate::engine::manager::eureka::PowerType::AssistBoss.id(),
-            ).consumed;
+        if !pool.source_is_attacker(invocation.plan.source_uid) {
+            return;
         }
+        let context = crate::rouge::AttackContext {
+            has_bullet: managers.buff.buff_act_type_count(
+                &[invocation.plan.source_uid],
+                crate::engine::skill::buff_act::registry::BuffActKind::Bullet,
+            ) > 0,
+            rank: managers.catalog().skill_rank(invocation.plan.skill_id),
+            ultimate: catalog.is_big_skill(invocation.plan.skill_id),
+            support: crate::rouge::is_support_card(
+                managers,
+                invocation.plan.source_uid,
+                invocation.plan.skill_id,
+                invocation.card_index,
+            ),
+            extra_action: crate::engine::skill::action::performs_extra_action(
+                invocation.card_index,
+                invocation.mode,
+                invocation
+                    .extra_skill_kind
+                    .or_else(|| {
+                        managers
+                            .entity
+                            .skill_kind(invocation.plan.source_uid, invocation.plan.skill_id)
+                    })
+                    .map_or_else(
+                        || catalog.extra_kind(invocation.plan.skill_id),
+                        |kind| kind.id(),
+                    ),
+            ),
+        };
+        self.modifiers
+            .attack_attributes
+            .extend(crate::rouge::attack_attributes(managers, &context));
+        self.modifiers
+            .attack_attributes
+            .extend(crate::rouge::fowling_piece_bonus(
+                managers,
+                context.extra_action,
+                determinism,
+            ));
     }
-
     pub(in crate::engine::runtime) fn inherit_assassination_marks(&mut self, parent: &Self) {
         self.assassination_marks_at_action_start
             .clone_from(&parent.assassination_marks_at_action_start);
@@ -114,7 +160,8 @@ impl SkillExecution {
         self.resume_slot > 0 || self.resume_target > 0
     }
 
-    pub(in crate::engine::runtime) fn new(context: TargetContext) -> Self {
+    pub(in crate::engine::runtime) fn new(mut context: TargetContext) -> Self {
+        context.action_start_ex_point = None;
         Self {
             modifiers: SkillModifiers::default(),
             context,
@@ -122,11 +169,13 @@ impl SkillExecution {
             configured_targets: None,
             additional_damage_targets: None,
             planned_crits: None,
+            action_start_managers: None,
             assassination_marks_at_action_start: None,
             assassination_rate_marks_at_action_start: None,
             injured_allies: Vec::new(),
             affected_targets: Vec::new(),
             attacked_targets: Vec::new(),
+            enemy_kill_count: 0,
             triggered_buff_features: Vec::new(),
             buff_additions: Vec::new(),
             buff_addition_targets: Vec::new(),
@@ -138,19 +187,22 @@ impl SkillExecution {
             pending_additional_damage: Vec::new(),
             pending_after_damage_ops: Vec::new(),
             pending_after_damage_frame_owner: None,
-            action_cost: None,
+            payment: None,
+            moxie_spent: 0,
             resume_slot: 0,
             resume_target: 0,
             effect_started: false,
+            healing_modifiers_collected: false,
             opening_effects_emitted: false,
             immediate_source_death: false,
         }
     }
 
     pub(in crate::engine::runtime) fn with_modifiers(
-        context: TargetContext,
+        mut context: TargetContext,
         modifiers: SkillModifiers,
     ) -> Self {
+        context.action_start_ex_point = None;
         Self {
             modifiers,
             context,
@@ -158,11 +210,13 @@ impl SkillExecution {
             configured_targets: None,
             additional_damage_targets: None,
             planned_crits: None,
+            action_start_managers: None,
             assassination_marks_at_action_start: None,
             assassination_rate_marks_at_action_start: None,
             injured_allies: Vec::new(),
             affected_targets: Vec::new(),
             attacked_targets: Vec::new(),
+            enemy_kill_count: 0,
             triggered_buff_features: Vec::new(),
             buff_additions: Vec::new(),
             buff_addition_targets: Vec::new(),
@@ -174,29 +228,34 @@ impl SkillExecution {
             pending_additional_damage: Vec::new(),
             pending_after_damage_ops: Vec::new(),
             pending_after_damage_frame_owner: None,
-            action_cost: None,
+            payment: None,
+            moxie_spent: 0,
             resume_slot: 0,
             resume_target: 0,
             effect_started: false,
+            healing_modifiers_collected: false,
             opening_effects_emitted: false,
             immediate_source_death: false,
         }
     }
 
-    pub(in crate::engine::runtime) fn with_action_cost(
+    pub(in crate::engine::runtime) fn with_payment(
         context: TargetContext,
-        cost: Option<crate::engine::manager::ex_point::ExPointCommand>,
+        payment: Option<crate::engine::skill::action::ActionPayment>,
     ) -> Self {
         Self {
-            action_cost: cost,
+            payment,
+            moxie_spent: 0,
             ..Self::new(context)
         }
     }
 
-    pub(super) fn take_action_cost(
-        &mut self,
-    ) -> Option<crate::engine::manager::ex_point::ExPointCommand> {
-        self.action_cost.take()
+    pub(super) fn take_payment(&mut self) -> Option<crate::engine::skill::action::ActionPayment> {
+        self.payment.take()
+    }
+
+    pub(super) fn record_payment(&mut self, payment: &crate::engine::skill::action::ActionPayment) {
+        self.moxie_spent = payment.spent();
     }
 
     pub(in crate::engine::runtime) fn prepare_direct_big(&mut self, additional_moxie: i32) {
@@ -215,6 +274,37 @@ impl SkillExecution {
         self.context.additional_skill_target_count += count.max(0);
     }
 
+    pub(in crate::engine::runtime) fn expand_skill_targets(
+        &mut self,
+        managers: &BattleManagers,
+        pool: &TargetPool,
+        count: i32,
+    ) -> bool {
+        if count <= 0 {
+            return false;
+        }
+        let source_uid = self.context.active_skill_source_uid;
+        let occupied = self
+            .configured_targets
+            .as_ref()
+            .filter(|targets| !targets.is_empty())
+            .map_or_else(
+                || {
+                    managers
+                        .catalog()
+                        .target_count(self.context.logic_target)
+                        .max(1) as usize
+                },
+                Vec::len,
+            )
+            + self.context.additional_skill_target_count.max(0) as usize;
+        if pool.enemies(source_uid, false).len() <= occupied {
+            return false;
+        }
+        self.add_skill_targets(count);
+        true
+    }
+
     pub(super) fn sync_team_injury_count(&mut self, count: i32) {
         self.team_injury_count_round = count.max(0);
         self.context.team_injury_count_round = self.team_injury_count_round;
@@ -226,6 +316,10 @@ impl SkillExecution {
 
     pub(in crate::engine::runtime) fn record_kills(&mut self, count: i32) {
         self.context.action_kill_count += count.max(0);
+    }
+
+    pub(in crate::engine::runtime) fn record_enemy_kills(&mut self, count: i32) {
+        self.enemy_kill_count = self.enemy_kill_count.saturating_add(count.max(0));
     }
 
     pub(in crate::engine::runtime) fn record_immediate_source_death(&mut self) {
@@ -241,7 +335,7 @@ impl SkillExecution {
     }
 
     pub(in crate::engine::runtime) fn record_damage(&mut self, amount: i32) {
-        self.context.action_damage_amount += amount.max(0);
+        self.context.action_damage_amount = self.context.action_damage_amount.saturating_add(amount.max(0));
         self.context.action_dealt_damage = self.context.action_damage_amount > 0;
     }
 
@@ -287,7 +381,8 @@ impl SkillExecution {
             if amount <= 0 {
                 continue;
             }
-            self.buff_addition_targets.push((target_uid, buff_id, amount));
+            self.buff_addition_targets
+                .push((target_uid, buff_id, amount));
             if let Some((_, total)) = self
                 .buff_additions
                 .iter_mut()
@@ -475,7 +570,7 @@ impl LinkedDamagePlan {
                     )
                     .map(|(feature, spec)| Self {
                         feature,
-                        spec,
+                        spec: spec.with_rate(modifier.rate),
                         uses_extra_lane: spec.uses_extra_lane(managers, extra_action),
                     })
                 }),
@@ -526,6 +621,7 @@ impl LinkedDamagePlan {
                         | crate::engine::entity::attr::AttrId::UltimateMightMultiplier
                         | crate::engine::entity::attr::AttrId::IncantationSkillUltMightMultiplier
                         | crate::engine::entity::attr::AttrId::IncantationMightMultiplier
+                        | crate::engine::entity::attr::AttrId::UltimateIncantationMightMultiplier
                 )
             })
             .collect()
@@ -542,6 +638,18 @@ impl LinkedDamagePlan {
             invocation.plan.source_uid,
         )
         .into_iter()
+        // A cast-local AddDamage slot materializes its own temporary buff. Its
+        // configured contribution is already scheduled at the slot's rate.
+        .filter(|(feature, _)| {
+            !execution
+                .modifiers
+                .additional_damage
+                .iter()
+                .any(|modifier| {
+                    modifier.buff_id == feature.buff_id
+                        && feature.source_uid == invocation.plan.source_uid
+                })
+        })
         .filter_map(|(feature, spec)| {
             let uses_extra_lane = spec.uses_extra_lane(managers, extra_action);
             let additional = Self {
@@ -608,11 +716,6 @@ impl LinkedDamagePlan {
     }
 }
 
-pub(super) fn split_excess_crit_conversion(excess_crit: i32, conversion_rate: i32) -> (i32, i32) {
-    let numerator = i64::from(excess_crit) * i64::from(conversion_rate);
-    ((numerator / 1000) as i32, (numerator % 1000) as i32)
-}
-
 pub(super) fn damage_ops(
     invocation: &SkillInvocation,
     managers: &BattleManagers,
@@ -666,21 +769,34 @@ pub(super) fn damage_ops(
         .unwrap_or_default();
     let main_target = targets.first().copied();
     let extra_action = performs_extra_action(invocation, execution);
-    let additional = LinkedDamagePlan::for_execution(source_uid, managers, execution, extra_action)
-        .into_iter()
-        .filter_map(|additional| {
-            crate::engine::skill::buff_act::feature_command_origin(&additional.feature).map(
-                |origin| {
-                    (
-                        additional.feature,
-                        additional.spec,
-                        additional.uses_extra_lane,
-                        origin,
-                    )
-                },
+    let mut additional =
+        LinkedDamagePlan::for_execution(source_uid, managers, execution, extra_action)
+            .into_iter()
+            .filter_map(|additional| {
+                crate::engine::skill::buff_act::feature_command_origin(&additional.feature).map(
+                    |origin| {
+                        (
+                            additional.feature,
+                            additional.spec,
+                            additional.uses_extra_lane,
+                            origin,
+                        )
+                    },
+                )
+            })
+            .collect::<Vec<_>>();
+    if execution.context.extra_skill_kind == 3 {
+        additional.extend(
+            crate::engine::skill::buff_act::foundation_counter::riposte_additional(
+                managers, source_uid,
             )
-        })
-        .collect::<Vec<_>>();
+            .into_iter()
+            .filter_map(|(feature, spec)| {
+                let origin = crate::engine::skill::buff_act::feature_command_origin(&feature)?;
+                Some((feature, spec, true, origin))
+            }),
+        );
+    }
     let active_rate_terms =
         crate::engine::skill::buff_act::life_attack_fix_rate::active_damage_rate_terms(
             source_uid,
@@ -694,10 +810,9 @@ pub(super) fn damage_ops(
             execution.context.damage_target_count_kind,
             crate::engine::entity::attr::AttrId::DmgBonus,
         );
-    let source_damage_type = pool
-        .entity(source_uid)
-        .map(|entity| entity.damage_type)
-        .unwrap_or_default();
+    let source_damage_type = crate::engine::skill::buff_act::emitter_damage_type::source_type(
+        source_uid, pool, managers,
+    );
     let mut damage_commands = Vec::new();
     let mut additional_damage_commands = Vec::new();
     let mut avoided = Vec::new();
@@ -709,9 +824,7 @@ pub(super) fn damage_ops(
                 managers,
                 target_uid,
                 pool.skill_slot(managers, source_uid, skill_id),
-                pool.entity(source_uid)
-                    .map(|entity| entity.damage_type)
-                    .unwrap_or_default(),
+                source_damage_type,
             )
         {
             avoided.push(feature);
@@ -781,24 +894,27 @@ pub(super) fn damage_ops(
         execution.team_injury_count_consumed = execution
             .team_injury_count_consumed
             .or(target_modifiers.consume_team_injury_count_round);
-        let crit_conversion_rate = target_modifiers.excess_crit_conversion_rate
-            + crate::engine::skill::buff_act::crit_rate_alter2::owner_conversion_rate(
-                source_uid,
-                &managers.buff,
-                &managers.hp,
-            )
-            + crate::engine::skill::buff_act::crit_rate_alter_by_other_buff::owner_conversion_rate(
-                source_uid,
-                &managers.buff,
-                &managers.hp,
-            );
+        let crit_conversion_rate = damage::excess_conversion_rate(
+            source_uid,
+            managers,
+            target_modifiers.excess_crit_conversion_rate,
+        );
         let mut attack_attributes = target_modifiers.attack_attributes.clone();
-        // Ultimate-only critical rate must participate in both the roll and excess-crit
-        // conversion; the other ultimate attributes are read by damage resolution.
-        let ultimate_crit = ultimate_critical_rate(source_uid, skill_id, managers, pool);
-        if ultimate_crit != 0 {
-            attack_attributes.push((crate::engine::entity::attr::AttrId::CriticalRate, ultimate_crit));
+        if pool.source_is_attacker(source_uid) {
+            attack_attributes.extend(crate::rouge::target_attack_attributes(
+                managers,
+                source_uid,
+                target_uid,
+                managers.catalog().skill_is_big(skill_id),
+            ));
         }
+        attack_attributes.extend(crate::rouge::target_defense_attributes(
+            managers,
+            pool,
+            source_uid,
+            target_uid,
+            managers.catalog().skill_is_big(skill_id),
+        ));
         if target_count_damage_bonus != 0 {
             attack_attributes.push((
                 crate::engine::entity::attr::AttrId::DmgBonus,
@@ -875,7 +991,7 @@ pub(super) fn damage_ops(
         let excess_crit =
             damage::excess_crit_rate(source_uid, target_uid, pool, managers, &attack_attributes);
         let (converted, critical_multiplier_remainder) =
-            split_excess_crit_conversion(excess_crit, crit_conversion_rate);
+            damage::split_excess_crit_conversion(excess_crit, crit_conversion_rate);
         if crate::engine::diagnostics::enabled(crate::engine::diagnostics::TraceArea::Damage) {
             let crit_chance = damage::crit_chance(source_uid, target_uid, pool, managers)
                 + target_modifiers
@@ -936,7 +1052,6 @@ pub(super) fn damage_ops(
                     source_uid,
                     target_uid,
                     planned_crit_chance(
-                        skill_id,
                         source_uid,
                         target_uid,
                         managers,
@@ -976,7 +1091,7 @@ pub(super) fn damage_ops(
             target_buffs: &managers.buff,
             hp: &managers.hp,
             fields: Some((&managers.field, managers.catalog())),
-            emitter: None,
+            emitter: Some(&managers.emitter),
             team_inspiration: 0,
         };
         let main_origin = CommandOrigin {
@@ -1059,10 +1174,12 @@ pub(super) fn damage_ops(
                     action_owner_uid,
                     additional.credited_source_uid,
                 );
-                let additional_damage_type = pool
-                    .entity(additional.credited_source_uid)
-                    .map(|entity| entity.damage_type)
-                    .unwrap_or_default();
+                let additional_damage_type =
+                    crate::engine::skill::buff_act::emitter_damage_type::source_type(
+                        additional.credited_source_uid,
+                        pool,
+                        managers,
+                    );
                 let incoming_reduction =
                     crate::engine::skill::buff_act::incoming_target_attack_attribute_delta(
                         managers,
@@ -1095,17 +1212,11 @@ pub(super) fn damage_ops(
                         ));
                     }
                 }
-                let linked_crit_conversion_rate = linked_modifiers.excess_crit_conversion_rate
-                    + crate::engine::skill::buff_act::crit_rate_alter2::owner_conversion_rate(
-                        additional.credited_source_uid,
-                        &managers.buff,
-                        &managers.hp,
-                    )
-                    + crate::engine::skill::buff_act::crit_rate_alter_by_other_buff::owner_conversion_rate(
-                        additional.credited_source_uid,
-                        &managers.buff,
-                        &managers.hp,
-                    );
+                let linked_crit_conversion_rate = damage::excess_conversion_rate(
+                    additional.credited_source_uid,
+                    managers,
+                    linked_modifiers.excess_crit_conversion_rate,
+                );
                 let linked_excess_crit = damage::excess_crit_rate(
                     additional.credited_source_uid,
                     target_uid,
@@ -1114,7 +1225,10 @@ pub(super) fn damage_ops(
                     &additional_attributes,
                 );
                 let (linked_converted, linked_critical_multiplier_remainder) =
-                    split_excess_crit_conversion(linked_excess_crit, linked_crit_conversion_rate);
+                    damage::split_excess_crit_conversion(
+                        linked_excess_crit,
+                        linked_crit_conversion_rate,
+                    );
                 if linked_converted != 0 {
                     additional_attributes.push((
                         crate::engine::entity::attr::AttrId::CriticalDmg,
@@ -1151,7 +1265,7 @@ pub(super) fn damage_ops(
                         target_buffs: &managers.buff,
                         hp: &managers.hp,
                         fields: Some((&managers.field, managers.catalog())),
-                        emitter: None,
+                        emitter: Some(&managers.emitter),
                         team_inspiration: 0,
                     },
                     additional.formula,
@@ -1300,7 +1414,6 @@ pub(super) fn plan_crits(
                 source_uid,
                 target_uid,
                 planned_crit_chance(
-                    skill_id,
                     source_uid,
                     target_uid,
                     managers,
@@ -1328,8 +1441,7 @@ pub(super) fn forces_critical(
     )
 }
 
-pub(super) fn planned_crit_chance(
-    skill_id: i32,
+fn planned_crit_chance(
     source_uid: i64,
     target_uid: i64,
     managers: &BattleManagers,
@@ -1347,7 +1459,6 @@ pub(super) fn planned_crit_chance(
         return 1000;
     }
     damage::crit_chance(source_uid, target_uid, pool, managers)
-        + ultimate_critical_rate(source_uid, skill_id, managers, pool)
         + execution
             .modifiers
             .attack_attributes
@@ -1355,26 +1466,4 @@ pub(super) fn planned_crit_chance(
             .filter(|(attr, _)| *attr == crate::engine::entity::attr::AttrId::CriticalRate)
             .map(|(_, delta)| *delta)
             .sum::<i32>()
-}
-
-fn ultimate_critical_rate(
-    source_uid: i64,
-    skill_id: i32,
-    managers: &BattleManagers,
-    pool: &TargetPool,
-) -> i32 {
-    if !pool.catalog().skill_is_big(skill_id) {
-        return 0;
-    }
-    managers.buff.active_features(&managers.hp).iter()
-        .filter(|feature| feature.owner_uid == source_uid)
-        .filter(|feature| matches!(
-            crate::engine::skill::buff_act::feature_kind(feature),
-            Some(crate::engine::skill::buff_act::registry::BuffActKind::UltimateAttr)
-        ))
-        .map(|feature| crate::engine::skill::buff_act::attack_attribute_delta_for_skill(
-            feature, crate::engine::entity::attr::AttrId::CriticalRate,
-            &managers.buff, &managers.hp, true, false,
-        ))
-        .sum()
 }

@@ -14,6 +14,7 @@ flate2.workspace = true
 paste.workspace = true
 rand.workspace = true
 reqwest.workspace = true
+rustls = { version = "0.23.41", default-features = false, features = ["ring", "std"] }
 serde.workspace = true
 serde_json.workspace = true
 sqlx.workspace = true

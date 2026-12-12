@@ -155,6 +155,7 @@ mod tests {
             skill_id: 30006,
             target_uid: 10,
             amount: 10,
+            from_attack: false,
             buff_uid: None,
         };
         for _ in 0..2 {

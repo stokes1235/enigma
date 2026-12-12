@@ -1,6 +1,54 @@
 use super::*;
 
 #[test]
+fn psychube_chance_grants_moxie_only_below_its_configured_threshold() {
+    let fight = Fight {
+        attacker: Some(FightTeam {
+            entitys: vec![FightEntityInfo {
+                uid: Some(10),
+                current_hp: Some(100),
+                ..Default::default()
+            }],
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let managers = BattleManagers::seeded(&fight);
+    let pool = crate::engine::skill::target::TargetPool::from_fight(&fight);
+    let mut determinism = crate::engine::runtime::determinism::RoundDeterminism::default();
+    determinism.enqueue_permille_rolls([239, 240]);
+    let mut modifiers = crate::engine::skill::action::SkillModifiers::default();
+    let mut target = crate::engine::skill::target::TargetContext::default();
+    let behavior = ParsedBehavior::new(60113, "AddExPointByChance", vec![240, 1]);
+    let mut run = || {
+        rule_ops(
+            BehaviorOpContext {
+                source_uid: 10,
+                source_team: 1,
+                target_uid: 10,
+                active_skill_id: 30230111,
+                transfer_count: 1,
+                event: None,
+                managers: &managers,
+                pool: &pool,
+                determinism: &mut determinism,
+                modifiers: &mut modifiers,
+                target: &mut target,
+            },
+            &behavior,
+        )
+        .unwrap()
+    };
+    assert!(matches!(
+        run().as_slice(),
+        [RuleOp::Command(BattleCommand::ExPoint(
+            ExPointCommand::Change(ExPointChange { delta: 1, .. })
+        ))]
+    ));
+    assert!(run().is_empty());
+}
+
+#[test]
 fn recover_power_and_cast_cards_consumes_only_the_casters_incantations() {
     let fight = Fight {
         attacker: Some(FightTeam {

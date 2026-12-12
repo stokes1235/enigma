@@ -1,188 +1,539 @@
-use crate::models::game::weekwalk::*;
+use crate::{
+    db::game::{battle, tasks},
+    models::game::{tasks::UserTask, weekwalk::*},
+};
 use anyhow::Result;
 use sonettobuf;
 use sqlx::SqlitePool;
 
-/// The client's first map tutorial explicitly points to 10111 and then emits
-/// GuideShowElement10112. Implement only this confirmed opening transition and
-/// 10112's configured dialog -> battle transition; other branches need data.
-pub async fn advance_opening_dialog(
-    pool: &SqlitePool, user_id: i64, map_id: i32, element_id: i32, option: i32,
-) -> Result<bool> {
-    if map_id != 101 { return Ok(false); }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WeekwalkEncounterSeed {
+    pub battle_id: i32,
+    pub element_id: i32,
+    pub visible: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WeekwalkMapSeed {
+    pub map_id: i32,
+    pub scene_id: i32,
+    pub layer: i32,
+    pub is_deep: bool,
+    pub buff_id: i32,
+    pub encounters: Vec<WeekwalkEncounterSeed>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WeekwalkBattleSelection {
+    pub map_id: i32,
+    pub element_id: i32,
+    pub battle_id: i32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WeekwalkElementState {
+    pub current_index: i32,
+    pub next_index: i32,
+    pub is_finish: bool,
+    pub next_map: Option<WeekwalkMapSeed>,
+}
+
+pub async fn ensure_cycle(
+    pool: &SqlitePool,
+    user_id: i64,
+    issue_id: i32,
+    start_time: i32,
+    end_time: i32,
+    first_map: &WeekwalkMapSeed,
+) -> Result<()> {
     let mut tx = pool.begin().await?;
-    let matches: Vec<(bool, i32, bool)> = sqlx::query_as(
-        "SELECT is_finish, index_num, visible FROM user_weekwalk_elements WHERE user_id = ? AND map_id = ? AND element_id = ?",
-    ).bind(user_id).bind(map_id).bind(element_id).fetch_all(&mut *tx).await?;
-    let [(finished, index, visible)] = matches.as_slice() else { return Ok(false); };
-    if !visible { return Ok(false); }
-    match (element_id, *finished, *index, option) {
-        (10111, true, 0, 1) => {
-            let next: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM user_weekwalk_elements WHERE user_id = ? AND map_id = 101 AND element_id = 10112")
-                .bind(user_id).fetch_one(&mut *tx).await?;
-            if next != 1 { return Ok(false); }
-        }
-        (10111, false, 0, 1) => {
-            let existing: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM user_weekwalk_elements WHERE user_id = ? AND map_id = 101 AND element_id = 10112")
-                .bind(user_id).fetch_one(&mut *tx).await?;
-            if existing != 0 { return Ok(false); }
-            // The five encounters and their element IDs are explicit in the
-            // matching client's weekwalk_element.json. Never replace old rows.
-            let battles: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM user_weekwalk_battles WHERE user_id = ? AND map_id = 101")
-                .bind(user_id).fetch_one(&mut *tx).await?;
-            if battles != 0 { return Ok(false); }
-            for (battle_id, next_element) in [(800101,10112), (800102,10113), (800103,10115), (800104,10114), (800105,10117)] {
-                sqlx::query("INSERT INTO user_weekwalk_battles (user_id, map_id, battle_id, element_id) VALUES (?, 101, ?, ?)")
-                    .bind(user_id).bind(battle_id).bind(next_element).execute(&mut *tx).await?;
-            }
-            sqlx::query("UPDATE user_weekwalk_elements SET is_finish = TRUE WHERE user_id = ? AND map_id = 101 AND element_id = 10111")
-                .bind(user_id).execute(&mut *tx).await?;
-            sqlx::query("INSERT INTO user_weekwalk_elements (user_id, map_id, element_id, visible) VALUES (?, 101, 10112, TRUE)")
-                .bind(user_id).execute(&mut *tx).await?;
-            sqlx::query("INSERT INTO user_weekwalk_stories (user_id, map_id, story_id) VALUES (?, 101, 101111) ON CONFLICT DO NOTHING")
-                .bind(user_id).execute(&mut *tx).await?;
-        }
-        // The client sends its default option 0 for this dialog. Its next
-        // type/parameter are Battle and 800101, respectively.
-        (10112, false, 0, 0) => {
-            let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM user_weekwalk_battles WHERE user_id = ? AND map_id = 101 AND element_id = 10112 AND battle_id = 800101")
-                .bind(user_id).fetch_one(&mut *tx).await?;
-            if count != 1 { return Ok(false); }
-            sqlx::query("UPDATE user_weekwalk_elements SET index_num = 1 WHERE user_id = ? AND map_id = 101 AND element_id = 10112")
-                .bind(user_id).execute(&mut *tx).await?;
-            sqlx::query("DELETE FROM user_weekwalk_element_history WHERE user_id = ? AND map_id = 101 AND element_id = 10112")
-                .bind(user_id).execute(&mut *tx).await?;
-            sqlx::query("INSERT INTO user_weekwalk_stories (user_id, map_id, story_id) VALUES (?, 101, 101121) ON CONFLICT DO NOTHING")
-                .bind(user_id).execute(&mut *tx).await?;
-        }
-        (10112, false, 1, 0) => {} // repeated request, already awaiting battle
-        _ => return Ok(false),
-    }
-    tx.commit().await?;
-    Ok(true)
-}
-
-pub async fn opening_battle_available(pool: &SqlitePool, user_id: i64, map_id: i32, element_id: i32) -> Result<bool> {
-    if (map_id, element_id) != (101, 10112) { return Ok(false); }
-    let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM user_weekwalk_elements e \
-        JOIN user_weekwalk_battles b ON e.user_id = b.user_id AND e.map_id = b.map_id AND e.element_id = b.element_id \
-        WHERE e.user_id = ? AND e.map_id = 101 AND e.element_id = 10112 AND e.visible = 1 AND e.is_finish = 0 \
-          AND e.index_num = 1 AND b.battle_id = 800101")
-        .bind(user_id).fetch_one(pool).await?;
-    Ok(count == 1)
-}
-
-pub async fn settle_opening_battle(pool: &SqlitePool, user_id: i64, fight_id: i64, battle_id: i32, star: Option<i32>) -> Result<bool> {
-    if battle_id != 800101 || star.is_some_and(|s| !(1..=2).contains(&s)) { return Ok(false); }
-    let mut tx = pool.begin().await?;
-    let matching: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM fight_instances WHERE id = ? AND user_id = ? AND episode_id = 90101 AND battle_id = 800101 AND active = 1")
-        .bind(fight_id).bind(user_id).fetch_one(&mut *tx).await?;
-    let nodes: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM user_weekwalk_elements e JOIN user_weekwalk_battles b \
-        ON e.user_id = b.user_id AND e.map_id = b.map_id AND e.element_id = b.element_id \
-        WHERE e.user_id = ? AND e.map_id = 101 AND e.element_id = 10112 AND e.index_num = 1 \
-          AND e.visible = 1 AND e.is_finish = 0 AND b.battle_id = 800101")
-        .bind(user_id).fetch_one(&mut *tx).await?;
-    if matching != 1 || nodes != 1 { return Ok(false); }
-    if let Some(star) = star {
-        sqlx::query("UPDATE user_weekwalk_battles SET star = ?, max_star = MAX(max_star, ?) WHERE user_id = ? AND map_id = 101 AND battle_id = 800101 AND element_id = 10112")
-            .bind(star).bind(star).bind(user_id).execute(&mut *tx).await?;
-        sqlx::query("UPDATE user_weekwalk_elements SET index_num = 2 WHERE user_id = ? AND map_id = 101 AND element_id = 10112")
-            .bind(user_id).execute(&mut *tx).await?;
-    }
-    crate::db::game::battle::finish_fight_instance_in_transaction(&mut tx, user_id, fight_id).await?;
-    tx.commit().await?;
-    Ok(true)
-}
-
-/// Create only the first, explicitly configured shallow-dream entrance for a
-/// completely new profile. Do not replace any existing or partial progress.
-pub async fn ensure_initial_shallow_map(pool: &SqlitePool, user_id: i64) -> Result<bool> {
-    let mut tx = pool.begin().await?;
-    let inserted = sqlx::query(
-        "INSERT INTO user_weekwalk_info (user_id, max_layer)
-         SELECT ?, 1
-         WHERE EXISTS (SELECT 1 FROM user_open_infos WHERE user_id = ? AND open_id = 36 AND is_open = 1)
-           AND NOT EXISTS (SELECT 1 FROM user_weekwalk_info WHERE user_id = ?)
-           AND NOT EXISTS (SELECT 1 FROM user_weekwalk_maps WHERE user_id = ?)
-           AND NOT EXISTS (SELECT 1 FROM user_weekwalk_elements WHERE user_id = ?)
-           AND NOT EXISTS (SELECT 1 FROM user_weekwalk_battles WHERE user_id = ?)
-           AND NOT EXISTS (SELECT 1 FROM user_weekwalk_heroes WHERE user_id = ?)
-           AND NOT EXISTS (SELECT 1 FROM user_weekwalk_stories WHERE user_id = ?)
-           AND NOT EXISTS (SELECT 1 FROM user_weekwalk_element_history WHERE user_id = ?)
-           AND NOT EXISTS (SELECT 1 FROM user_weekwalk_battle_heroes WHERE user_id = ?)",
-    )
-    .bind(user_id).bind(user_id).bind(user_id).bind(user_id).bind(user_id)
-    .bind(user_id).bind(user_id).bind(user_id).bind(user_id).bind(user_id)
-    .execute(&mut *tx).await?;
-    if inserted.rows_affected() == 0 {
-        tx.commit().await?;
-        return Ok(false);
-    }
-
-    // weekwalk.json: 101 is the first layer, with scene 101. The client's
-    // weekwalk_branch.json identifies 10111 as the shared opening node.
-    sqlx::query("INSERT INTO user_weekwalk_maps (user_id, map_id, scene_id) VALUES (?, 101, 101)")
-        .bind(user_id).execute(&mut *tx).await?;
-    sqlx::query("INSERT INTO user_weekwalk_elements (user_id, map_id, element_id, visible) VALUES (?, 101, 10111, TRUE)")
-        .bind(user_id).execute(&mut *tx).await?;
-    tx.commit().await?;
-    Ok(true)
-}
-
-/// The client sends its dialog position as section#index pairs. Replace the
-/// history atomically, without changing any node, battle or reward state.
-pub async fn save_dialog_history(
-    pool: &SqlitePool, user_id: i64, map_id: i32, element_id: i32, history: &[String],
-) -> Result<bool> {
-    if history.len() > 128 || history.iter().any(|entry| {
-        if entry.len() > 32 { return true; }
-        match entry.split_once('#') {
-            Some((section, index)) => section.is_empty() || index.is_empty()
-                || !section.bytes().all(|b| b.is_ascii_digit())
-                || !index.bytes().all(|b| b.is_ascii_digit()),
-            None => true,
-        }
+    sqlx::query("UPDATE users SET updated_at = updated_at WHERE id = ?")
+        .bind(user_id)
+        .execute(&mut *tx)
+        .await?;
+    let current: Option<(i32, i32)> =
+        sqlx::query_as("SELECT issue_id, end_time FROM user_weekwalk_info WHERE user_id = ?")
+            .bind(user_id)
+            .fetch_optional(&mut *tx)
+            .await?;
+    let has_map: bool =
+        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM user_weekwalk_maps WHERE user_id = ?)")
+            .bind(user_id)
+            .fetch_one(&mut *tx)
+            .await?;
+    if current.is_some_and(|(current_issue, current_end)| {
+        current_issue == issue_id && current_end > start_time && has_map
     }) {
+        let has_first_map: bool = sqlx::query_scalar(
+            "SELECT EXISTS(
+                SELECT 1 FROM user_weekwalk_maps WHERE user_id = ? AND map_id = ?
+             )",
+        )
+        .bind(user_id)
+        .bind(first_map.map_id)
+        .fetch_one(&mut *tx)
+        .await?;
+        if !first_map.is_deep && !has_first_map {
+            insert_map(&mut tx, user_id, first_map).await?;
+        }
+        for &(map_id, opening, closing) in SHALLOW_STORY_GATES {
+            restore_story_gates(&mut tx, user_id, map_id, opening, closing).await?;
+        }
+        tx.commit().await?;
+        return Ok(());
+    }
+
+    for table in [
+        "user_weekwalk_element_history",
+        "user_weekwalk_battle_heroes",
+        "user_weekwalk_elements",
+        "user_weekwalk_battles",
+        "user_weekwalk_heroes",
+        "user_weekwalk_stories",
+        "user_weekwalk_maps",
+        "user_weekwalk_info",
+    ] {
+        sqlx::query(&format!("DELETE FROM {table} WHERE user_id = ?"))
+            .bind(user_id)
+            .execute(&mut *tx)
+            .await?;
+    }
+    sqlx::query(
+        "INSERT INTO user_weekwalk_info (
+            user_id, time, end_time, max_layer, issue_id, is_open_deep, is_pop_deep_rule
+         ) VALUES (?, ?, ?, ?, ?, ?, ?)",
+    )
+    .bind(user_id)
+    .bind(start_time)
+    .bind(end_time)
+    .bind(first_map.layer)
+    .bind(issue_id)
+    .bind(first_map.is_deep)
+    .bind(first_map.is_deep)
+    .execute(&mut *tx)
+    .await?;
+    insert_map(&mut tx, user_id, first_map).await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+/// Open the first deep map without fabricating shallow clears or reward progress.
+pub async fn unlock_deep(
+    pool: &SqlitePool,
+    user_id: i64,
+    first_deep: &WeekwalkMapSeed,
+) -> Result<()> {
+    anyhow::ensure!(first_deep.is_deep, "deep unlock requires a deep map");
+    let mut tx = pool.begin().await?;
+    let updated = sqlx::query(
+        "UPDATE user_weekwalk_info
+         SET max_layer = MAX(max_layer, ?),
+             is_pop_deep_rule = CASE WHEN NOT is_open_deep THEN TRUE ELSE is_pop_deep_rule END,
+             is_open_deep = TRUE
+         WHERE user_id = ?",
+    )
+    .bind(first_deep.layer)
+    .bind(user_id)
+    .execute(&mut *tx)
+    .await?;
+    anyhow::ensure!(updated.rows_affected() == 1, "Weekwalk cycle is not initialized");
+    let exists: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM user_weekwalk_maps WHERE user_id = ? AND map_id = ?)",
+    )
+    .bind(user_id)
+    .bind(first_deep.map_id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if !exists {
+        insert_map(&mut tx, user_id, first_deep).await?;
+    }
+    tx.commit().await?;
+    Ok(())
+}
+
+pub async fn select_battle(
+    pool: &SqlitePool,
+    user_id: i64,
+    map_id: i32,
+    element_id: i32,
+) -> Result<Option<WeekwalkBattleSelection>> {
+    Ok(sqlx::query_as::<_, (i32,)>(
+        "SELECT battle.battle_id
+         FROM user_weekwalk_battles battle
+         JOIN user_weekwalk_maps map
+           ON map.user_id = battle.user_id AND map.map_id = battle.map_id
+         JOIN user_weekwalk_elements element
+           ON element.user_id = battle.user_id
+          AND element.map_id = battle.map_id
+          AND element.element_id = battle.element_id
+         WHERE battle.user_id = ? AND battle.map_id = ? AND battle.element_id = ?
+           AND map.is_finished = 0 AND element.is_finish = FALSE AND element.visible = TRUE",
+    )
+    .bind(user_id)
+    .bind(map_id)
+    .bind(element_id)
+    .fetch_optional(pool)
+    .await?
+    .map(|(battle_id,)| WeekwalkBattleSelection {
+        map_id,
+        element_id,
+        battle_id,
+    }))
+}
+
+pub async fn set_hero_group_selection(
+    pool: &SqlitePool,
+    user_id: i64,
+    map_id: i32,
+    battle_id: i32,
+    selection: i32,
+) -> Result<bool> {
+    Ok(sqlx::query(
+        "UPDATE user_weekwalk_battles SET hero_group_select = ?
+         WHERE user_id = ? AND map_id = ? AND battle_id = ?",
+    )
+    .bind(selection)
+    .bind(user_id)
+    .bind(map_id)
+    .bind(battle_id)
+    .execute(pool)
+    .await?
+    .rows_affected()
+        == 1)
+}
+
+pub async fn complete_battle(
+    pool: &SqlitePool,
+    user_id: i64,
+    selection: WeekwalkBattleSelection,
+    star: i32,
+    fight_id: i64,
+    reveal_element_id: Option<i32>,
+    state: WeekwalkElementState,
+) -> Result<Option<Vec<UserTask>>> {
+    let mut tx = pool.begin().await?;
+    let changed = sqlx::query(
+        "UPDATE user_weekwalk_battles
+         SET star = MAX(star, ?), max_star = MAX(max_star, ?)
+         WHERE user_id = ? AND map_id = ? AND battle_id = ? AND element_id = ?
+           AND EXISTS (
+               SELECT 1 FROM user_weekwalk_maps map
+               WHERE map.user_id = user_weekwalk_battles.user_id
+                 AND map.map_id = user_weekwalk_battles.map_id
+                 AND map.is_finished = 0
+           )
+           AND EXISTS (
+               SELECT 1 FROM user_weekwalk_elements element
+               WHERE element.user_id = user_weekwalk_battles.user_id
+                 AND element.map_id = user_weekwalk_battles.map_id
+                 AND element.element_id = user_weekwalk_battles.element_id
+                 AND element.is_finish = FALSE AND element.visible = TRUE
+                 AND element.index_num = ?
+           )",
+    )
+    .bind(star)
+    .bind(star)
+    .bind(user_id)
+    .bind(selection.map_id)
+    .bind(selection.battle_id)
+    .bind(selection.element_id)
+    .bind(state.current_index)
+    .execute(&mut *tx)
+    .await?
+    .rows_affected();
+    if changed == 0 {
+        tx.rollback().await?;
+        return Ok(None);
+    }
+    sqlx::query(
+        "UPDATE user_weekwalk_elements SET index_num = ?, is_finish = ?
+         WHERE user_id = ? AND map_id = ? AND element_id = ?",
+    )
+    .bind(state.next_index)
+    .bind(state.is_finish)
+    .bind(user_id)
+    .bind(selection.map_id)
+    .bind(selection.element_id)
+    .execute(&mut *tx)
+    .await?;
+
+    if let Some(element_id) = reveal_element_id {
+        sqlx::query(
+            "UPDATE user_weekwalk_elements SET visible = TRUE
+             WHERE user_id = ? AND map_id = ? AND element_id = ?",
+        )
+        .bind(user_id)
+        .bind(selection.map_id)
+        .bind(element_id)
+        .execute(&mut *tx)
+        .await?;
+    }
+    finish_map_if_complete(&mut tx, user_id, selection.map_id, state.next_map).await?;
+    let task_updates = tasks::sync_weekwalk_tasks_in_transaction(&mut tx, user_id).await?;
+    battle::finish_fight_instance_in_transaction(&mut tx, user_id, fight_id).await?;
+    tx.commit().await?;
+    Ok(Some(task_updates))
+}
+
+pub async fn advance_element(
+    pool: &SqlitePool,
+    user_id: i64,
+    map_id: i32,
+    element_id: i32,
+    state: WeekwalkElementState,
+) -> Result<bool> {
+    let mut tx = pool.begin().await?;
+    let changed = sqlx::query(
+        "UPDATE user_weekwalk_elements SET index_num = ?, is_finish = ?
+         WHERE user_id = ? AND map_id = ? AND element_id = ?
+           AND index_num = ? AND is_finish = FALSE AND visible = TRUE",
+    )
+    .bind(state.next_index)
+    .bind(state.is_finish)
+    .bind(user_id)
+    .bind(map_id)
+    .bind(element_id)
+    .bind(state.current_index)
+    .execute(&mut *tx)
+    .await?
+    .rows_affected();
+    if changed == 0 {
+        tx.rollback().await?;
         return Ok(false);
     }
+    if state.is_finish
+        && SHALLOW_STORY_GATES
+            .iter()
+            .any(|&(id, opening, _)| id == map_id && opening == element_id)
+    {
+        set_encounter_visibility(&mut tx, user_id, map_id, true).await?;
+    }
+    finish_map_if_complete(&mut tx, user_id, map_id, state.next_map).await?;
+    tx.commit().await?;
+    Ok(true)
+}
+
+pub async fn replace_element_history(
+    pool: &SqlitePool,
+    user_id: i64,
+    map_id: i32,
+    element_id: i32,
+    history: &[String],
+) -> Result<bool> {
     let mut tx = pool.begin().await?;
-    let count: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM user_weekwalk_elements WHERE user_id = ? AND map_id = ? AND element_id = ?",
-    ).bind(user_id).bind(map_id).bind(element_id).fetch_one(&mut *tx).await?;
-    if count != 1 { return Ok(false); }
-    sqlx::query("DELETE FROM user_weekwalk_element_history WHERE user_id = ? AND map_id = ? AND element_id = ?")
-        .bind(user_id).bind(map_id).bind(element_id).execute(&mut *tx).await?;
+    let exists: bool = sqlx::query_scalar(
+        "SELECT EXISTS(
+            SELECT 1 FROM user_weekwalk_elements
+            WHERE user_id = ? AND map_id = ? AND element_id = ?
+         )",
+    )
+    .bind(user_id)
+    .bind(map_id)
+    .bind(element_id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if !exists {
+        tx.rollback().await?;
+        return Ok(false);
+    }
+    sqlx::query(
+        "DELETE FROM user_weekwalk_element_history
+         WHERE user_id = ? AND map_id = ? AND element_id = ?",
+    )
+    .bind(user_id)
+    .bind(map_id)
+    .bind(element_id)
+    .execute(&mut *tx)
+    .await?;
     for (order, entry) in history.iter().enumerate() {
-        sqlx::query("INSERT INTO user_weekwalk_element_history (user_id, map_id, element_id, history_entry, sort_order) VALUES (?, ?, ?, ?, ?)")
-            .bind(user_id).bind(map_id).bind(element_id).bind(entry).bind(order as i32)
-            .execute(&mut *tx).await?;
+        sqlx::query(
+            "INSERT INTO user_weekwalk_element_history (
+                user_id, map_id, element_id, history_entry, sort_order
+             ) VALUES (?, ?, ?, ?, ?)",
+        )
+        .bind(user_id)
+        .bind(map_id)
+        .bind(element_id)
+        .bind(entry)
+        .bind(i32::try_from(order)?)
+        .execute(&mut *tx)
+        .await?;
     }
     tx.commit().await?;
     Ok(true)
 }
 
-pub async fn set_battle_team(pool: &SqlitePool, user_id: i64, map_id: i32, battle_id: i32, select: i32) -> Result<bool> {
-    if select < 0 { return Ok(false); }
-    let result = sqlx::query("UPDATE user_weekwalk_battles SET hero_group_select = ? WHERE user_id = ? AND map_id = ? AND battle_id = ? \
-        AND 1 = (SELECT COUNT(*) FROM user_weekwalk_battles WHERE user_id = ? AND map_id = ? AND battle_id = ?)")
-        .bind(select).bind(user_id).bind(map_id).bind(battle_id)
-        .bind(user_id).bind(map_id).bind(battle_id).execute(pool).await?;
-    Ok(result.rows_affected() == 1)
-}
-
-pub async fn clear_map_notice(pool: &SqlitePool, user_id: i64, map_id: i32, buff: bool) -> Result<bool> {
-    let statement = if buff {
-        "UPDATE user_weekwalk_maps SET is_show_buff = FALSE WHERE user_id = ? AND map_id = ?"
-    } else {
-        "UPDATE user_weekwalk_maps SET is_show_finished = FALSE WHERE user_id = ? AND map_id = ?"
-    };
-    Ok(sqlx::query(statement).bind(user_id).bind(map_id).execute(pool).await?.rows_affected() == 1)
-}
-
-pub async fn clear_deep_rule_notice(pool: &SqlitePool, user_id: i64) -> Result<()> {
-    sqlx::query("UPDATE user_weekwalk_info SET is_pop_deep_rule = FALSE WHERE user_id = ?")
-        .bind(user_id).execute(pool).await?;
+async fn finish_map_if_complete(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    user_id: i64,
+    map_id: i32,
+    next_map: Option<WeekwalkMapSeed>,
+) -> Result<()> {
+    let complete: bool = sqlx::query_scalar(
+        "SELECT NOT EXISTS(
+            SELECT 1 FROM user_weekwalk_battles battle
+            LEFT JOIN user_weekwalk_elements element
+              ON element.user_id = battle.user_id
+             AND element.map_id = battle.map_id
+             AND element.element_id = battle.element_id
+            WHERE battle.user_id = ? AND battle.map_id = ?
+              AND (battle.star = 0 OR COALESCE(element.is_finish, FALSE) = FALSE)
+         )",
+    )
+    .bind(user_id)
+    .bind(map_id)
+    .fetch_one(&mut **tx)
+    .await?;
+    if complete {
+        if let Some(&(_, _, closing)) = SHALLOW_STORY_GATES.iter().find(|&&(id, _, _)| id == map_id)
+        {
+            let waiting = sqlx::query("UPDATE user_weekwalk_elements SET visible = TRUE WHERE user_id = ? AND map_id = ? AND element_id = ? AND is_finish = FALSE")
+                .bind(user_id).bind(map_id).bind(closing).execute(&mut **tx).await?.rows_affected();
+            if waiting > 0 {
+                return Ok(());
+            }
+        }
+        sqlx::query(
+            "UPDATE user_weekwalk_maps SET is_finish = 1, is_finished = 1
+             WHERE user_id = ? AND map_id = ?",
+        )
+        .bind(user_id)
+        .bind(map_id)
+        .execute(&mut **tx)
+        .await?;
+        if let Some(next_map) = next_map {
+            let has_next_map: bool = sqlx::query_scalar(
+                "SELECT EXISTS(
+                    SELECT 1 FROM user_weekwalk_maps WHERE user_id = ? AND map_id = ?
+                 )",
+            )
+            .bind(user_id)
+            .bind(next_map.map_id)
+            .fetch_one(&mut **tx)
+            .await?;
+            if !has_next_map {
+                insert_map(tx, user_id, &next_map).await?;
+            }
+            sqlx::query(
+                "UPDATE user_weekwalk_info
+                 SET max_layer = MAX(max_layer, ?),
+                     is_open_deep = CASE WHEN ? THEN TRUE ELSE is_open_deep END,
+                     is_pop_deep_rule = CASE WHEN ? THEN TRUE ELSE is_pop_deep_rule END,
+                     is_pop_shallow_settle = CASE WHEN ? THEN TRUE ELSE is_pop_shallow_settle END
+                 WHERE user_id = ?",
+            )
+            .bind(next_map.layer)
+            .bind(next_map.is_deep)
+            .bind(next_map.is_deep)
+            .bind(next_map.is_deep)
+            .bind(user_id)
+            .execute(&mut **tx)
+            .await?;
+        } else {
+            sqlx::query(
+                "UPDATE user_weekwalk_info SET is_pop_deep_settle = TRUE WHERE user_id = ?",
+            )
+            .bind(user_id)
+            .execute(&mut **tx)
+            .await?;
+        }
+    }
     Ok(())
+}
+
+async fn insert_map(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    user_id: i64,
+    map: &WeekwalkMapSeed,
+) -> Result<()> {
+    sqlx::query(
+        "INSERT INTO user_weekwalk_maps (
+            user_id, map_id, scene_id, buff_id, is_show_buff, is_show_finished
+         ) VALUES (?, ?, ?, ?, ?, ?)",
+    )
+    .bind(user_id)
+    .bind(map.map_id)
+    .bind(map.scene_id)
+    .bind(map.buff_id)
+    .bind(map.buff_id == 0)
+    .bind(map.is_deep)
+    .execute(&mut **tx)
+    .await?;
+    for encounter in &map.encounters {
+        sqlx::query(
+            "INSERT INTO user_weekwalk_battles (
+                user_id, map_id, battle_id, star, max_star, hero_group_select, element_id
+             ) VALUES (?, ?, ?, 0, 0, 0, ?)",
+        )
+        .bind(user_id)
+        .bind(map.map_id)
+        .bind(encounter.battle_id)
+        .bind(encounter.element_id)
+        .execute(&mut **tx)
+        .await?;
+        sqlx::query(
+            "INSERT INTO user_weekwalk_elements (
+                user_id, map_id, element_id, is_finish, index_num, visible
+             ) VALUES (?, ?, ?, FALSE, 0, ?)",
+        )
+        .bind(user_id)
+        .bind(map.map_id)
+        .bind(encounter.element_id)
+        .bind(encounter.visible)
+        .execute(&mut **tx)
+        .await?;
+    }
+    if let Some(&(_, opening, closing)) = SHALLOW_STORY_GATES
+        .iter()
+        .find(|&&(id, _, _)| id == map.map_id)
+    {
+        restore_story_gates(tx, user_id, map.map_id, opening, closing).await?;
+    }
+    Ok(())
+}
+
+// Opening and closing dialogue elements from the November 22 shallow-map build.
+const SHALLOW_STORY_GATES: &[(i32, i32, i32)] = &[(204, 20115, 201151), (205, 40111, 40419)];
+
+async fn set_encounter_visibility(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    user_id: i64,
+    map: i32,
+    visible: bool,
+) -> Result<()> {
+    sqlx::query("UPDATE user_weekwalk_elements SET visible = ? WHERE user_id = ? AND map_id = ?
+                 AND element_id IN (SELECT element_id FROM user_weekwalk_battles WHERE user_id = ? AND map_id = ?)")
+        .bind(visible).bind(user_id).bind(map).bind(user_id).bind(map).execute(&mut **tx).await?;
+    Ok(())
+}
+
+async fn restore_story_gates(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    user: i64,
+    map: i32,
+    opening: i32,
+    closing: i32,
+) -> Result<()> {
+    let needed: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM user_weekwalk_maps WHERE user_id=? AND map_id=? AND is_finished=0)
+        AND NOT EXISTS(SELECT 1 FROM user_weekwalk_elements WHERE user_id=? AND map_id=? AND element_id=?)")
+        .bind(user).bind(map).bind(user).bind(map).bind(opening).fetch_one(&mut **tx).await?;
+    if !needed {
+        return Ok(());
+    }
+    let started: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM user_weekwalk_elements WHERE user_id=? AND map_id=? AND index_num>0)
+        OR EXISTS(SELECT 1 FROM user_weekwalk_battles WHERE user_id=? AND map_id=? AND star>0)")
+        .bind(user).bind(map).bind(user).bind(map).fetch_one(&mut **tx).await?;
+    let all_finished: bool = sqlx::query_scalar("SELECT NOT EXISTS(SELECT 1 FROM user_weekwalk_battles b LEFT JOIN user_weekwalk_elements e
+        ON e.user_id=b.user_id AND e.map_id=b.map_id AND e.element_id=b.element_id WHERE b.user_id=? AND b.map_id=? AND (b.star=0 OR COALESCE(e.is_finish,FALSE)=FALSE))")
+        .bind(user).bind(map).fetch_one(&mut **tx).await?;
+    for (element, finished, visible) in [
+        (opening, started, true),
+        (closing, false, started && all_finished),
+    ] {
+        sqlx::query("INSERT OR IGNORE INTO user_weekwalk_elements (user_id,map_id,element_id,is_finish,index_num,visible) VALUES (?,?,?,?,?,?)")
+            .bind(user).bind(map).bind(element).bind(finished).bind(i32::from(finished)).bind(visible).execute(&mut **tx).await?;
+    }
+    set_encounter_visibility(tx, user, map, started).await
 }
 
 pub async fn get_weekwalk_info(
@@ -260,6 +611,20 @@ pub async fn mark_pop_shallow_settle(pool: &SqlitePool, user_id: i64) -> Result<
     .execute(pool)
     .await?;
     Ok(())
+}
+
+pub async fn mark_show_finished(pool: &SqlitePool, user_id: i64, map_id: i32) -> Result<bool> {
+    Ok(sqlx::query(
+        "UPDATE user_weekwalk_maps
+         SET is_show_finished = FALSE
+         WHERE user_id = ? AND map_id = ?",
+    )
+    .bind(user_id)
+    .bind(map_id)
+    .execute(pool)
+    .await?
+    .rows_affected()
+        == 1)
 }
 
 pub async fn mark_pop_deep_settle(pool: &SqlitePool, user_id: i64) -> Result<()> {
@@ -394,213 +759,4 @@ async fn get_map_stories(pool: &SqlitePool, user_id: i64, map_id: i32) -> Result
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use sqlx::sqlite::SqlitePoolOptions;
-
-    async fn isolated_pool() -> SqlitePool {
-        let pool = SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
-        crate::run_migrations(&pool).await.unwrap();
-        for id in 1..=5 {
-            sqlx::query("INSERT INTO users (id, username, created_at, updated_at) VALUES (?, ?, 0, 0)")
-                .bind(id).bind(format!("weekwalk-test-{id}")).execute(&pool).await.unwrap();
-        }
-        pool
-    }
-
-    #[tokio::test]
-    async fn opening_dialog_reveals_configured_first_battle_without_resetting_existing_progress() {
-        let pool = isolated_pool().await;
-        for user in [1, 2] {
-            sqlx::query("INSERT INTO user_open_infos (user_id, open_id, is_open) VALUES (?, 36, 1)")
-                .bind(user).execute(&pool).await.unwrap();
-            ensure_initial_shallow_map(&pool, user).await.unwrap();
-        }
-        assert!(save_dialog_history(&pool, 1, 101, 10111, &["0#9".into()]).await.unwrap());
-        assert!(!advance_opening_dialog(&pool, 1, 101, 10111, 2).await.unwrap());
-        assert!(advance_opening_dialog(&pool, 1, 101, 10111, 1).await.unwrap());
-        assert!(advance_opening_dialog(&pool, 1, 101, 10111, 1).await.unwrap());
-        let (_, maps) = get_weekwalk_info(&pool, 1).await.unwrap();
-        assert_eq!(maps[0].battle_infos.len(), 5);
-        assert_eq!(maps[0].battle_infos[0].battle_id, Some(800101));
-        assert_eq!(maps[0].element_infos[0].is_finish, Some(true));
-        assert_eq!(maps[0].element_infos[1].element_id, Some(10112));
-        assert_eq!(maps[0].element_infos[1].index, Some(0));
-        assert_eq!(maps[0].element_infos[0].historylist, ["0#9"]);
-        assert!(!opening_battle_available(&pool, 1, 101, 10112).await.unwrap());
-        assert!(!advance_opening_dialog(&pool, 2, 101, 10112, 0).await.unwrap());
-        assert!(advance_opening_dialog(&pool, 1, 101, 10112, 0).await.unwrap());
-        assert!(advance_opening_dialog(&pool, 1, 101, 10112, 0).await.unwrap());
-        assert!(opening_battle_available(&pool, 1, 101, 10112).await.unwrap());
-        assert!(!opening_battle_available(&pool, 2, 101, 10112).await.unwrap());
-        assert_eq!(get_weekwalk_info(&pool, 2).await.unwrap().1[0].element_infos.len(), 1);
-    }
-
-    #[tokio::test]
-    async fn opening_battle_only_advances_on_victory_and_cannot_settle_twice() {
-        let pool = isolated_pool().await;
-        sqlx::query("INSERT INTO user_open_infos (user_id, open_id, is_open) VALUES (1, 36, 1)")
-            .execute(&pool).await.unwrap();
-        ensure_initial_shallow_map(&pool, 1).await.unwrap();
-        advance_opening_dialog(&pool, 1, 101, 10111, 1).await.unwrap();
-        advance_opening_dialog(&pool, 1, 101, 10112, 0).await.unwrap();
-        async fn create(pool: &SqlitePool) -> i64 {
-            crate::db::game::battle::create_fight_instance(pool, crate::db::game::battle::NewFightInstance {
-                user_id: 1, episode_id: 90101, battle_id: 800101, multiplication: 1,
-                entry_cost: "{}", checkpoint: "{}", created_at: 0,
-            }).await.unwrap()
-        }
-        let first = create(&pool).await;
-        assert!(!settle_opening_battle(&pool, 2, first, 800101, Some(2)).await.unwrap());
-        assert!(!settle_opening_battle(&pool, 1, first, 800102, Some(2)).await.unwrap());
-        assert!(settle_opening_battle(&pool, 1, first, 800101, None).await.unwrap());
-        assert!(!settle_opening_battle(&pool, 1, first, 800101, Some(2)).await.unwrap());
-        assert!(opening_battle_available(&pool, 1, 101, 10112).await.unwrap());
-        let second = create(&pool).await;
-        assert!(settle_opening_battle(&pool, 1, second, 800101, Some(2)).await.unwrap());
-        let (_, maps) = get_weekwalk_info(&pool, 1).await.unwrap();
-        assert_eq!((maps[0].battle_infos[0].star, maps[0].battle_infos[0].max_star), (Some(2), Some(2)));
-        assert_eq!(maps[0].element_infos[1].index, Some(2));
-        assert!(!opening_battle_available(&pool, 1, 101, 10112).await.unwrap());
-        assert!(!settle_opening_battle(&pool, 1, second, 800101, Some(2)).await.unwrap());
-        let cleared: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM user_dungeons WHERE user_id = 1 AND episode_id = 90101")
-            .fetch_one(&pool).await.unwrap();
-        assert_eq!(cleared, 0, "one fight must not clear the whole mode");
-    }
-
-    #[tokio::test]
-    async fn initial_map_requires_unlock_and_never_overwrites_existing_progress() {
-        let pool = isolated_pool().await;
-        assert!(!ensure_initial_shallow_map(&pool, 1).await.unwrap());
-        for user in 1..=4 {
-            sqlx::query("INSERT INTO user_open_infos (user_id, open_id, is_open) VALUES (?, 36, TRUE)")
-                .bind(user).execute(&pool).await.unwrap();
-        }
-        sqlx::query("INSERT INTO user_weekwalk_info (user_id, max_layer, issue_id) VALUES (2, 7, 4)")
-            .execute(&pool).await.unwrap();
-        sqlx::query("INSERT INTO user_weekwalk_maps (user_id, map_id, scene_id) VALUES (3, 102, 102)")
-            .execute(&pool).await.unwrap();
-        sqlx::query("INSERT INTO user_weekwalk_element_history VALUES (4, 101, 10111, '0#3', 0)")
-            .execute(&pool).await.unwrap();
-        assert!(ensure_initial_shallow_map(&pool, 1).await.unwrap());
-        assert!(!ensure_initial_shallow_map(&pool, 1).await.unwrap());
-        for user in 2..=4 { assert!(!ensure_initial_shallow_map(&pool, user).await.unwrap()); }
-        let (profile, maps) = get_weekwalk_info(&pool, 1).await.unwrap();
-        assert_eq!(profile.max_layer, 1);
-        assert_eq!(maps.len(), 1);
-        assert_eq!((maps[0].id, maps[0].scene_id), (Some(101), Some(101)));
-        assert_eq!(maps[0].element_infos.len(), 1);
-        assert_eq!((maps[0].element_infos[0].element_id, maps[0].element_infos[0].visible), (Some(10111), Some(true)));
-        assert!(maps[0].battle_infos.is_empty(), "do not invent battles before their unlock rules are known");
-        assert_eq!((get_weekwalk_info(&pool, 2).await.unwrap().0.max_layer, get_weekwalk_info(&pool, 2).await.unwrap().0.issue_id), (7, 4));
-        assert_eq!(get_weekwalk_info(&pool, 3).await.unwrap().1[0].id, Some(102));
-    }
-
-    #[tokio::test]
-    async fn dialogue_history_is_saved_atomically_and_player_scoped() {
-        let pool = isolated_pool().await;
-        for user in [1, 2] {
-            sqlx::query("INSERT INTO user_open_infos (user_id, open_id, is_open) VALUES (?, 36, 1)")
-                .bind(user).execute(&pool).await.unwrap();
-            ensure_initial_shallow_map(&pool, user).await.unwrap();
-        }
-        assert!(save_dialog_history(&pool, 1, 101, 10111, &["0#3".into(), "1#7".into()]).await.unwrap());
-        assert!(!save_dialog_history(&pool, 1, 101, 10111, &["bad entry".into()]).await.unwrap());
-        assert!(!save_dialog_history(&pool, 1, 101, 10112, &["0#5".into()]).await.unwrap());
-        let (_, maps) = get_weekwalk_info(&pool, 1).await.unwrap();
-        assert_eq!(maps[0].element_infos[0].historylist, ["0#3", "1#7"]);
-        assert_eq!(maps[0].element_infos[0].is_finish, Some(false));
-        assert!(get_weekwalk_info(&pool, 2).await.unwrap().1[0].element_infos[0].historylist.is_empty());
-        assert!(save_dialog_history(&pool, 1, 101, 10111, &["0#4".into()]).await.unwrap());
-        assert_eq!(get_weekwalk_info(&pool, 1).await.unwrap().1[0].element_infos[0].historylist, ["0#4"]);
-    }
-
-    #[tokio::test]
-    async fn team_selection_and_notices_do_not_modify_other_players_or_ambiguous_battles() {
-        let pool = isolated_pool().await;
-        for user in [1, 2] {
-            sqlx::query("INSERT INTO user_weekwalk_maps (user_id, map_id, scene_id, is_show_buff, is_show_finished) VALUES (?, 101, 101, 1, 1)")
-                .bind(user).execute(&pool).await.unwrap();
-            sqlx::query("INSERT INTO user_weekwalk_battles (user_id, map_id, battle_id) VALUES (?, 101, 800101)")
-                .bind(user).execute(&pool).await.unwrap();
-        }
-        assert!(set_battle_team(&pool, 1, 101, 800101, 3).await.unwrap());
-        assert!(!set_battle_team(&pool, 1, 101, 800101, -1).await.unwrap());
-        assert!(clear_map_notice(&pool, 1, 101, true).await.unwrap());
-        let maps1 = get_weekwalk_info(&pool, 1).await.unwrap().1;
-        let maps2 = get_weekwalk_info(&pool, 2).await.unwrap().1;
-        assert_eq!(maps1[0].battle_infos[0].hero_group_select, Some(3));
-        assert_eq!(maps2[0].battle_infos[0].hero_group_select, Some(0));
-        assert_eq!((maps1[0].is_show_buff, maps1[0].is_show_finished), (Some(false), Some(true)));
-        assert_eq!(maps2[0].is_show_buff, Some(true));
-        sqlx::query("INSERT INTO user_weekwalk_battles (user_id, map_id, battle_id) VALUES (1, 101, 800101)").execute(&pool).await.unwrap();
-        assert!(!set_battle_team(&pool, 1, 101, 800101, 4).await.unwrap());
-        let selected: Vec<i32> = sqlx::query_scalar("SELECT hero_group_select FROM user_weekwalk_battles WHERE user_id = 1 ORDER BY id")
-            .fetch_all(&pool).await.unwrap();
-        assert_eq!(selected, vec![3, 0]);
-    }
-
-    #[tokio::test]
-    async fn shallow_settlement_ack_is_idempotent_and_player_scoped() {
-        let pool = SqlitePoolOptions::new()
-            .max_connections(1)
-            .connect("sqlite::memory:")
-            .await
-            .unwrap();
-        crate::run_migrations(&pool).await.unwrap();
-
-        for (user_id, username) in [(1, "marked"), (2, "other"), (3, "missing")] {
-            sqlx::query(
-                "INSERT INTO users (id, username, created_at, updated_at)
-                 VALUES (?, ?, 0, 0)",
-            )
-            .bind(user_id)
-            .bind(username)
-            .execute(&pool)
-            .await
-            .unwrap();
-        }
-        for user_id in [1, 2] {
-            sqlx::query(
-                "INSERT INTO user_weekwalk_info (user_id, is_pop_shallow_settle)
-                 VALUES (?, TRUE)",
-            )
-            .bind(user_id)
-            .execute(&pool)
-            .await
-            .unwrap();
-        }
-
-        mark_pop_shallow_settle(&pool, 1).await.unwrap();
-        mark_pop_shallow_settle(&pool, 1).await.unwrap();
-        mark_pop_shallow_settle(&pool, 3).await.unwrap();
-
-        assert!(
-            !get_weekwalk_info(&pool, 1)
-                .await
-                .unwrap()
-                .0
-                .is_pop_shallow_settle
-        );
-        assert!(
-            get_weekwalk_info(&pool, 2)
-                .await
-                .unwrap()
-                .0
-                .is_pop_shallow_settle
-        );
-        assert!(
-            !get_weekwalk_info(&pool, 3)
-                .await
-                .unwrap()
-                .0
-                .is_pop_shallow_settle
-        );
-        let missing_rows: i64 =
-            sqlx::query_scalar("SELECT COUNT(*) FROM user_weekwalk_info WHERE user_id = 3")
-                .fetch_one(&pool)
-                .await
-                .unwrap();
-        assert_eq!(missing_rows, 0);
-    }
-}
+mod tests;

@@ -36,13 +36,16 @@ async fn test_context(player_id: i64) -> (ConnectionContext, mpsc::Receiver<Comm
 
 fn empty_settlement() -> dungeon::DungeonSettlement {
     dungeon::DungeonSettlement {
-        kill_count: 0,
+        reward_point: None,
+            fairy_tale_updates: Vec::new(),
+            kill_count: 0,
         hero_ids: Vec::new(),
         rewards: logic::reward::AppliedRewards::default(),
         dungeon_update: sonettobuf::DungeonUpdatePush::default(),
         open_infos: Vec::new(),
         end_dungeon: sonettobuf::EndDungeonPush::default(),
         compose_push: None,
+        tasks: Vec::new(),
     }
 }
 

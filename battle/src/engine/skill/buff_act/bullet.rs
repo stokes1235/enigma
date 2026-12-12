@@ -1,7 +1,53 @@
 use crate::engine::{
     event::payload::{BattleEvent, BuffFeatureTriggeredEvent},
-    skill::{rule::output::RuleOp, subscriber::BuffActSubscriber},
+    manager::buff::{BuffCommand, BuffConsume, BuffSelector, DepletedBuff},
+    skill::{
+        rule::output::{BattleCommand, RuleOp},
+        subscriber::BuffActSubscriber,
+    },
 };
+
+pub(crate) fn is_bullet(
+    managers: &crate::engine::manager::BattleManagers,
+    owner_uid: i64,
+    buff_uid: i64,
+) -> bool {
+    managers
+        .buff
+        .active_features_for_owner(&managers.hp, owner_uid)
+        .iter()
+        .any(|feature| {
+            feature.buff_uid == buff_uid
+                && super::feature_kind(feature) == Some(super::registry::BuffActKind::Bullet)
+        })
+}
+
+/// Lopera's arsenal prevents a triggered bullet's last charge from being
+/// consumed. Explicit conversions or dispels are separate operations.
+pub(crate) fn preserves_last_charge(
+    managers: &crate::engine::manager::BattleManagers,
+    owner_uid: i64,
+    buff_uid: i64,
+) -> bool {
+    if !managers
+        .buff
+        .has_buff_act_kind(owner_uid, super::registry::BuffActKind::LockBulletCountDecr)
+        || !is_bullet(managers, owner_uid, buff_uid)
+    {
+        return false;
+    }
+    managers
+        .buff
+        .snapshot(owner_uid, buff_uid)
+        .is_some_and(|buff| {
+            let count = buff.count.unwrap_or_default();
+            if count > 0 {
+                count <= 1
+            } else {
+                buff.layer.unwrap_or_default() == 1
+            }
+        })
+}
 
 pub fn rule_ops(subscriber: &BuffActSubscriber, event: &BattleEvent) -> Option<Vec<RuleOp>> {
     if !subscriber.owner_alive {
@@ -24,6 +70,61 @@ pub fn rule_ops(subscriber: &BuffActSubscriber, event: &BattleEvent) -> Option<V
         }
         _ => Some(Vec::new()),
     }
+}
+
+/// AddToTarget fires before SkillCast is published. Consume its bullet only
+/// after publishing the Bullet trigger so its last use still drives passives.
+pub fn subscriber_rule_ops(
+    managers: &crate::engine::manager::BattleManagers,
+    pool: &crate::engine::skill::target::TargetPool,
+    subscriber: &BuffActSubscriber,
+    event: &BattleEvent,
+) -> Option<Vec<RuleOp>> {
+    let mut ops = rule_ops(subscriber, event)?;
+    let BattleEvent::SkillAction(action) = event else {
+        return Some(ops);
+    };
+    if ops.is_empty()
+        || !managers.catalog().buff_has_effect_count(subscriber.buff_id)
+        || preserves_last_charge(managers, subscriber.owner_uid, subscriber.buff_uid)
+    {
+        return Some(ops);
+    }
+    let features = managers
+        .buff
+        .active_features_for_owner(&managers.hp, subscriber.owner_uid);
+    let carrier_features = features
+        .iter()
+        .filter(|feature| feature.buff_uid == subscriber.buff_uid)
+        .collect::<Vec<_>>();
+    // Other bullet definitions can have additional independently timed effects;
+    // do not consume their carrier ahead of those effects.
+    let simple_add_to_target = carrier_features
+        .iter()
+        .any(|feature| feature.act_id() == Some(503))
+        && carrier_features
+            .iter()
+            .all(|feature| matches!(feature.act_id(), Some(503 | 827)));
+    let targets = if action.target_uids.is_empty() {
+        std::slice::from_ref(&action.target_uid)
+    } else {
+        action.target_uids.as_slice()
+    };
+    let has_enemy_target = targets.iter().any(|uid| {
+        *uid != 0 && pool.source_is_attacker(*uid) != pool.source_is_attacker(subscriber.owner_uid)
+    });
+    if simple_add_to_target && has_enemy_target {
+        ops.push(RuleOp::Command(BattleCommand::Buff(BuffCommand::Consume(
+            BuffConsume {
+                origin: super::command_origin(subscriber)?,
+                target_uid: subscriber.owner_uid,
+                selector: BuffSelector::Uid(subscriber.buff_uid),
+                amount: 1,
+                depleted: DepletedBuff::Remove,
+            },
+        ))));
+    }
+    Some(ops)
 }
 
 #[cfg(test)]
@@ -63,8 +164,8 @@ mod tests {
             super::super::registry::RuntimeFrameSource::Applier
         );
         let event = BattleEvent::SkillAction(crate::engine::skill::action::SkillActionEvent {
-            card_index: 0,
             source_uid: 10,
+            card_index: 0,
             target_uid: -1,
             skill_id: 100,
             is_attack: true,

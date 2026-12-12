@@ -2,9 +2,9 @@ use crate::error::{AppError, ClientErrorAction, CmdError};
 use crate::handlers::{
     activity, arcade, bgm, bp, charge, chat, collection, command_post, common, critter, dice_hero,
     dungeon, equipment, exploration, fairyland, friends, guide, hero, hero_group, hero_invitation,
-    inventory, investigate, mail, manufacture, misc, odyssey, party, player_card, player_info,
-    player_misc, property, red_dot, room, rouge, sign_in, stat, store, story, summon, survival,
-    system, talent, tasks, teaching, tower, tower_compose, trade, turnback, udimo, user,
+    inventory, investigate, mail, manufacture, milestone, misc, odyssey, party, player_card,
+    player_info, player_misc, property, red_dot, room, rouge, sign_in, stat, store, story, summon,
+    survival, system, talent, tasks, teaching, tower, tower_compose, trade, turnback, udimo, user,
 };
 use crate::net::context::ConnectionContext;
 use crate::net::packet::ClientPacket;
@@ -18,15 +18,19 @@ macro_rules! dispatch {
     }) => {
         match $cmd_id {
             $(
-                $variant => $handler($ctx, $packet).await,
+                $variant => Box::pin($handler($ctx, $packet)).await,
             )*
             v => Err(AppError::Cmd(CmdError::UnhandledCmd(v))),
         }
     };
 }
 
+#[cfg(test)]
 pub async fn dispatch_command(ctx: &mut ConnectionContext, req: Vec<u8>) -> Result<(), AppError> {
-    let req = ClientPacket::decode(&req)?;
+    dispatch_packet(ctx, ClientPacket::decode(&req)?).await
+}
+
+pub async fn dispatch_packet(ctx: &mut ConnectionContext, req: ClientPacket) -> Result<(), AppError> {
     let cmd_id = match TryInto::<CmdId>::try_into(req.cmd_id as i32) {
         Ok(cmd_id) => cmd_id,
         Err(_) => {
@@ -37,15 +41,6 @@ pub async fn dispatch_command(ctx: &mut ConnectionContext, req: Vec<u8>) -> Resu
     };
 
     tracing::info!("Received Cmd: {:?}", cmd_id);
-    // Opt-in diagnostic for identifying the client's artificial-somnambulism flow.
-    // Record metadata only: request payloads may contain account or team data.
-    if std::env::var_os("ENIGMA_TRACE_WEEKWALK").is_some() {
-        let name = format!("{cmd_id:?}");
-        if name.contains("Weekwalk") || matches!(cmd_id, CmdId::StartDungeonCmd | CmdId::FightEndFightCmd) {
-            tracing::info!(target: "weekwalk_trace", command = %name, command_id = req.cmd_id,
-                body_bytes = req.data.len(), sequence = req.sequence, "weekwalk request metadata");
-        }
-    }
     let up_tag = req.up_tag;
 
     if cmd_id == CmdId::GetAct233BpInfoCmd {
@@ -61,34 +56,43 @@ pub async fn dispatch_command(ctx: &mut ConnectionContext, req: Vec<u8>) -> Resu
         };
     }
 
-    let result = Box::pin(dispatch_registered_command(ctx, cmd_id, req)).await;
+    let result = dispatch_registered_command(ctx, cmd_id, req).await;
 
-    if std::env::var_os("ENIGMA_TRACE_WEEKWALK").is_some()
-        && (format!("{cmd_id:?}").contains("Weekwalk")
-            || matches!(cmd_id, CmdId::MarkPopShallowSettleCmd | CmdId::MarkPopDeepSettleCmd))
-    {
-        match &result {
-            Ok(()) => tracing::info!(target: "weekwalk_trace", command = ?cmd_id,
-                status = "handler_completed", "weekwalk request result"),
-            Err(error) => tracing::warn!(target: "weekwalk_trace", command = ?cmd_id,
-                status = "handler_error", unhandled = matches!(error, AppError::Cmd(CmdError::UnhandledCmd(_))),
-                result_code = match error.client_action() {
-                    ClientErrorAction::Reply(code) | ClientErrorAction::Reconnect(code) => code.id(),
-                }, "weekwalk request result"),
-        }
-    }
     match result {
         Ok(()) => Ok(()),
         Err(error) => handle_command_error(ctx, cmd_id, up_tag, error).await,
     }
 }
 
-async fn dispatch_registered_command(
-    ctx: &mut ConnectionContext,
-    cmd_id: CmdId,
-    req: ClientPacket,
-) -> Result<(), AppError> {
-    dispatch!(cmd_id, ctx, req, {
+// Split the generated command dispatch into smaller futures so that adding
+// handlers does not make every request reserve an oversized polling stack.
+macro_rules! define_dispatch_groups {
+    ($( $group:ident => { $( $variant:path => $handler:path, )* } )*) => {
+        async fn dispatch_registered_command(
+            ctx: &mut ConnectionContext,
+            cmd_id: CmdId,
+            req: ClientPacket,
+        ) -> Result<(), AppError> {
+            match cmd_id {
+                $( $( $variant )|* => Box::pin($group(ctx, cmd_id, req)).await, )*
+                other => Err(AppError::Cmd(CmdError::UnhandledCmd(other))),
+            }
+        }
+
+        $(
+            async fn $group(
+                ctx: &mut ConnectionContext,
+                cmd_id: CmdId,
+                req: ClientPacket,
+            ) -> Result<(), AppError> {
+                dispatch!(cmd_id, ctx, req, { $( $variant => $handler, )* })
+            }
+        )*
+    };
+}
+
+define_dispatch_groups! {
+    dispatch_group_1 => {
         CmdId::LoginCmd => system::on_login,
         CmdId::ReconnectCmd => system::on_reconnect,
         CmdId::RenameCmd => system::on_rename,
@@ -134,6 +138,7 @@ async fn dispatch_registered_command(
         CmdId::GetHeroGroupSnapshotListCmd => hero_group::on_get_hero_group_snapshot_list,
         CmdId::SetHeroGroupEquipCmd => hero_group::on_set_hero_group_equip,
         CmdId::SetHeroGroupSnapshotCmd => hero_group::on_set_hero_group_snapshot,
+        CmdId::SetHeroGroupSnapshotBatchCmd => hero_group::on_set_hero_group_snapshot_batch,
         CmdId::ChangeHeroGroupSelectCmd => hero_group::on_change_hero_group_select,
         CmdId::CheckHeroGroupNameCmd => hero_group::on_check_hero_group_name,
         CmdId::UpdateHeroGroupNameCmd => hero_group::on_update_hero_group_name,
@@ -160,6 +165,8 @@ async fn dispatch_registered_command(
         CmdId::SetPlayerCardThemeCmd => player_card::on_set_player_card_theme,
         CmdId::SetPlayerCardCritterCmd => player_card::on_set_player_card_critter,
         CmdId::SetPlayerCardShowAchievementCmd => player_card::on_set_player_card_show_achievement,
+    }
+    dispatch_group_2 => {
         CmdId::SetPlayerCardBadgeCmd => player_card::on_set_player_card_badge,
         CmdId::GetCurrencyListCmd => inventory::on_get_currency_list,
         CmdId::ExchangeSameCurrencyCmd => inventory::on_exchange_same_currency,
@@ -216,6 +223,8 @@ async fn dispatch_registered_command(
         CmdId::LogoutCmd => user::on_logout,
         CmdId::DebugLogoutCmd => user::on_debug_logout,
         CmdId::GetAllMailsCmd => mail::on_get_all_mails,
+        CmdId::GetMilestoneInfoCmd => milestone::on_get_info,
+        CmdId::GetMilestoneBonusCmd => milestone::on_get_bonus,
         CmdId::ReadMailCmd => mail::on_read_mail,
         CmdId::ReadMailBatchCmd => mail::on_read_mail_batch,
         CmdId::MailLockCmd => mail::on_mail_lock,
@@ -230,10 +239,14 @@ async fn dispatch_registered_command(
         CmdId::SignInHistoryCmd => sign_in::on_sign_in_history,
         CmdId::SignInAddupCmd => sign_in::on_sign_in_addup,
         CmdId::SignInTotalRewardCmd => sign_in::on_sign_in_total_reward,
+    }
+    dispatch_group_3 => {
         CmdId::SignInTotalRewardAllCmd => sign_in::on_sign_in_total_reward_all,
         CmdId::GetRedDotInfosCmd => red_dot::on_get_red_dot_infos,
         CmdId::ShowRedDotCmd => red_dot::on_show_red_dot,
         CmdId::PartyServerListCmd => party::on_party_server_list,
+        CmdId::TriggerPartyResultCmd => party::on_trigger_result,
+        CmdId::GetPartyOutSideInfoCmd => party::on_get_outside_info,
         CmdId::GetActivityInfosCmd => activity::on_get_activity_infos,
         CmdId::GetActivityInfosWithParamCmd => activity::on_get_activity_infos_with_param,
         CmdId::ActivityNewStageReadCmd => activity::on_activity_new_stage_read,
@@ -243,6 +256,7 @@ async fn dispatch_registered_command(
         CmdId::Act1001GetInfoCmd => activity::on_act1001_get_info,
         CmdId::Get101InfosCmd => activity::on_get_101_infos,
         CmdId::Get106InfosCmd => activity::on_get_106_infos,
+        CmdId::Get107GoodsInfoCmd => activity::on_get_goods_info,
         CmdId::Get108InfosCmd => activity::on_get_108_infos,
         CmdId::GetAct109InfoCmd => activity::on_get_act109_info,
         CmdId::Get111InfosCmd => activity::on_get_111_infos,
@@ -267,6 +281,7 @@ async fn dispatch_registered_command(
         CmdId::GetAct186InfoCmd => activity::on_get_act186_info,
         CmdId::GetAct186SpBonusInfoCmd => activity::on_get_act186_sp_bonus_info,
         CmdId::AcceptAct186SpBonusCmd => activity::on_accept_act186_sp_bonus,
+        CmdId::FinishAllAct186TaskCmd => activity::on_finish_all_act186_tasks,
         CmdId::GetAct189InfoCmd => activity::on_get_act189_info,
         CmdId::GetAct189OnceBonusCmd => activity::on_get_act189_once_bonus,
         CmdId::Get199InfoCmd => activity::on_get_199_info,
@@ -281,6 +296,9 @@ async fn dispatch_registered_command(
         CmdId::GetAct124InfosCmd => activity::on_get_act124_infos,
         CmdId::Get126InfosCmd => activity::on_get_126_infos,
         CmdId::Get128InfosCmd => activity::on_get_128_infos,
+        CmdId::Act128ChangeActModeCmd => activity::on_act128_change_act_mode,
+        CmdId::SetAct128TeamCmd => activity::on_set_act128_team,
+        CmdId::ResetAct128TeamCmd => activity::on_reset_act128_team,
         CmdId::GetGalleryInfosCmd => activity::on_get_gallery_infos,
         CmdId::Act128GetExpCmd => activity::on_act128_get_exp,
         CmdId::Act128GetTotalRewardsCmd => activity::on_act128_get_total_rewards,
@@ -295,6 +313,8 @@ async fn dispatch_registered_command(
         CmdId::Act136SelectCmd => activity::on_act136_select,
         CmdId::Get139InfosCmd => activity::on_get_139_infos,
         CmdId::Get140InfosCmd => activity::on_get_140_infos,
+    }
+    dispatch_group_4 => {
         CmdId::GetAct142InfoCmd => activity::on_get_act142_info,
         CmdId::Get144InfosCmd => activity::on_get_144_infos,
         CmdId::Get145InfosCmd => activity::on_get_145_infos,
@@ -367,8 +387,11 @@ async fn dispatch_registered_command(
         CmdId::GetAct216OnceBonusCmd => activity::on_get_act216_once_bonus,
         CmdId::Get218InfoCmd => activity::on_get_218_info,
         CmdId::Act218FinishGameCmd => activity::on_act218_finish_game,
+    }
+    dispatch_group_5 => {
         CmdId::Act218AcceptRewardCmd => activity::on_act218_accept_reward,
         CmdId::GetAct220InfoCmd => activity::on_get_act220_info,
+        CmdId::Act220FinishEpisodeCmd => activity::on_finish_act220_episode,
         CmdId::Get221InfoCmd => activity::on_get_221_info,
         CmdId::Act221SummonCmd => activity::on_act221_summon,
         CmdId::Act221SelectCmd => activity::on_act221_select,
@@ -384,12 +407,18 @@ async fn dispatch_registered_command(
         CmdId::GetAct229InfoCmd => activity::on_get_act229_info,
         CmdId::StartAct229BattleCmd => activity::on_start_act229_battle,
         CmdId::Act229ResetStageCmd => activity::on_reset_act229_stage,
+        CmdId::Act229ModifySkillCmd => activity::on_modify_act229_skill,
+        CmdId::Act229ModifyStageSubIdCmd => activity::on_modify_act229_stage_sub_id,
         CmdId::GetAct231InfoCmd => activity::on_get_act231_info,
         CmdId::GetAct235InfoCmd => activity::on_get_act235_info,
         CmdId::GetAct236InfoCmd => activity::on_get_act236_info,
         CmdId::Act236GetAutoGainRewardCmd => activity::on_act236_get_auto_gain_reward,
         CmdId::GetAct239InfoCmd => activity::on_get_act239_info,
         CmdId::Act239BonusCmd => activity::on_act239_bonus,
+        CmdId::GetAct243InfoCmd => activity::on_get_act243_info,
+        CmdId::Act243UpgradeGiftCmd => activity::on_act243_upgrade_gift,
+        CmdId::Act243ReportEpisodeCmd => activity::on_act243_report_episode,
+        CmdId::Act243UnlockRacerCmd => activity::on_act243_unlock_racer,
         CmdId::Act240GetInfoCmd => activity::on_act240_get_info,
         CmdId::GetCommandPostInfoCmd => command_post::on_get_command_post_info,
         CmdId::CommandPostCharacterReadCmd => command_post::on_command_post_character_read,
@@ -432,8 +461,8 @@ async fn dispatch_registered_command(
         CmdId::GetChargePushInfoCmd => charge::on_get_charge_push_info,
         CmdId::ReadChargeNewCmd => charge::on_read_charge_new,
         CmdId::GetStoreInfosCmd => store::on_get_store_infos,
-        CmdId::Get107GoodsInfoCmd => store::on_get_107_goods_info,
-        CmdId::Buy107GoodsCmd => store::on_buy_107_goods,
+    }
+    dispatch_group_6 => {
         CmdId::BuyGoodsCmd => store::on_buy_goods,
         CmdId::NewOrderCmd => store::on_new_order,
         CmdId::ReadStoreNewCmd => store::on_read_store_new,
@@ -459,17 +488,35 @@ async fn dispatch_registered_command(
         CmdId::GainInviteRewardCmd => hero_invitation::on_gain_reward,
         CmdId::GainFinalInviteRewardCmd => hero_invitation::on_gain_final_reward,
         CmdId::GetHeroStoryCmd => story::on_get_hero_story,
+        CmdId::UnlocHeroStoryCmd => story::on_unlock_hero_story,
         CmdId::GetNecrologistStoryCmd => story::on_get_necrologist_story,
+        CmdId::HeroStoryPlotFinishCmd => story::on_finish_hero_story_plot,
         CmdId::UpdateNecrologistStoryCmd => story::on_update_necrologist_story,
         CmdId::FinishNecrologistStoryModeCmd => story::on_finish_necrologist_story_mode,
         CmdId::GetExploreSimpleInfoCmd => exploration::on_get_explore_simple_info,
         CmdId::ChangeMapCmd => exploration::on_change_map,
         CmdId::GetExploreInfoCmd => exploration::on_get_explore_info,
-        CmdId::ExploreMoveCmd => exploration::on_explore_move,
-        CmdId::ExploreInteractCmd => exploration::on_explore_interact,
-        CmdId::ExploreUseItemCmd => exploration::on_explore_use_item,
-        CmdId::ExploreItemInteractCmd => exploration::on_explore_item_interact,
-        CmdId::ResetExploreCmd => exploration::on_reset_explore,
+        CmdId::ExploreMoveCmd => exploration::on_move,
+        CmdId::ExploreInteractCmd => exploration::on_interact,
+        CmdId::ExploreUseItemCmd => exploration::on_use_item,
+        CmdId::ResetExploreCmd => exploration::on_reset,
+        CmdId::GetWeekwalkInfoCmd => exploration::on_get_weekwalk_info,
+        CmdId::BeforeStartWeekwalkBattleCmd => exploration::on_before_start_weekwalk_battle,
+        CmdId::ChangeWeekwalkHeroGroupSelectCmd => exploration::on_change_weekwalk_hero_group_select,
+        CmdId::WeekwalkDialogCmd => exploration::on_weekwalk_dialog,
+        CmdId::WeekwalkDialogHistoryCmd => exploration::on_weekwalk_dialog_history,
+        CmdId::MarkPopShallowSettleCmd => exploration::on_mark_pop_shallow_settle,
+        CmdId::MarkPopDeepSettleCmd => exploration::on_mark_pop_deep_settle,
+        CmdId::MarkShowFinishedCmd => exploration::on_mark_show_finished,
+        CmdId::WeekwalkVer2GetInfoCmd => exploration::on_weekwalk_ver2_get_info,
+        CmdId::WeekwalkVer2MarkPopRuleCmd => exploration::on_weekwalk_ver2_mark_pop_rule,
+        CmdId::WeekwalkVer2MarkPreSettleCmd => exploration::on_weekwalk_ver2_mark_pre_settle,
+        CmdId::WeekwalkVer2ResetLayerCmd => exploration::on_weekwalk_ver2_reset_layer,
+        CmdId::WeekwalkVer2GetSettleInfoCmd => exploration::on_weekwalk_ver2_get_settle_info,
+        CmdId::WeekwalkVer2HeroRecommendCmd => exploration::on_weekwalk_ver2_hero_recommend,
+        CmdId::WeekwalkVer2MarkShowFinishedCmd => exploration::on_weekwalk_ver2_mark_show_finished,
+        CmdId::WeekwalkVer2ChangeHeroGroupSelectCmd => exploration::on_weekwalk_ver2_change_hero_group_select,
+        CmdId::WeekwalkVer2ChooseSkillCmd => exploration::on_weekwalk_ver2_choose_skill,
         CmdId::GetTowerInfoCmd => tower::on_get_info,
         CmdId::TowerMopUpCmd => tower::on_mop_up,
         CmdId::TowerResetSubEpisodeCmd => tower::on_reset_sub_episode,
@@ -480,26 +527,6 @@ async fn dispatch_registered_command(
         CmdId::TowerRenameTalentPlanCmd => tower::on_rename_talent_plan,
         CmdId::TowerComposeGetInfoCmd => tower_compose::on_tower_compose_get_info,
         CmdId::TowerComposeSetModsCmd => tower_compose::on_tower_compose_set_mods,
-        CmdId::TowerComposeUpdateRecordCmd => tower_compose::on_update_record,
-        CmdId::TowerComposeLoadRecordCmd => tower_compose::on_load_record,
-        CmdId::TowerComposeReChallengeCmd => tower_compose::on_re_challenge,
-        CmdId::TowerComposeCancelReChallengeCmd => tower_compose::on_cancel_re_challenge,
-        CmdId::GetWeekwalkInfoCmd => exploration::on_get_weekwalk_info,
-        CmdId::WeekwalkDialogCmd => exploration::on_weekwalk_dialog,
-        CmdId::BeforeStartWeekwalkBattleCmd => exploration::on_before_weekwalk_battle,
-        CmdId::WeekwalkDialogHistoryCmd => exploration::on_weekwalk_dialog_history,
-        CmdId::ChangeWeekwalkHeroGroupSelectCmd => exploration::on_change_weekwalk_team,
-        CmdId::MarkShowBuffCmd => exploration::on_mark_weekwalk_show_buff,
-        CmdId::MarkShowFinishedCmd => exploration::on_mark_weekwalk_show_finished,
-        CmdId::MarkPopDeepRuleCmd => exploration::on_mark_weekwalk_deep_rule,
-        CmdId::MarkPopShallowSettleCmd => exploration::on_mark_pop_shallow_settle,
-        CmdId::MarkPopDeepSettleCmd => exploration::on_mark_pop_deep_settle,
-        CmdId::WeekwalkVer2GetInfoCmd => exploration::on_weekwalk_ver2_get_info,
-        CmdId::WeekwalkVer2ChangeHeroGroupSelectCmd => exploration::on_change_weekwalk_v2_team,
-        CmdId::WeekwalkVer2ChooseSkillCmd => exploration::on_choose_weekwalk_v2_skill,
-        CmdId::WeekwalkVer2MarkShowFinishedCmd => exploration::on_mark_weekwalk_v2_show_finished,
-        CmdId::WeekwalkVer2MarkPopRuleCmd => exploration::on_mark_weekwalk_v2_rule,
-        CmdId::WeekwalkVer2MarkPreSettleCmd => exploration::on_mark_weekwalk_v2_previous_settlement,
         CmdId::GetBlockPackageInfoRequsetCmd => room::on_get_block_package_info,
         CmdId::HideBlockPackageReddotCmd => room::on_hide_block_package_reddot,
         CmdId::HideBuildingReddotRequsetCmd => room::on_hide_building_reddot,
@@ -514,6 +541,8 @@ async fn dispatch_registered_command(
         CmdId::DeleteRoadCmd => room::on_delete_road,
         CmdId::AllotCritterCmd => room::on_allot_critter,
         CmdId::AllotVehicleCmd => room::on_allot_vehicle,
+    }
+    dispatch_group_7 => {
         CmdId::UseBuildingCmd => room::on_use_building,
         CmdId::UnUseBuildingCmd => room::on_unuse_building,
         CmdId::GetCharacterInteractionInfoCmd => room::on_get_character_interaction_info,
@@ -564,10 +593,58 @@ async fn dispatch_registered_command(
         CmdId::UpdateSettingInfoCmd => misc::on_update_setting_info,
         CmdId::GetUnlockVoucherInfoCmd => misc::on_get_unlock_voucher_info,
         CmdId::GetPowerMakerInfoCmd => misc::on_get_power_maker_info,
+        CmdId::RougeAbortCmd => rouge::on_rouge_abort,
+        CmdId::GetRougeInfoCmd => rouge::on_get_rouge_info,
+        CmdId::EnterRougeSelectDifficultyCmd => rouge::on_enter_rouge_select_difficulty,
+        CmdId::EnterRougeSelectStyleCmd => rouge::on_enter_rouge_select_style,
+        CmdId::EnterRougeSelectHeroesCmd => rouge::on_enter_rouge_select_heroes,
+        CmdId::RougeGroupChangeCmd => rouge::on_rouge_group_change,
+        CmdId::RougeRoundMoveCmd => rouge::on_rouge_round_move,
+        CmdId::RougePieceMoveCmd => rouge::on_rouge_piece_move,
+        CmdId::RougePieceTalkSelectCmd => rouge::on_rouge_piece_talk_select,
+        CmdId::RougeLeaveMiddleLayerCmd => rouge::on_rouge_leave_middle_layer,
+        CmdId::RougeChoiceEventCmd => rouge::on_rouge_choice_event,
+        CmdId::RougeRougeSelectDropCmd => rouge::on_rouge_select_drop,
+        CmdId::RougeRecruitHeroCmd => rouge::on_rouge_recruit_hero,
+        CmdId::RougeSelectLostCollectionCmd => rouge::on_rouge_select_lost_collection,
+        CmdId::RougeSelectHealCmd => rouge::on_rouge_select_heal,
+        CmdId::RougeSelectReviveCmd => rouge::on_rouge_select_revive,
+        CmdId::RougeAddToBarCmd => rouge::on_rouge_add_to_bar,
+        CmdId::RougeRemoveFromBarCmd => rouge::on_rouge_remove_from_bar,
+        CmdId::RougeOneKeyAddToBarCmd => rouge::on_rouge_one_key_add_to_bar,
+        CmdId::RougeOneKeyRemoveFromBarCmd => rouge::on_rouge_one_key_remove_from_bar,
+        CmdId::RougeInlayCmd => rouge::on_rouge_inlay,
+        CmdId::RougeDemountCmd => rouge::on_rouge_demount,
+    }
+    dispatch_group_8 => {
+        CmdId::RougeEndCmd => rouge::on_rouge_end,
+        CmdId::RougeShopRefreshCmd => rouge::on_rouge_shop_refresh,
+        CmdId::RougeBuyGoodsCmd => rouge::on_rouge_buy_goods,
+        CmdId::RougeEndShopEventCmd => rouge::on_rouge_end_shop_event,
+        CmdId::EnterRougeSelectRewardCmd => rouge::on_enter_rouge_select_reward,
+        CmdId::RougeActiveGeniusCmd => rouge::on_rouge_active_genius,
+        CmdId::RougeMarkGeniusNewStageCmd => rouge::on_rouge_mark_genius_stage,
+        CmdId::ActiveTalentCmd => rouge::on_active_talent,
+        CmdId::RougeComposeCmd => rouge::on_rouge_compose,
+        CmdId::RougeRepairShopBuyCmd => rouge::on_rouge_repair_shop_buy,
+        CmdId::RougeRepairShopRandomCmd => rouge::on_rouge_repair_shop_random,
+        CmdId::RougeDisplaceCmd => rouge::on_rouge_displace,
+        CmdId::RougeMonsterFixAttrCmd => rouge::on_rouge_monster_fix_attr,
         CmdId::GetRougeOutsideInfoCmd => rouge::on_get_rouge_outside_info,
+        CmdId::RougeReceivePointBonusCmd => rouge::on_rouge_receive_point_bonus,
+        CmdId::RougeMarkBonusNewStageCmd => rouge::on_rouge_mark_bonus_stage,
+        CmdId::RougeGetUnlockCollectionsCmd => rouge::on_rouge_unlock_collections,
+        CmdId::RougeGetNewReddotInfoCmd => rouge::on_rouge_get_reddots,
+        CmdId::RougeMarkNewReddotCmd => rouge::on_rouge_mark_reddot,
+        CmdId::RougeUnlockStoryCmd => rouge::on_rouge_unlock_story,
         CmdId::GetRouge2OutsideInfoCmd => rouge::on_get_rouge2_outside_info,
         CmdId::GetRouge2InfoCmd => rouge::on_get_rouge2_info,
+        CmdId::EnterRouge2SelectDifficultyCmd => rouge::on_enter_rouge2_select_difficulty,
+        CmdId::Rouge2ActiveGeniusCmd => rouge::on_rouge2_active_genius,
+        CmdId::Rouge2AlchemyCmd => rouge::on_rouge2_alchemy,
         CmdId::Rouge2GetUnlockCollectionsCmd => rouge::on_rouge2_get_unlock_collections,
+        CmdId::Rouge2RewardCmd => rouge::on_rouge2_reward,
+        CmdId::Rouge2SetSystemIdCmd => rouge::on_rouge2_set_system_id,
         CmdId::SurvivalOutSideGetInfoCmd => survival::on_get_outside_info,
         CmdId::OdysseyGetInfoCmd => odyssey::on_odyssey_get_info,
         CmdId::DiceHeroGetInfoCmd => dice_hero::on_dice_hero_get_info,
@@ -580,6 +657,8 @@ async fn dispatch_registered_command(
         CmdId::GetTurnbackDailyBonusCmd => turnback::on_get_turnback_daily_bonus,
         CmdId::TurnbackBonusPointCmd => turnback::on_turnback_bonus_point,
         CmdId::AcceptAllTurnbackBonusPointCmd => turnback::on_accept_all_turnback_bonus_point,
+        CmdId::TurnbackReturnRewardCmd => turnback::on_turnback_return_reward,
+        CmdId::AcceptAllTurnbackReturnRewardCmd => turnback::on_accept_all_turnback_return_reward,
         CmdId::BuyDoubleBonusCmd => turnback::on_buy_double_bonus,
         CmdId::GetTradeTaskInfoCmd => trade::on_get_trade_task_info,
         CmdId::GetOrderInfoCmd => trade::on_get_order_info,
@@ -605,7 +684,7 @@ async fn dispatch_registered_command(
         CmdId::UnlockTalentStyleCmd => talent::on_unlock_talent_style,
         CmdId::UseTalentStyleCmd => talent::on_use_talent_style,
         CmdId::UseTalentTemplateCmd => talent::on_use_talent_template,
-    })
+    }
 }
 
 async fn handle_command_error(

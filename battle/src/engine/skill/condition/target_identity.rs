@@ -1,5 +1,10 @@
 use super::parse::{ParsedConditionKind, TargetIdentityMode, first_i32, parse_i32, parse_i32_list};
 
+pub fn active_skill_source(_: i32, _: &str, args: &[String]) -> Option<ParsedConditionKind> {
+    args.is_empty()
+        .then_some(ParsedConditionKind::ActiveSkillSourceIsTarget)
+}
+
 pub fn ex_skill_level(_: i32, _: &str, args: &[String]) -> Option<ParsedConditionKind> {
     let [level] = args else {
         return None;
@@ -21,6 +26,17 @@ pub fn ex_skill_levels(_: i32, _: &str, args: &[String]) -> Option<ParsedConditi
     }
 }
 
+pub fn enter_fight_ex_skill_levels(
+    _: i32,
+    _: &str,
+    args: &[String],
+) -> Option<ParsedConditionKind> {
+    let [raw] = args else { return None };
+    let levels = parse_i32_list(raw)?;
+    (!levels.is_empty() && levels.iter().all(|level| (0..=5).contains(level)))
+        .then_some(ParsedConditionKind::ExSkillLevels(levels))
+}
+
 pub fn target_is_self(_: i32, _: &str, _: &[String]) -> Option<ParsedConditionKind> {
     identity(TargetIdentityMode::TargetIsSelf, 0)
 }
@@ -34,12 +50,14 @@ pub fn target_model(_: i32, _: &str, args: &[String]) -> Option<ParsedConditionK
 }
 
 pub fn positive_target_model(_: i32, _: &str, args: &[String]) -> Option<ParsedConditionKind> {
-    let [model_id] = args else {
-        return None;
-    };
-    let model_id = parse_i32(model_id)?;
-    (model_id > 0).then_some(())?;
-    identity(TargetIdentityMode::TargetModelId, model_id)
+    identity(TargetIdentityMode::TargetModelId, positive_model_id(args)?)
+}
+
+pub fn condition_target_model(_: i32, _: &str, args: &[String]) -> Option<ParsedConditionKind> {
+    identity(
+        TargetIdentityMode::ConditionTargetModelId,
+        positive_model_id(args)?,
+    )
 }
 
 pub fn positive_active_skill_source_model(
@@ -47,12 +65,18 @@ pub fn positive_active_skill_source_model(
     _: &str,
     args: &[String],
 ) -> Option<ParsedConditionKind> {
+    identity(
+        TargetIdentityMode::ActiveSkillSourceModelId,
+        positive_model_id(args)?,
+    )
+}
+
+fn positive_model_id(args: &[String]) -> Option<i32> {
     let [model_id] = args else {
         return None;
     };
     let model_id = parse_i32(model_id)?;
-    (model_id > 0).then_some(())?;
-    identity(TargetIdentityMode::ActiveSkillSourceModelId, model_id)
+    (model_id > 0).then_some(model_id)
 }
 
 pub fn team_contains_model(_: i32, _: &str, args: &[String]) -> Option<ParsedConditionKind> {
