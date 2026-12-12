@@ -1,6 +1,69 @@
 use super::*;
 
 #[test]
+fn vila_legacy_song_slots_are_kept_when_their_source_exists() {
+    init_config();
+    let db = config::configs::get();
+    let catalog = SkillEffectCatalog::from_roots(db, (30870131..=30870136).chain(30870331..=30870336), []);
+    let mut inactive = 0;
+    for id in 30870131..=30870136 {
+        let ordinary = catalog.get(id).unwrap();
+        let live = ordinary.slots.iter().filter(|s| s.behavior.spec.key.opcode == 60029).collect::<Vec<_>>();
+        assert_eq!(live.len(), 1);
+        assert_eq!(live[0].behavior.slot, 3);
+        let excluded = catalog.inactive_buff_conversions(id).collect::<Vec<_>>();
+        assert_eq!(excluded.len(), 2);
+        for old in excluded {
+            inactive += 1;
+            let source = old.arg(0).unwrap();
+            assert!(db.skill_buff.get(source).is_none());
+            assert!(db.skill_bufftype.get(source).is_none());
+            assert!(matches!(old.slot, 4 | 5));
+            let mut candidate = (*live[0]).clone();
+            candidate.behavior = old.clone();
+            let omit = super::super::build::inactive_vila_conversion;
+            let has_buff = |id| db.skill_buff.get(id).is_some();
+            let has_type = |id| db.skill_bufftype.get(id).is_some();
+            assert!(omit(&candidate, &ordinary.slots, has_buff, has_type));
+            // A legacy table may define either a concrete ID or a type.
+            assert!(!super::super::build::inactive_vila_conversion(
+                &candidate, &ordinary.slots, |id| id == source || has_buff(id), has_type,
+            ));
+            assert!(!super::super::build::inactive_vila_conversion(
+                &candidate, &ordinary.slots, has_buff, |id| id == source || has_type(id),
+            ));
+            assert!(!omit(&candidate, &[], has_buff, has_type));
+            candidate.behavior.effect_id = 30870331;
+            assert!(!omit(&candidate, &ordinary.slots, has_buff, has_type));
+        }
+        let upgraded = catalog.get(id + 200).unwrap();
+        assert_eq!(upgraded.slots.iter().filter(|s| s.behavior.spec.key.opcode == 60029).count(), 2);
+        assert_eq!(catalog.inactive_buff_conversions(id + 200).count(), 0);
+    }
+    assert_eq!(inactive, 12);
+}
+
+#[test]
+fn liang_third_facet_expires_the_correct_counter_for_each_portrait() {
+    init_config();
+    let catalog = SkillEffectCatalog::from_roots(config::configs::get(), 31100501..=31100505, []);
+    for index in 0..5 {
+        let passive = catalog.get(31100501 + index).unwrap();
+        let expiry = passive
+            .slots
+            .iter()
+            .find(|slot| slot.behavior.slot == 3)
+            .unwrap();
+        let cleanup = 31100266 + index;
+        assert_eq!(expiry.behavior.arg(0), Some(cleanup));
+        let effect = catalog.get(cleanup).expect("cleanup skill reachable");
+        assert!(effect.slots.iter().any(|slot| {
+            slot.behavior.spec.key.opcode == 60010 && slot.behavior.arg(0) == Some(31100261 + index)
+        }));
+    }
+}
+
+#[test]
 fn willow_ultimate_reaches_its_configured_channel_followup() {
     init_config();
     let catalog = SkillEffectCatalog::from_roots(config::configs::get(), [31040131], []);

@@ -63,6 +63,7 @@ fn committed_buff_increase_awards_correct_coins_once_and_replays() {
             act_id: 0,
             act_value: 0,
             duration_expired: false,
+            dispelled: false,
         };
         let added = BattleEvent::BuffAdded(change);
         let mut random = RoundDeterminism::with_seed(42);

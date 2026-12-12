@@ -55,7 +55,8 @@ fn reflect_frames_are_owned_by_holder_and_mark_attacker() {
     let damage_based = find(743, "ReboundBasedOnDamage").unwrap();
     assert_eq!(damage_based.kind, BuffActKind::ReboundBasedOnDamage);
     assert!(damage_based.supports.unwrap()(&[300, 0, 0]));
-    assert!(!damage_based.supports.unwrap()(&[300, 101, 2_000]));
+    assert!(damage_based.supports.unwrap()(&[300, 101, 2_000]));
+    assert!(!damage_based.supports.unwrap()(&[300, 101, 0]));
     assert!(!damage_based.supports.unwrap()(&[150, 102, 1_000]));
     let wire = damage_based.wire.unwrap();
     assert!(!wire.has_output());

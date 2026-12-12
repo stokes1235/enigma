@@ -27,8 +27,9 @@ fn delta_from_values(
     let source_attr = AttrId::from_raw(*source_attr)?;
     let target_attr = AttrId::from_raw(*target_attr)?;
     let source = match source_attr {
-        // Dread Bullet scales with the holder's max HP at the time of the attack.
-        AttrId::Hp if target_attr == AttrId::DmgBonus => hp.max(owner_uid),
+        // Dread Bullet and Blood of Immortality both scale off the current
+        // maximum, including increases granted by the active blood tier.
+        AttrId::Hp if matches!(target_attr, AttrId::DmgBonus | AttrId::Attack) => hp.max(owner_uid),
         AttrId::Hp => hp.base_max(owner_uid),
         AttrId::CurrentHp => hp.current(owner_uid),
         AttrId::Attack | AttrId::RealityDef | AttrId::MentalDef | AttrId::CriticalTechnique => {
@@ -39,7 +40,11 @@ fn delta_from_values(
         }
         _ => attributes.get(owner_uid, source_attr) + buffs.attribute_delta(owner_uid, source_attr),
     };
-    Some((target_attr, source.max(0) * rate / 1000))
+    let delta = i64::from(source.max(0)) * i64::from(*rate) / 1000;
+    Some((
+        target_attr,
+        delta.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32,
+    ))
 }
 
 pub fn configured_delta(
@@ -93,10 +98,18 @@ pub fn active_feature_delta(
         .iter()
         .filter(|feature| feature.owner_uid == owner_uid)
         .filter_map(|feature| {
+            // Druvis shares a conversion based on her own attack / mental
+            // defense with Plant allies, even when they have different stats.
+            let source = match feature.values.as_slice() {
+                [820, 102, 205, _] | [820, 104, 102, _] if feature.source_uid != 0 => {
+                    feature.source_uid
+                }
+                _ => owner_uid,
+            };
             delta_from_values(
                 &feature.values,
                 &feature.act_type,
-                owner_uid,
+                source,
                 attributes,
                 buffs,
                 hp,
@@ -104,6 +117,29 @@ pub fn active_feature_delta(
         })
         .filter_map(|(actual, delta)| (actual == attr_id).then_some(delta))
         .sum()
+}
+
+pub fn enemy_buff_type_delta(
+    feature: &ActiveBuffFeature,
+    attr_id: AttrId,
+    target_uid: i64,
+    target_buffs: &BuffManager,
+) -> i32 {
+    if !super::is_kind(
+        feature,
+        super::registry::BuffActKind::AttrOnlyCalDamageEnemyHasBuffTypeId,
+    ) {
+        return 0;
+    }
+    match feature.values.as_slice() {
+        [_, attr, value, type_id]
+            if AttrId::from_raw(*attr) == Some(attr_id)
+                && target_buffs.has_buff_type(target_uid, *type_id) =>
+        {
+            value.saturating_mul(feature.amount)
+        }
+        _ => 0,
+    }
 }
 
 #[cfg(test)]

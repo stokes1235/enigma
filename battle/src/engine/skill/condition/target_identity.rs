@@ -85,7 +85,7 @@ pub fn team_contains_model(_: i32, _: &str, args: &[String]) -> Option<ParsedCon
     )?))
 }
 
-pub fn team_model_presence(_: i32, _: &str, args: &[String]) -> Option<ParsedConditionKind> {
+pub fn team_model_presence(opcode: i32, _: &str, args: &[String]) -> Option<ParsedConditionKind> {
     let [entity_type, model_ids, scope, mode] = args else {
         return None;
     };
@@ -95,7 +95,7 @@ pub fn team_model_presence(_: i32, _: &str, args: &[String]) -> Option<ParsedCon
         return None;
     }
     // Master Assassin: "If there are other [Assassination] characters on the team".
-    if mode != "1" {
+    if mode != "1" && !(opcode == 643212 && mode == "2") {
         return None;
     }
     let model_ids = model_ids
@@ -104,7 +104,7 @@ pub fn team_model_presence(_: i32, _: &str, args: &[String]) -> Option<ParsedCon
         .collect::<Option<Vec<_>>>()?;
     (!model_ids.is_empty()).then_some(ParsedConditionKind::TeamModelPresence {
         model_ids,
-        present: true,
+        present: mode == "1",
     })
 }
 

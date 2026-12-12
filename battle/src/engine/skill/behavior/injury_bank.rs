@@ -17,6 +17,14 @@ use crate::engine::{
 
 pub(super) struct Handler;
 
+pub(super) fn supports_loss(behavior: &ParsedBehavior) -> bool {
+    matches!(behavior.args.as_slice(), [rate, id] if *rate > 0 && *id > 0)
+}
+
+pub(super) fn supports_clear(behavior: &ParsedBehavior) -> bool {
+    matches!(behavior.args.as_slice(), [rate, 0 | 1, 0] if *rate >= 0)
+}
+
 impl BehaviorHandler for Handler {
     fn emit_ops(context: BehaviorOpContext<'_>, behavior: &ParsedBehavior) -> Option<Vec<RuleOp>> {
         let origin = super::command_origin(behavior)?;
@@ -32,7 +40,9 @@ impl BehaviorHandler for Handler {
                     context.managers,
                     context.source_uid,
                 )
-                .map(|state| state.current * *permille / 1000)
+                .map(|state| {
+                    crate::engine::damage::formula::scale_permille(state.current, *permille)
+                })
                 .unwrap_or_default();
                 if amount <= 0 {
                     return Some(Vec::new());
@@ -67,7 +77,10 @@ impl BehaviorHandler for Handler {
                 if *loss_permille <= 0 || *buff_id <= 0 {
                     return None;
                 }
-                let amount = context.managers.hp.max(context.source_uid) * *loss_permille / 1000;
+                let amount = crate::engine::damage::formula::scale_permille(
+                    context.managers.hp.max(context.source_uid),
+                    *loss_permille,
+                );
                 Some(vec![
                     RuleOp::Command(BattleCommand::Hp(HpCommand::Lose(HpLoss {
                         origin,
@@ -116,7 +129,8 @@ impl BehaviorHandler for Handler {
                         },
                     ))));
                 }
-                let amount = state.current * *permille / 1000;
+                let amount =
+                    crate::engine::damage::formula::scale_permille(state.current, *permille);
                 if amount > 0 {
                     ops.push(RuleOp::Command(BattleCommand::Hp(HpCommand::Lose(
                         HpLoss {

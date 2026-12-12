@@ -348,12 +348,27 @@ impl BattleCatalog {
 
     pub(crate) fn buff_pool(self, buff_id: i32) -> Option<Vec<i32>> {
         self.game_data.skill_buff.get(buff_id).map(|row| {
-            row.features
-                .split('#')
-                .filter_map(|entry| entry.split(',').next()?.trim().parse().ok())
-                .filter(|buff_id| *buff_id > 0)
+            Self::buff_pool_entries(&row.features)
+                .map(|(id, _)| id)
                 .collect()
         })
+    }
+
+    pub(crate) fn buff_pool_entries(raw: &str) -> impl Iterator<Item = (i32, i32)> + '_ {
+        raw.split('#').filter_map(|entry| {
+            let mut fields = entry.split(',');
+            let buff_id = fields.next()?.trim().parse().ok()?;
+            let amount = fields
+                .next()
+                .and_then(|value| value.trim().parse().ok())
+                .unwrap_or(1);
+            (buff_id > 0).then_some((buff_id, amount))
+        })
+    }
+
+    pub(crate) fn buff_pool_amount(self, pool_id: i32, buff_id: i32) -> Option<i32> {
+        Self::buff_pool_entries(&self.game_data.skill_buff.get(pool_id)?.features)
+            .find_map(|(id, amount)| (id == buff_id && amount > 1).then_some(amount))
     }
 
     pub(crate) fn buff_type_id(self, buff_id: i32) -> i32 {
@@ -745,11 +760,10 @@ impl BattleCatalog {
                 group2: Vec::new(),
             });
         }
-        let (group1, group2, _) = crate::engine::entity::skill::Skill::active_skills(
+        let (group1, group2, _) = crate::engine::entity::skill::Skill::trial_loadout(
             self.game_data,
-            model_id,
+            trial,
             crate::engine::entity::stats::configured_rank(self.game_data, model_id, trial.level),
-            trial.ex_skill_lv,
         );
         Some(ConfiguredSkillGroups { group1, group2 })
     }

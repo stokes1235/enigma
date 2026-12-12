@@ -57,12 +57,10 @@ pub fn active_action(_: i32, _: &str, args: &[String]) -> Option<ParsedCondition
 }
 
 pub fn active_action_kinds(_: i32, _: &str, args: &[String]) -> Option<ParsedConditionKind> {
-    let [raw] = args else {
-        return None;
-    };
-    let kinds = match raw.as_str() {
-        "1" => vec![1],
-        "1,2,3" => vec![1, 2, 3],
+    let kinds = match args {
+        [raw] if raw == "1" => vec![1],
+        [raw] if raw == "1,2,3" => vec![1, 2, 3],
+        [one, two, three] if one == "1" && two == "2" && three == "3" => vec![1, 2, 3],
         _ => return None,
     };
     Some(ParsedConditionKind::ExtraAction {

@@ -79,6 +79,7 @@ pub struct MaterialQuery {
     pub r#type: Option<i32>,
     pub q: Option<String>,
     pub limit: Option<usize>,
+    pub offset: Option<usize>,
     pub player_uid: Option<i64>,
     pub unowned_only: Option<bool>,
 }

@@ -128,7 +128,12 @@ impl BuffManager {
             .iter()
             .filter_map(|active| {
                 let definition = active.definition.as_ref()?;
-                if definition.preserves_action_lifetime() {
+                // The Carat of a Heart stores two independent, hidden
+                // next-ultimate bonuses. Keep them through ordinary casts
+                // and let takeAct=9#3 expire both after a real ultimate.
+                let pending_ultimate = matches!(active.buff.buff_id, Some(431231 | 431241))
+                    && self.catalog().skill_is_big(action.skill_id);
+                if definition.preserves_action_lifetime() && !pending_ultimate {
                     return None;
                 }
                 // Bkornblume's euphoria marker is `takeAct = 2` (expire when
@@ -536,6 +541,20 @@ impl BuffManager {
         let team_type = entity.team_type.unwrap_or(fallback_team_type);
         self.team_types.insert(uid, team_type);
         self.entities.push(TrackedEntity {
+            equipment_crit_rate: if entity.equips.is_empty()
+                && entity
+                    .trial_equip
+                    .as_ref()
+                    .and_then(|equip| equip.equip_id)
+                    .is_none()
+            {
+                0
+            } else {
+                crate::engine::entity::stats::equipment_crit_rate(
+                    self.catalog().game_data(),
+                    entity,
+                )
+            },
             uid,
             model_id: entity.model_id.unwrap_or_default(),
             team_type,

@@ -532,6 +532,35 @@ pub(crate) fn card_skill_is_blocked(
 ) -> bool {
     let effect_tag = catalog.effect_tag(skill_id);
     let is_big_skill = catalog.is_big_skill(skill_id);
+    if managers.buff.has_buff_act_kind(owner_uid, buff_act::registry::BuffActKind::UseSkillHasBuffCond) {
+        for feature in managers.buff.active_features_for_owner(&managers.hp, owner_uid) {
+            if buff_act::is_kind(&feature, buff_act::registry::BuffActKind::UseSkillHasBuffCond)
+                && let [_, required, skills @ ..] = feature.values.as_slice()
+                && skills.contains(&skill_id)
+                && !managers.buff.has_active_buff_id_or_type(owner_uid, *required)
+            {
+                return true;
+            }
+        }
+    }
+    if managers
+        .buff
+        .has_buff_act_kind(owner_uid, buff_act::registry::BuffActKind::ForbidSpecEffect)
+        && managers
+            .buff
+            .active_features_for_owner(&managers.hp, owner_uid)
+            .iter()
+            .any(|feature| {
+                buff_act::is_kind(feature, buff_act::registry::BuffActKind::ForbidSpecEffect)
+                    && feature
+                        .values
+                        .iter()
+                        .skip(1)
+                        .any(|tag| *tag == if is_big_skill { 11 } else { effect_tag })
+            })
+    {
+        return true;
+    }
     // Dream-state armour is immune to damage and cannot take actions.
     managers.buff.has_active_buff_id(owner_uid, 901401041)
         || managers
@@ -540,6 +569,9 @@ pub(crate) fn card_skill_is_blocked(
         || managers
             .buff
             .has_buff_act_kind(owner_uid, buff_act::registry::BuffActKind::Dizzy)
+        || managers
+            .buff
+            .has_buff_act_kind(owner_uid, buff_act::registry::BuffActKind::Charm)
         || managers
             .buff
             .has_buff_act_kind(owner_uid, buff_act::registry::BuffActKind::Petrified)

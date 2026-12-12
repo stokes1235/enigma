@@ -110,6 +110,9 @@ pub struct TargetContext {
     pub ex_point_changed_uid: i64,
     pub ex_point_delta: i32,
     pub action_start_ex_point: Option<i32>,
+    /// Positive for a move toward the front, negative toward the rear.
+    pub moved_positions: i32,
+    pub ignored_stun_resistance: i32,
     pub additional_moxie: i32,
     pub lost_power_id: i32,
     pub lost_power_amount: i32,
@@ -139,6 +142,7 @@ pub struct TargetContext {
     pub removed_buff_id: i32,
     pub removed_buff_target_uid: i64,
     pub removed_buff_duration_expired: bool,
+    pub dispelled_status_id: i32,
     pub rejected_buff_id: i32,
     pub rejected_buff_type_id: i32,
     pub buff_overflow_amount: i32,
@@ -147,6 +151,7 @@ pub struct TargetContext {
     pub action_dealt_damage: bool,
     pub action_damage_amount: i32,
     pub action_crit_count: i32,
+    pub action_all_targets_crit: bool,
     pub critical_action_count: i32,
     pub action_kill_count: i32,
     pub action_guard_break_count: i32,
@@ -389,6 +394,17 @@ impl TargetPool {
                     pool.defender_all.push(entity);
                 }
                 _ => {}
+            }
+        }
+        for (team, line) in [(1, &mut pool.attacker_all), (2, &mut pool.defender_all)] {
+            if managers.entity.formation_changed(team) {
+                let order = managers.entity.ordered_uids().collect::<Vec<_>>();
+                line.sort_by_key(|entity| {
+                    order
+                        .iter()
+                        .position(|&uid| uid == entity.uid)
+                        .unwrap_or(usize::MAX)
+                });
             }
         }
         pool.attacker_main = pool
@@ -806,7 +822,12 @@ impl TargetBuff {
                 .or_insert_with(|| template.clone());
             template
         };
-        template.type_id = buff.r#type.unwrap_or(template.type_id);
+        // Ordinary live grants carry a zero wire flag. It leaves the table's
+        // type intact, including upgraded variants used by target 247.
+        template.type_id = buff
+            .r#type
+            .filter(|id| *id != 0)
+            .unwrap_or(template.type_id);
         template.source_uid = buff.from_uid.unwrap_or_default();
         template
     }

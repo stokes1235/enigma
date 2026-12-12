@@ -267,18 +267,39 @@ impl BattleRuntime {
                         },
                     )
                     .ok()?;
-                project_changes(
-                    [
-                        change::BattleChange::Buff(Box::new(owner_buff)),
-                        change::BattleChange::Contract(owner_selected),
-                        change::BattleChange::Buff(Box::new(bound_buff)),
-                        change::BattleChange::Contract(bound_selected),
-                    ],
-                    fight_version,
-                    absorb_hurt_map_layout,
-                )
-                .inspect_err(|error| tracing::warn!(%error, "contract selection projection failed"))
-                .ok()?
+                // This selection directly commits both buffs outside the
+                // regular drain. Apply the same on-grant HP adjustments here.
+                let hp_ops = bound_buff
+                    .events()
+                    .iter()
+                    .flat_map(|event| {
+                        crate::engine::skill::buff_act::each_change_attr::transaction_rule_ops(
+                            &self.managers,
+                            event,
+                        )
+                    })
+                    .filter_map(|(_, op)| match op {
+                        crate::engine::skill::rule::output::RuleOp::Command(
+                            crate::engine::skill::rule::output::BattleCommand::Hp(command),
+                        ) => Some(command),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>();
+                let mut changes = vec![
+                    change::BattleChange::Buff(Box::new(owner_buff)),
+                    change::BattleChange::Contract(owner_selected),
+                    change::BattleChange::Buff(Box::new(bound_buff)),
+                ];
+                for command in hp_ops {
+                    let hp = self.managers.execute_hp(command).ok()?;
+                    changes.push(change::BattleChange::Hp(Box::new(hp)));
+                }
+                changes.push(change::BattleChange::Contract(bound_selected));
+                project_changes(changes, fight_version, absorb_hurt_map_layout)
+                    .inspect_err(
+                        |error| tracing::warn!(%error, "contract selection projection failed"),
+                    )
+                    .ok()?
             }
             ClothSkillType::SelectCrystal => {
                 let owner_uid = request.from_id?;

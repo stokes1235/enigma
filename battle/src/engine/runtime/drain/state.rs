@@ -42,6 +42,7 @@ pub(super) struct DrainState {
     event_batch_reactions: HashMap<u64, HashSet<ActionReactionKey>>,
     next_event_batch_id: u64,
     injuries: HashMap<FramePath, Vec<i64>>,
+    removed_self_buff_types: HashMap<FramePath, Vec<i32>>,
     deaths: HashMap<FramePath, Vec<PendingDeath>>,
     completed_death_event_groups: Vec<PendingDeath>,
     target_modifiers: HashMap<FramePath, i32>,
@@ -74,6 +75,19 @@ impl DrainState {
 
     pub(super) fn context(&self) -> TargetContext {
         self.context
+    }
+
+    pub(super) fn record_self_buff_removal(&mut self, path: &FramePath, type_id: i32) {
+        self.removed_self_buff_types
+            .entry(path.clone())
+            .or_default()
+            .push(type_id);
+    }
+
+    pub(super) fn take_self_buff_removals(&mut self, path: &FramePath) -> Vec<i32> {
+        self.removed_self_buff_types
+            .remove(path)
+            .unwrap_or_default()
     }
 
     pub(super) fn depth(&self) -> usize {
@@ -289,6 +303,7 @@ impl DrainState {
     }
 
     pub(super) fn cancel_action(&mut self, action_path: &FramePath) -> Vec<QueuedOp> {
+        self.removed_self_buff_types.remove(action_path);
         self.open_actions.remove(action_path);
         self.completed_actions.insert(action_path.clone());
         self.injuries.remove(action_path);

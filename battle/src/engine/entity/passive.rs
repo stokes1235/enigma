@@ -73,12 +73,6 @@ impl Passive {
             hero.destiny_rank,
             hero.destiny_stone,
         );
-        Self::append_destiny_passives(
-            &mut passives,
-            hero.hero_id,
-            hero.destiny_stone,
-            hero.destiny_rank,
-        );
         if let Some(gear) = game.equipped_gear(hero.hero_id, &hero.extra_str, hero.ex_skill_level) {
             if !gear.exchange_skills.trim().is_empty() {
                 tracing::warn!(
@@ -171,23 +165,14 @@ impl Passive {
         psychube: Option<(i32, i32)>,
         destiny: Option<(i32, i32)>,
     ) -> Vec<PassiveSkill> {
-        let (destiny_stone, destiny_rank) = destiny.unwrap_or_default();
-        let destiny = Destiny::exchanges(game, destiny_stone, destiny_rank);
-        let mut passives = Self::base(game, hero_id);
-        Self::apply_upgrades(
-            game,
-            &mut passives,
-            hero_id,
-            ex_level,
-            destiny.as_ref(),
-            destiny_rank,
-            destiny_stone,
-        );
-        Self::append_destiny_passives(&mut passives, hero_id, destiny_stone, destiny_rank);
-        if let Some((psychube_id, psychube_level)) = psychube {
-            passives.extend(Self::psychube_from(game, psychube_id, Some(psychube_level)));
-        }
-        passives
+        let rank = game
+            .character_rank
+            .iter()
+            .filter(|row| row.hero_id == hero_id)
+            .map(|row| row.rank)
+            .max()
+            .unwrap_or_default();
+        Self::ranked(game, hero_id, rank, ex_level, psychube, destiny)
     }
 
     pub fn for_ranked_loadout(
@@ -228,7 +213,6 @@ impl Passive {
             destiny_rank,
             destiny_stone,
         );
-        Self::append_destiny_passives(&mut passives, hero_id, destiny_stone, destiny_rank);
         if let Some((psychube_id, psychube_level)) = psychube {
             passives.extend(Self::psychube_from(game, psychube_id, Some(psychube_level)));
         }
@@ -246,9 +230,10 @@ impl Passive {
                     || passive.source.rank <= insight_level
             })
             .collect::<Vec<_>>();
-        let grants = game.character_rank
+        let grants = game
+            .character_rank
             .iter()
-            .filter(|row| row.hero_id == hero_id && row.rank < rank)
+            .filter(|row| row.hero_id == hero_id && row.rank <= rank)
             .flat_map(|row| row.effect.split('|'))
             .filter_map(|effect| effect.strip_prefix("5#")?.parse::<i32>().ok());
         for skill_id in grants {
@@ -263,7 +248,16 @@ impl Passive {
     }
 
     fn base(game: &config::GameDB, hero_id: i32) -> Vec<PassiveSkill> {
-        if let Some(base_ids) = Self::activity_base(game, hero_id) {
+        // Activity templates can replace skills and grant all Insights up front.
+        // Use them only for roles without an ordinary Insight progression.
+        let mut rows = game
+            .skill_passive_level
+            .iter()
+            .filter(|row| row.hero_id == hero_id && row.skill_passive != 0)
+            .collect::<Vec<_>>();
+        if rows.is_empty()
+            && let Some(base_ids) = Self::activity_base(game, hero_id)
+        {
             return base_ids
                 .into_iter()
                 .map(|skill_id| PassiveSkill {
@@ -272,14 +266,17 @@ impl Passive {
                 })
                 .collect();
         }
-        let mut rows = game
-            .skill_passive_level
-            .iter()
-            .filter(|row| row.hero_id == hero_id && row.skill_passive != 0)
-            .map(|row| (row.skill_level, row.skill_passive))
-            .collect::<Vec<_>>();
-        rows.sort_by_key(|(level, _)| if *level == 0 { i32::MAX } else { *level });
-        rows.into_iter()
+        rows.sort_by_key(|row| (row.skill_level == 0, row.skill_level));
+        let visible = rows.iter().map(|row| (row.skill_level, row.skill_passive));
+        // Hidden parts of the same Insight trigger independently and can have
+        // their own portrait replacements (37, Kaalaa Baunaa and Ezra).
+        let hidden = rows.iter().flat_map(|row| {
+            super::skill::split_ids(&row.ui_filter_skill)
+                .into_iter()
+                .map(move |id| (row.skill_level, id))
+        });
+        visible
+            .chain(hidden)
             .map(|(level, skill_id)| PassiveSkill {
                 skill_id,
                 source: PassiveSource {
@@ -297,7 +294,7 @@ impl Passive {
 
     fn apply_upgrades(
         game: &config::GameDB,
-        passives: &mut [PassiveSkill],
+        passives: &mut Vec<PassiveSkill>,
         hero_id: i32,
         ex_level: i32,
         destiny: Option<&HashMap<i32, i32>>,
@@ -305,7 +302,7 @@ impl Passive {
         destiny_stone: i32,
     ) {
         let ex_map = Self::build_ex_map(game, hero_id, ex_level);
-        for passive in passives {
+        for passive in passives.iter_mut() {
             let base_id = passive.skill_id;
             let portrait_id = ex_map.get(&base_id).copied().unwrap_or(base_id);
             if let Some(&overridden) =
@@ -319,6 +316,31 @@ impl Passive {
                 };
             } else {
                 passive.skill_id = portrait_id;
+            }
+        }
+        Self::append_destiny_passives(passives, hero_id, destiny_stone, destiny_rank);
+        // Final-facet portraits can upgrade both exchanged Insights and skills
+        // introduced by the facet. A later portrait can replace an earlier one.
+        for row in Destiny::portrait_rows(game, destiny_stone, destiny_rank, ex_level) {
+            for entry in row
+                .passive_skill
+                .split('|')
+                .chain(row.exchange_skill.split('|'))
+            {
+                let Some((from, to)) = entry.split_once('#') else {
+                    continue;
+                };
+                let (Ok(from), Ok(to)) = (from.parse::<i32>(), to.parse::<i32>()) else {
+                    continue;
+                };
+                for passive in passives.iter_mut().filter(|p| p.skill_id == from) {
+                    passive.skill_id = to;
+                    passive.source = PassiveSource {
+                        kind: PassiveSourceKind::Destiny,
+                        rank: destiny_rank,
+                        source_id: destiny_stone,
+                    };
+                }
             }
         }
     }
@@ -374,17 +396,50 @@ impl Passive {
             }
             return;
         }
-        // These facet effects are described by skill rows but omitted from
-        // exchangeSkills in the available 3.9 tables.
+        // The 3.9 facets list replacements but omit standalone skill grants.
+        // Only include independent effects here. For example, both Lilya
+        // facets already trigger their rank-three follow-up from the cards.
         let additions: &[(i32, i32)] = match (hero_id, stone) {
-            (3032, 303201) => &[(1, 30320201)],
-            (3062, 306201) => &[(1, 30620144), (4, 30620147)],
+            (3004, 300401) => &[(1, 303004010), (2, 303004011), (4, 303004013)],
+            (3004, 300402) => &[(1, 303004020), (2, 303004021), (4, 303004023)],
+            (3009, 300901) => &[(2, 30090144), (3, 30090145), (4, 30090146)],
             (3020, 302001) => &[(1, 303020010), (2, 303020011), (3, 303020012)],
-            (3073, 307301) => &[(1, 30730201)],
+            (3025, 302501) => &[(1, 228102), (4, 228103)],
+            (3032, 303201) => &[(1, 30320201)],
+            (3039, 303902) => &[(1, 303901441)],
+            (3041, 304101) => &[(1, 30410241)],
+            (3043, 304301) => &[(3, 30430144), (4, 30430145)],
+            (3047, 304701) => &[(2, 30470161), (3, 30470171)],
+            (3048, 304801) => &[(1, 30480241), (3, 30480242)],
+            (3051, 305101) => &[(1, 30510144), (2, 30510145), (3, 30510146), (4, 30510147)],
+            (3051, 305102) => &[(4, 30510201)],
+            (3052, 305201) => &[(2, 303052011), (3, 303052010), (4, 303052018)],
+            (3056, 305601) => &[(1, 30560151), (3, 30560152), (4, 30560153)],
+            // Rank four replaces the periodic mycelium application itself.
+            (3056, 305602) if rank >= 4 => &[(1, 30560204), (3, 30560206)],
+            (3056, 305602) => &[(1, 30560202), (3, 30560206)],
+            (3062, 306201) => &[(1, 30620144), (4, 30620147)],
+            (3063, 306301) => &[(1, 30630151), (2, 30630161), (3, 30630171)],
+            // The first rank grants its reader passive through buff 30650202.
+            (3065, 306501) => &[(3, 30650202), (4, 30650203)],
             (3070, 307001) => &[(2, 307001742), (3, 307001743)],
-            (3111, 311101) => &[(1, 31110201), (3, 31110203)],
-            (3081, 308101) => &[(1, 30810201)],
+            // The upgraded payout consumes the same stacks as the original.
+            (3072, 307201) if rank >= 3 => &[(1, 303072010), (3, 303072012), (4, 303072013)],
+            (3072, 307201) => &[(1, 303072010), (2, 303072011)],
+            (3073, 307301) => &[(1, 30730201), (4, 30730202)],
+            (3074, 307401) => &[(1, 2270001), (3, 2270002)],
+            (3074, 307402) => &[(1, 30740203), (1, 30740213), (3, 30740253), (4, 30740263)],
+            (3079, 307901) => &[(3, 307903033)],
+            (3081, 308101) => &[(1, 30810201), (2, 30810251), (4, 30810301)],
+            (3083, 308301) => &[(1, 308301911)],
+            (3084, 308401) => &[(1, 230001), (2, 230002), (2, 230003)],
+            (3086, 308601) => &[(1, 30864111), (2, 30864112), (3, 30864113)],
+            (3087, 308701) => &[(1, 30870301), (2, 30870302)],
             (3088, 308801) => &[(1, 308801911), (1, 308801921), (3, 308802111)],
+            (3094, 309401) => &[(3, 30941181)],
+            (3095, 309501) => &[(2, 309501511)],
+            (3097, 309701) => &[(1, 30970201)],
+            (3111, 311101) => &[(1, 31110201), (3, 31110203)],
             _ => return,
         };
         for &(required_rank, skill_id) in additions {

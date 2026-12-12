@@ -8,7 +8,7 @@ use crate::engine::{
     runtime::{determinism::RoundDeterminism, drain},
     skill::{
         action::{SkillActionEvent, SkillExecutionMode, SkillInvocation, SkillPhase, SkillRequest},
-        buff_act::{BuffActRuleError, registry},
+        buff_act::registry,
         effect::SkillEffectCatalog,
         rule::output::RuleOp,
         target::{TargetContext, TargetPool},
@@ -80,6 +80,7 @@ fn setup(fight: &Fight) -> BattleManagers {
             target_uid: 10,
             skill_id: 31472131,
             hero_id: 3147,
+            initial_shift: 0,
             max_position: 9,
             team_type: 1,
         }))
@@ -264,17 +265,29 @@ fn charging_respects_the_card_area_and_cap() {
             }))
             .unwrap();
     }
-    let before = managers.card.clone();
-    let Err(drain::DrainError::BuffActRule(BuffActRuleError::ChargeSovereignCard(error))) = publish(
+    let skill = managers.card.played()[2].skill_id;
+    let level = |managers: &BattleManagers| {
+        managers
+            .card
+            .sovereign_level(
+                10,
+                skill,
+                3,
+                crate::engine::manager::card::SovereignEnhancement::Single,
+            )
+            .unwrap()
+    };
+    let before = level(&managers);
+    publish(
         &mut managers,
         action(&catalog, 10, 31470111, 1, SkillExecutionMode::Active),
-    ) else {
-        panic!("queued charging must remain explicit");
-    };
-    assert_eq!(
-        error.failure,
-        super::ChargeFailure::QueuedCard { card_index: 3 }
-    );
-    assert_eq!(error.args, Some([1, 3, 2, 4, 5, 6, 7, 8]));
-    assert_eq!(managers.card, before);
+    )
+    .unwrap();
+    assert_eq!(level(&managers), before + 1);
+    publish(
+        &mut managers,
+        action(&catalog, 10, 31470111, 4, SkillExecutionMode::Active),
+    )
+    .unwrap();
+    assert_eq!(level(&managers), before + 1);
 }

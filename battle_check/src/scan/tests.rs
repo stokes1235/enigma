@@ -3,6 +3,36 @@ use super::*;
 mod slots;
 
 #[test]
+fn vila_song_audit_keeps_the_original_inactive_conversion_ids() {
+    crate::init_config().unwrap();
+    let db = config::get();
+    let mut catalog = SkillEffectCatalog::default();
+    let mut skills = (30870131..=30870136)
+        .chain(30870331..=30870336)
+        .map(|id| Pending { id, path: "Vila".to_owned() })
+        .collect::<VecDeque<_>>();
+    let mut report = Report::default();
+    scan_closure(
+        db,
+        battle::catalog::BattleCatalog::new(db),
+        &mut catalog,
+        &mut skills,
+        &mut VecDeque::new(),
+        &mut report,
+    );
+    let notes = report.notes.iter()
+        .filter(|note| note.starts_with("InactiveLegacyBuffConversion "))
+        .collect::<Vec<_>>();
+    assert_eq!(notes.len(), 12);
+    assert!(notes.iter().any(|note| note.contains("slot 4 effect=30870131 raw=60029#30870112#30870122")));
+    assert!(notes.iter().any(|note| note.contains("slot 5 effect=30870136 raw=60029#30870119#30870143")));
+    assert!(!report.warnings.iter().any(|warning| warning.contains("UnreachableBuffConversion")));
+    for buff in [30870111, 30870121, 30870142, 30870311, 30870321, 30870342] {
+        assert!(report.checked_buffs.contains(&buff), "live song {buff}");
+    }
+}
+
+#[test]
 fn capability_gaps_are_not_ready() {
     let mut report = Report::default();
     report.gap(
@@ -137,10 +167,14 @@ fn episode_roots_include_configured_trial_hero_builds() {
         .map(|pending| pending.id)
         .collect::<HashSet<_>>();
     for id in [
-        31_410_111, 30_530_111, 31_411_141, 436_315, 30_530_150, 431_115,
+        31_410_111, 30_530_161, 31_411_141, 436_315, 30_530_150, 431_115,
     ] {
         assert!(ids.contains(&id), "missing trial hero skill {id}");
     }
+    assert!(
+        !ids.contains(&30_530_111),
+        "trial kept Tooth Fairy's base skill"
+    );
 
     let mut catalog = SkillEffectCatalog::from_roots(
         db,
@@ -277,6 +311,31 @@ fn non_device_max_roots_keep_character_groups_and_ultimate() {
     assert!(ids.contains(&31345111));
     assert!(ids.contains(&31344121));
     assert!(ids.contains(&31345131));
+}
+
+#[test]
+fn scan_keeps_intermediate_portrait_and_euphoria_skills() {
+    crate::init_config().unwrap();
+    let mut skills = VecDeque::new();
+    collect_hero_build_roots(
+        3053,
+        None,
+        Some((305301, 4)),
+        config::get(),
+        &mut skills,
+        &mut Report::default(),
+    )
+    .unwrap();
+    let ids = skills
+        .into_iter()
+        .map(|pending| pending.id)
+        .collect::<HashSet<_>>();
+    for id in [
+        30530161, 30530164, 30530167, 30530182, 30530183, 30530184, 30530152, 30530154, 30530156,
+    ] {
+        assert!(ids.contains(&id), "missing Tooth Fairy skill {id}");
+    }
+    assert!(!ids.contains(&30530114));
 }
 
 #[test]

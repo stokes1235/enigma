@@ -13,6 +13,49 @@ use crate::engine::{
 
 pub(super) struct Handler;
 pub(super) struct ChildUidHandler;
+pub(super) struct RemoveHandler;
+
+pub(super) fn supports_remove(behavior: &ParsedBehavior) -> bool {
+    matches!(behavior.args.as_slice(), [buff_id, attr, rate]
+        if *buff_id > 0 && AttrId::from_raw(*attr).is_some() && *rate > 0)
+}
+
+impl BehaviorHandler for RemoveHandler {
+    fn references(behavior: &ParsedBehavior) -> RuleReferences {
+        RuleReferences {
+            buffs: behavior.arg(0).into_iter().collect(),
+            ..Default::default()
+        }
+    }
+
+    fn emit_ops(context: BehaviorOpContext<'_>, behavior: &ParsedBehavior) -> Option<Vec<RuleOp>> {
+        let [buff_id, raw_attr, rate] = behavior.args.as_slice() else {
+            return None;
+        };
+        let layers = context
+            .managers
+            .buff
+            .buff_id_amount(context.source_uid, *buff_id);
+        if layers <= 0 || context.managers.hp.shield(context.target_uid) == 0 {
+            return Some(Vec::new());
+        }
+        let stat = context
+            .managers
+            .origin_attribute(context.source_uid, AttrId::from_raw(*raw_attr)?);
+        let amount = crate::engine::damage::scale_permille(stat, rate.saturating_mul(layers));
+        if amount <= 0 {
+            return Some(Vec::new());
+        }
+        Some(vec![RuleOp::Command(BattleCommand::Hp(
+            crate::engine::manager::hp::HpCommand::RemoveShield {
+                origin: super::command_origin(behavior)?,
+                source_uid: context.source_uid,
+                target_uid: context.target_uid,
+                amount,
+            },
+        ))])
+    }
+}
 
 type ShieldFormula = (
     i32,
@@ -25,6 +68,17 @@ type ShieldFormula = (
 );
 
 fn formula(behavior: &ParsedBehavior, stack_bonus: bool) -> Option<ShieldFormula> {
+    if behavior.spec.kind == BehaviorKind::SupplyShield {
+        let [buff_id, attr, rate, limit] = behavior.args.as_slice() else {
+            return None;
+        };
+        let basis = AttrId::from_raw(*attr)?;
+        if *buff_id <= 0 || *rate <= 0 || *limit <= 0 {
+            return None;
+        }
+        let max_rate = i32::try_from(i64::from(*rate) * i64::from(*limit) / 1000).ok()?;
+        return Some((*buff_id, basis, *rate, basis, max_rate, None, None));
+    }
     match behavior.args.as_slice() {
         [buff_id, raw_attr, rate, _, raw_max_attr, max_rate] => Some((
             *buff_id,
@@ -143,7 +197,7 @@ fn emit_ops(
             max_attr,
             max_rate,
             scope: match behavior.spec.kind {
-                BehaviorKind::SupplyShield2 => ShieldScope::Entity,
+                BehaviorKind::SupplyShield | BehaviorKind::SupplyShield2 => ShieldScope::Entity,
                 BehaviorKind::SupplyTeamShareShield => ShieldScope::TeamShared,
                 _ => return None,
             },

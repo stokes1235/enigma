@@ -56,6 +56,30 @@ pub struct ContractManager {
 }
 
 impl ContractManager {
+    pub(crate) fn restore(
+        &mut self,
+        buffs: &super::buff::BuffManager,
+        entities: &super::entity::EntityManager,
+    ) {
+        use crate::engine::skill::buff_act::registry::BuffActKind;
+        for bound_uid in entities.ordered_uids() {
+            let Some(owner_uid) =
+                buffs.buff_act_source_uid(bound_uid, BuffActKind::BeContractedBuff)
+            else {
+                continue;
+            };
+            if bound_uid != owner_uid
+                && entities.model_id(owner_uid) == Some(3100)
+                && entities.team_type(bound_uid) == entities.team_type(owner_uid)
+                && buffs.has_buff_act_kind(owner_uid, BuffActKind::ContractBuff)
+            {
+                self.owner_uid = Some(owner_uid);
+                self.bound_uid = Some(bound_uid);
+                return;
+            }
+        }
+    }
+
     pub fn execute(&mut self, command: ContractCommand) -> Result<ContractChange, ContractError> {
         match command {
             ContractCommand::Offer {

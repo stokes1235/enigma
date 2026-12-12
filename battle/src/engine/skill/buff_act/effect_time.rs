@@ -7,8 +7,9 @@ pub const ROUND_END_AFTER_SETTLEMENT: i32 = 304;
 pub const ROUND_END_FINAL_SETTLEMENT: i32 = 307;
 pub const ROUND_START_INITIAL_DURATION: i32 = 100;
 pub const ROUND_START_BEFORE_CONDITION_DURATION: i32 = 102;
-pub const ROUND_START_CONDITION_DURATION_STAGES: [i32; 2] = [
+pub const ROUND_START_CONDITION_DURATION_STAGES: [i32; 3] = [
     ROUND_START_INITIAL_DURATION,
+    101,
     ROUND_START_BEFORE_CONDITION_DURATION,
 ];
 pub const ROUND_START_DURATION: i32 = 103;
@@ -64,6 +65,7 @@ effect_time_definitions! {
     105 => BuffActEvent::Runtime(EventKind::RoundStartCard),
     106 => BuffActEvent::Runtime(EventKind::RoundStartCard),
     107 => BuffActEvent::Runtime(EventKind::ActionQueueCommitted),
+    108 => BuffActEvent::Runtime(EventKind::ActionQueueCommitted),
     201 => BuffActEvent::Runtime(EventKind::SkillAction); SkillPhase::Immediate,
     210 => BuffActEvent::Runtime(EventKind::SkillAction); SkillPhase::AfterHit,
     208 => BuffActEvent::Runtime(EventKind::SkillCast),
@@ -76,6 +78,7 @@ effect_time_definitions! {
     211 => BuffActEvent::Runtime(EventKind::SmallRoundEnd),
     301 => BuffActEvent::Runtime(EventKind::SmallRoundEnd),
     212 => BuffActEvent::Runtime(EventKind::AllyAction),
+    214 => BuffActEvent::Runtime(EventKind::AllyAction),
     302 => BuffActEvent::Runtime(EventKind::RoundEnd),
     306 => BuffActEvent::Runtime(EventKind::RoundEnd),
     305 => BuffActEvent::Runtime(EventKind::ExPointOverflow),
@@ -144,6 +147,7 @@ pub fn supports_duration_policy(take_stage: i32) -> bool {
         || take_stage == ROUND_END_FINAL_SETTLEMENT
         || ROUND_START_CARD_STAGES.contains(&take_stage)
         || definition.duration_phase.is_some()
+        || take_stage == 208
         || definition.event == BuffActEvent::Runtime(EventKind::ActionQueueCommitted)
         || definition.event == BuffActEvent::Runtime(EventKind::AllyAction)
         || definition.event == BuffActEvent::Runtime(EventKind::SmallRoundEnd)
@@ -203,15 +207,20 @@ mod tests {
     }
 
     #[test]
-    fn before_ap_resolution_owns_action_queue_duration() {
+    fn action_queue_expires_before_ap_and_recollection_buffs_in_order() {
         assert_eq!(
             classify(107),
             BuffActEvent::Runtime(EventKind::ActionQueueCommitted)
         );
         assert_eq!(
             duration_stages_for_event(EventKind::ActionQueueCommitted).collect::<Vec<_>>(),
-            vec![107]
+            vec![107, 108]
         );
+        assert_eq!(
+            classify(108),
+            BuffActEvent::Runtime(EventKind::ActionQueueCommitted)
+        );
+        assert!(supports_duration_policy(108));
     }
 
     #[test]
@@ -234,7 +243,9 @@ mod tests {
         assert!(supports_duration_policy(ROUND_END_FINAL_SETTLEMENT));
         assert!(!supports_duration_policy(209));
         assert!(!supports_duration_policy(205));
-        assert!(!supports_duration_policy(101));
+        for stage in [101, 208, 214] {
+            assert!(supports_duration_policy(stage));
+        }
     }
 
     #[test]

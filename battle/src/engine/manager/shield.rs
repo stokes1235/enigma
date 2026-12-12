@@ -88,9 +88,14 @@ fn plan(
     managers: &BattleManagers,
     command: ShieldCommand,
 ) -> Result<ShieldPlan, ShieldCommandError> {
-    let carrier_uid = managers
-        .buff
-        .buff_family_carrier_uid(command.target_uid, command.buff_id);
+    let supply = command.origin.key.opcode == 60118;
+    let carrier_uid = if supply {
+        managers.buff.shield_carrier_uid(command.target_uid)
+    } else {
+        managers
+            .buff
+            .buff_family_carrier_uid(command.target_uid, command.buff_id)
+    };
     let cumulative = (command.scope == ShieldScope::Entity)
         .then(|| {
             crate::engine::skill::buff_act::shield::cumulative_attr_rate(
@@ -122,12 +127,26 @@ fn plan(
         .multiplier_bonus
         .map(|(attr, rate)| (managers.origin_attribute(attribute_source_uid, attr), rate));
     let amount = shield_amount(basis, amount_rate, multiplier_bonus);
-    // The intermediate product may exceed i32 even when the final shield
-    // limit is perfectly representable. Saturate only after division.
-    let max = (i64::from(managers.origin_attribute(attribute_source_uid, command.max_attr))
-        * i64::from(command.max_rate)
-        / 1000)
-        .clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
+    // NewBabel tops up the existing shield. The original shield's caster and
+    // formula determine its cap even when a different card supplies the top-up.
+    let mut max = shield_amount(
+        managers.origin_attribute(attribute_source_uid, command.max_attr),
+        command.max_rate,
+        None,
+    );
+    if supply
+        && let Some(uid) = carrier_uid
+        && let Some(carrier) = managers.buff.snapshot(command.target_uid, uid)
+        && let (Some(id), Some(caster)) = (carrier.buff_id, carrier.from_uid)
+        && let Some((attr, rate)) =
+            crate::engine::skill::buff_act::shield::configured_attr_rate(id, caster, &managers.buff)
+        && command.amount_rate > 0
+    {
+        let basis = managers.origin_attribute(caster, attr);
+        max = (i128::from(basis) * i128::from(rate) * i128::from(command.max_rate)
+            / (1000 * i128::from(command.amount_rate)))
+        .clamp(0, i128::from(i32::MAX)) as i32;
+    }
 
     match command.scope {
         ShieldScope::Entity => {

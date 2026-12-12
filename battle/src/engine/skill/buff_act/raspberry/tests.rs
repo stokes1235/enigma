@@ -357,6 +357,7 @@ fn primary_team_raspberry_removes_temporary_capacity_with_the_feast() {
             act_id: 1041,
             act_value: 525,
             duration_expired: false,
+            dispelled: false,
         }),
     )
     .unwrap();

@@ -14,6 +14,7 @@ pub enum EnchantedType {
     Rouge2Treasure = 10_009,
     Lorenz = 10_010,
     Ramona = 10_011,
+    Preserved = 10_013,
 }
 
 impl EnchantedType {
@@ -38,6 +39,7 @@ impl TryFrom<i32> for EnchantedType {
             10_009 => Ok(Self::Rouge2Treasure),
             10_010 => Ok(Self::Lorenz),
             10_011 => Ok(Self::Ramona),
+            10_013 => Ok(Self::Preserved),
             _ => Err(()),
         }
     }

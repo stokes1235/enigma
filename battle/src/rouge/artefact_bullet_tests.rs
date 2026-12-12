@@ -80,6 +80,7 @@ fn change(
         act_id: 0,
         act_value: 0,
         duration_expired: false,
+        dispelled: false,
     }
 }
 

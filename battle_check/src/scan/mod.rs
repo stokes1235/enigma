@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
 use anyhow::{Context, Result, bail};
 use battle::tooling::scan::{
     BuffPolicy, ConditionDriver, ConditionRoute, ConditionTiming, Destiny, ParsedBehavior,
-    ParsedCondition, ParsedConditionKind, Passive, RouteError, SkillEffectCatalog, SkillEffectSlot,
+    ParsedCondition, ParsedConditionKind, RouteError, SkillEffectCatalog, SkillEffectSlot,
     behavior::{self, is_supported},
     buff_act::{
         self,

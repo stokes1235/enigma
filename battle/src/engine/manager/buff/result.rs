@@ -145,6 +145,7 @@ impl BuffReplaceResult {
                     .copied()
                     .unwrap_or_default(),
                 duration_expired: false,
+                dispelled: false,
             }));
             for fanout in &applied.fanout {
                 push_added(events, fanout);
@@ -177,6 +178,7 @@ impl BuffReplaceResult {
                             .copied()
                             .unwrap_or_default(),
                         duration_expired: false,
+                        dispelled: false,
                     },
                 ))
             }));
@@ -227,6 +229,7 @@ impl BuffReplaceResult {
                             .unwrap_or_default()
                     },
                     duration_expired: false,
+                    dispelled: false,
                 })
             })
             .collect::<Vec<_>>();

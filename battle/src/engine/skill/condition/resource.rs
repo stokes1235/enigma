@@ -22,6 +22,11 @@ pub fn ex_point_full(_: i32, _: &str, args: &[String]) -> Option<ParsedCondition
     args.is_empty().then_some(ParsedConditionKind::ExPointFull)
 }
 
+pub fn round_moxie_gained(_: i32, _: &str, args: &[String]) -> Option<ParsedConditionKind> {
+    let [threshold] = parse_fixed(args)?;
+    (threshold > 0).then_some(ParsedConditionKind::RoundMoxieGainedAtLeast(threshold))
+}
+
 fn ex_point(args: &[String], compare: ConditionCompare) -> Option<ParsedConditionKind> {
     Some(ParsedConditionKind::ExPoint {
         compare,
@@ -101,6 +106,13 @@ pub fn other_ally_ex_point_increase(
     args: &[String],
 ) -> Option<ParsedConditionKind> {
     ex_point_increase(args, ExPointIncreaseScope::OtherAlly)
+}
+
+pub fn process_stress_once(_: i32, _: &str, args: &[String]) -> Option<ParsedConditionKind> {
+    let [outcome @ (3 | 4)] = parse_fixed(args)? else {
+        return None;
+    };
+    Some(ParsedConditionKind::ProcessStressOnce(outcome))
 }
 
 pub fn power_compare(_: i32, _: &str, args: &[String]) -> Option<ParsedConditionKind> {
@@ -225,6 +237,7 @@ pub fn lost_power(_: i32, _: &str, args: &[String]) -> Option<ParsedConditionKin
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ResourceEvent {
+    Stress { target_uid: i64, outcome: i32 },
     ExPoint {
         target_uid: i64,
         kind: i32,
@@ -262,6 +275,7 @@ pub(crate) fn has_event_condition(conditions: &[ParsedCondition]) -> bool {
         ParsedConditionKind::ExPointDecrease { .. }
         | ParsedConditionKind::ExPointLost
         | ParsedConditionKind::ExPointIncrChange { .. }
+        | ParsedConditionKind::ProcessStressOnce(_)
         | ParsedConditionKind::PowerIncrChange { .. }
         | ParsedConditionKind::PowerOverflow { .. }
         | ParsedConditionKind::PowerConsumed { .. }
@@ -279,6 +293,7 @@ fn has_event_kind(kind: &ParsedConditionKind) -> bool {
         ParsedConditionKind::ExPointDecrease { .. }
         | ParsedConditionKind::ExPointLost
         | ParsedConditionKind::ExPointIncrChange { .. }
+        | ParsedConditionKind::ProcessStressOnce(_)
         | ParsedConditionKind::PowerIncrChange { .. }
         | ParsedConditionKind::PowerOverflow { .. }
         | ParsedConditionKind::PowerConsumed { .. }
@@ -369,6 +384,12 @@ fn event_condition_count(
                 return 0;
             };
             i32::from(delta < 0 && condition_targets.contains(&target_uid))
+        }
+        ParsedConditionKind::ProcessStressOnce(expected) => {
+            let ResourceEvent::Stress { target_uid, outcome } = event else {
+                return 0;
+            };
+            i32::from(outcome == *expected && condition_targets.contains(&target_uid))
         }
         ParsedConditionKind::PowerIncrChange {
             power_id,
@@ -552,6 +573,7 @@ fn event_condition_count(
             random_roll.map_or(1, |roll| i32::from(roll < *threshold))
         }
         ParsedConditionKind::AccBuffAddedCount { .. }
+        | ParsedConditionKind::AccEnemyBuffTypeAddedCount { .. }
         | ParsedConditionKind::AccBuffTypeAddedCount { .. } => 0,
         _ => i32::from(conditions_match(
             std::slice::from_ref(condition),

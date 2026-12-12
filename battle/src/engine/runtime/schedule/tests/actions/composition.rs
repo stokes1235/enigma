@@ -131,6 +131,7 @@ fn invalidated_card_keeps_composition_and_play_rewards_separate() {
             target_uid: 10,
             skill_id: 31472131,
             hero_id: 3147,
+            initial_shift: 0,
             max_position: 1,
             team_type: 1,
         }))

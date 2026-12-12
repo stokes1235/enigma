@@ -112,9 +112,11 @@ pub(super) fn damage_window_remove_ops(
 ) -> Option<Vec<RuleOp>> {
     let origin = super::command_origin(behavior)?;
     Some(
-        behavior
-            .arg_list(0)?
+        (0..behavior.raw_args.len().max(1))
+            .map(|index| behavior.arg_list(index))
+            .collect::<Option<Vec<_>>>()?
             .into_iter()
+            .flatten()
             .filter(|buff_id| *buff_id > 0)
             .map(|buff_id| {
                 if matches!(buff_id, 31110202 | 31110203) {
@@ -272,7 +274,12 @@ pub(super) fn dispel_commands(
             BuffCommand::Remove(BuffRemove {
                 origin,
                 target_uid,
-                selector: BuffRemoveSelector::ExactId(buff_id),
+                selector: if buff_id == 31010121 && behavior.spec.kind == BehaviorKind::Disperse2 {
+                    // All six ranks of White Rum's channel share one type.
+                    BuffRemoveSelector::IdOrType(buff_id)
+                } else {
+                    BuffRemoveSelector::ExactId(buff_id)
+                },
             })
         })
         .collect::<Vec<_>>();

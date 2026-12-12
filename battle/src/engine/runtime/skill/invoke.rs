@@ -25,6 +25,10 @@ pub(super) fn resource_event(event: &BattleEvent) -> Option<ResourceEvent> {
             kind: change.kind.as_wire(),
             delta: change.applied_delta,
         }),
+        BattleEvent::StressResolved { target_uid, outcome } => Some(ResourceEvent::Stress {
+            target_uid: *target_uid,
+            outcome: *outcome,
+        }),
         BattleEvent::EurekaChanged(change) => Some(ResourceEvent::Eureka {
             target_uid: change.target_uid,
             eureka_id: change.power_id,
@@ -109,6 +113,12 @@ pub(super) fn apply_event_context(
         context.action_dealt_damage = action.damage_amount > 0;
         context.action_kill_count = action.kill_count;
         context.action_crit_count = action.crit_count;
+        // Count real recipients, not the configured maximum of a mass spell.
+        // A planned crit on a dodged target must not satisfy AttackAllCrit.
+        context.action_all_targets_crit = action.is_attack
+            && action.crit_count > 0
+            && action.crit_count as usize == action.attacked_target_uids.len()
+            && action.target_uids.iter().all(|uid| action.attacked_target_uids.contains(uid));
         context.action_guard_break_count = action.guard_break_count;
         context.additional_moxie = action.additional_moxie;
         context.extra_skill_kind = action.extra_skill_kind;
@@ -135,6 +145,14 @@ pub(super) fn apply_event_context(
             context.removed_buff_id = change.buff_id;
             context.removed_buff_target_uid = change.target_uid;
             context.removed_buff_duration_expired = change.duration_expired;
+            context.dispelled_status_id = if change.dispelled {
+                catalog
+                    .buff_status(change.buff_id)
+                    .map(|status| status as i32)
+                    .unwrap_or_default()
+            } else {
+                0
+            };
         }
         BattleEvent::BuffRejected(change) => {
             context.runtime_target_uid = change.target_uid;
@@ -187,7 +205,11 @@ pub(super) fn apply_event_context(
             }
             context.active_skill_id = hit.skill_id;
             context.active_skill_source_uid = hit.source_uid;
-            context.active_skill_rank = catalog.skill_rank(hit.skill_id);
+            context.active_skill_rank = crate::engine::skill::action::effective_skill_rank(
+                managers,
+                hit.source_uid,
+                hit.skill_id,
+            );
             context.logic_target = effects.logic_target(hit.skill_id);
             context.damage_target_count_kind =
                 catalog.damage_target_count_kind(context.logic_target);
@@ -207,6 +229,15 @@ pub(super) fn apply_event_context(
             context.runtime_target_uid = change.owner_uid;
         }
         BattleEvent::EntityDied(death) => context.runtime_target_uid = death.target_uid,
+        BattleEvent::EntityMoved {
+            target_uid,
+            from,
+            to,
+            ..
+        } => {
+            context.runtime_target_uid = *target_uid;
+            context.moved_positions = from - to;
+        }
         BattleEvent::EntityEntered { target_uid }
         | BattleEvent::EntityTransformed { target_uid } => context.runtime_target_uid = *target_uid,
         BattleEvent::ExPointChanged(change) | BattleEvent::ExPointOverflow(change) => {
@@ -215,6 +246,7 @@ pub(super) fn apply_event_context(
             context.ex_point_delta = change.applied_delta;
             context.additional_moxie = change.applied_delta.max(0);
         }
+        BattleEvent::StressResolved { target_uid, .. } => context.runtime_target_uid = *target_uid,
         BattleEvent::EurekaChanged(change) => {
             context.runtime_target_uid = change.target_uid;
             if change.applied_delta < 0 {

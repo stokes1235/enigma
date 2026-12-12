@@ -201,12 +201,16 @@ pub(super) fn parse_slot(db: &GameDB, raw: RawSlot<'_>) -> Result<SkillEffectSlo
     {
         return Err(target_error(target));
     }
-    let target_from_condition = parsed_target.code == 999;
+    // Noire's repeat bonus uses 0 (all targets of this action) with a caster
+    // condition. Collect the bonus on each hit so penetration stays local too.
+    let per_hit_status_bonus = parsed_target.code == 0
+        && behavior.spec.kind == BehaviorKind::SkillRateAttrByTargetBuffType;
+    let target_from_condition = parsed_target.code == 999 || per_hit_status_bonus;
     let target = match parsed_target {
         target if target.code == 999 && parsed_condition_target.code != 0 => {
             parsed_condition_target.clone()
         }
-        target if target.code == 999 => {
+        target if target.code == 999 || per_hit_status_bonus => {
             let target = parse_target(logic_target).ok_or_else(|| target_error(logic_target))?;
             if !crate::engine::skill::target::is_supported_target(&target) {
                 return Err(target_error(logic_target));

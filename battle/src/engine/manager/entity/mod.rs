@@ -2,6 +2,9 @@ use std::collections::HashMap;
 
 use sonettobuf::{Fight, FightEntityInfo, HeroAttribute};
 
+mod formation;
+pub use formation::FormationMove;
+
 use crate::engine::{
     entity::passive::{Passive, PassiveSourceKind},
     event::payload::BattleEvent,
@@ -24,6 +27,7 @@ pub(crate) enum RosterLane {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EntityOperation {
+    Reposition(FormationMove),
     SummonCombatant { model_id: i32, position: i32 },
     SummonSpecial { model_id: i32 },
     Transform { model_id: i32, parameters: [i32; 2] },
@@ -69,6 +73,7 @@ pub struct EntityChanges {
 impl EntityChanges {
     pub fn events(&self) -> Vec<BattleEvent> {
         match self.operation {
+            EntityOperation::Reposition(movement) => movement.events(self.source_uid),
             EntityOperation::SummonCombatant { .. } | EntityOperation::SummonSpecial { .. } => self
                 .entity
                 .uid
@@ -100,6 +105,7 @@ pub struct EntityManager {
     reserve_order: HashMap<i32, Vec<i64>>,
     order: Vec<i64>,
     identity_order: Vec<i64>,
+    reordered_teams: Vec<i32>,
     replacements: HashMap<i64, FightEntityInfo>,
     passive_sources: HashMap<i64, HashMap<i32, PassiveSourceKind>>,
     battle_rule_passives: HashMap<i32, Vec<i32>>,
@@ -240,6 +246,7 @@ impl EntityManager {
             roster_lanes,
             reserve_order,
             identity_order: order.clone(),
+            reordered_teams: Vec::new(),
             order,
             replacements: HashMap::new(),
             passive_sources,
@@ -275,6 +282,9 @@ impl EntityManager {
             return Err(EntityCommandError::InvalidCommand);
         }
         let entity = match command.operation {
+            EntityOperation::Reposition(movement) => {
+                self.commit_formation_move(command.source_uid, movement, hp)?
+            }
             EntityOperation::SummonCombatant { model_id, position } => {
                 if model_id <= 0
                     || !self.combat_position_available(

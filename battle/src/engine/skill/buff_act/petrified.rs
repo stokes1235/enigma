@@ -1,6 +1,6 @@
 use crate::engine::{
     event::payload::BattleEvent,
-    manager::buff::{BuffCommand, BuffRemove, BuffRemoveSelector},
+    manager::buff::{BuffCommand, BuffManager, BuffRemove, BuffRemoveSelector},
     skill::{
         effect::catalog::{SkillEffectCatalog, SkillEffectTag},
         rule::output::{BattleCommand, RuleOp},
@@ -12,6 +12,7 @@ use super::{registry::BuffActKind, subscriber_is_kind};
 
 pub fn rule_ops(
     catalog: &SkillEffectCatalog,
+    buffs: &BuffManager,
     subscriber: &BuffActSubscriber,
     event: &BattleEvent,
 ) -> Option<Vec<RuleOp>> {
@@ -23,6 +24,7 @@ pub fn rule_ops(
     };
     if hit.target_uid != subscriber.owner_uid
         || catalog.effect_tag(hit.skill_id) != SkillEffectTag::RealityDamage as i32
+        || buffs.has_buff_act_kind(hit.source_uid, BuffActKind::RetainPetrified)
     {
         return Some(Vec::new());
     }
@@ -90,17 +92,18 @@ mod tests {
 
     #[test]
     fn only_reality_damage_removes_petrification() {
+        let buffs = BuffManager::default();
         let mut catalog = SkillEffectCatalog::default();
         catalog.insert_effect_tag(1, SkillEffectTag::RealityDamage as i32);
         catalog.insert_effect_tag(2, SkillEffectTag::MentalDamage as i32);
 
         assert!(
-            rule_ops(&catalog, &subscriber(), &hit(2))
+            rule_ops(&catalog, &buffs, &subscriber(), &hit(2))
                 .unwrap()
                 .is_empty()
         );
         assert!(matches!(
-            rule_ops(&catalog, &subscriber(), &hit(1))
+            rule_ops(&catalog, &buffs, &subscriber(), &hit(1))
                 .unwrap()
                 .as_slice(),
             [RuleOp::Command(BattleCommand::Buff(BuffCommand::Remove(

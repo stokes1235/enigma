@@ -4,6 +4,43 @@ use super::parse::{
 };
 use super::*;
 
+// In 3.9 each portrait grants the same song buff at all three incantation
+// ranks. The ordinary ultimate still lists the former rank 2 and 3 sources.
+// Keep those slots on older tables and leave malformed live rows diagnosable.
+pub(super) fn inactive_vila_conversion(
+    slot: &SkillEffectSlot,
+    earlier: &[SkillEffectSlot],
+    has_buff: impl Fn(i32) -> bool,
+    has_buff_type: impl Fn(i32) -> bool,
+) -> bool {
+    let behavior = &slot.behavior;
+    if behavior.spec.kind != BehaviorKind::RemoveBuffToAddBuff {
+        return false;
+    }
+    let [source, _] = behavior.args.as_slice() else {
+        return false;
+    };
+    let old_source = match (behavior.effect_id, behavior.slot) {
+        (30870131, 4) => 30870112,
+        (30870131, 5) => 30870113,
+        (30870132..=30870134, 4) => 30870115,
+        (30870132..=30870134, 5) => 30870116,
+        (30870135..=30870136, 4) => 30870118,
+        (30870135..=30870136, 5) => 30870119,
+        _ => return false,
+    };
+    *source == old_source && !has_buff(*source) && !has_buff_type(*source)
+        && earlier.iter().any(|live| {
+            live.behavior.slot == 3
+                && live.behavior.spec.kind == BehaviorKind::RemoveBuffToAddBuff
+                && live.target == slot.target
+                && live.condition_target == slot.condition_target
+                && live.conditions == slot.conditions
+                && live.compiled_route.is_ok()
+                && matches!(live.behavior.args.as_slice(), [from, to] if has_buff(*from) && has_buff(*to))
+        })
+}
+
 impl SkillEffectCatalog {
     pub fn from_game_db(db: &GameDB) -> Self {
         let mut catalog = Self::default();
@@ -148,6 +185,12 @@ impl SkillEffectCatalog {
             while let Some(skill_id) = skills.pop_front() {
                 if !seen_skills.insert(skill_id) {
                     continue;
+                }
+                // A choice card stores only the primary id in the roster.
+                // Its selected incantation (and any channel it grants) must
+                // already be compiled when the play operation arrives.
+                if let Some(choice) = db.fight_card_choice.get(skill_id) {
+                    skills.extend(numeric_ids(&choice.choice_sk_ills));
                 }
                 if let Some(reinforced) = db
                     .hero_upgrade_breaklevel
@@ -311,6 +354,30 @@ impl SkillEffectCatalog {
                 Ok(mut slot) => {
                     slot.behavior.effect_id = row.id;
                     slot.behavior.slot = index as u8 + 1;
+                    if inactive_vila_conversion(
+                        &slot,
+                        &slots,
+                        |id| db.skill_buff.get(id).is_some(),
+                        |id| db.skill_bufftype.get(id).is_some(),
+                    ) {
+                        self.inactive_buff_conversions.push(slot.behavior);
+                        continue;
+                    }
+                    // On 3.9, Liang's third facet changes the field expiry
+                    // trigger but still uses the second facet's five counters.
+                    // Its five referenced cleanup skills are absent from the
+                    // table. Reuse the cleanup for the matching counter only.
+                    if (31100501..=31100505).contains(&row.id)
+                        && index == 2
+                        && slot.behavior.spec.key.opcode == 50012
+                        && slot.behavior.arg(0) == Some(row.id + 5)
+                        && db.skill.get(row.id + 5).is_none()
+                    {
+                        let counter = row.id - 31100501;
+                        let cleanup = 31100266 + counter;
+                        slot.behavior.args[0] = cleanup;
+                        slot.behavior.raw_args[0] = cleanup.to_string();
+                    }
                     if matches!(row.id, 31403161 | 31404161)
                         && slot.behavior.spec.key.opcode == 50008
                         && slot.behavior.args.first() == Some(&31401151)
@@ -375,15 +442,10 @@ impl SkillEffectCatalog {
             slots,
         });
         self.insert_effect_tag(row.id, row.effect_tag);
-        if let Some(target) = parse_target(&row.logic_target).filter(|target| {
-            crate::engine::skill::target::is_supported_target(
-                &crate::engine::skill::target::TargetRequest {
-                    code: target.code,
-                    raw: Vec::new(),
-                },
-            )
-        }) {
-            self.insert_logic_target(row.id, target.code);
+        if let Some(target) = parse_target(&row.logic_target)
+            .filter(crate::engine::skill::target::is_supported_target)
+        {
+            self.logic_targets.insert(row.id, target);
         } else {
             self.issues.entry(row.id).or_default().push(target_issue(
                 row.id,

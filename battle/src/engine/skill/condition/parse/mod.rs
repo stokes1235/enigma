@@ -41,11 +41,31 @@ pub enum ParsedConditionKind {
         period: i32,
     },
     ActionOrder(i32),
+    FormationPosition(i32),
+    Moved {
+        direction: i32,
+        distance: i32,
+        at_least: bool,
+    },
+    PerMove {
+        direction: i32,
+        cap: i32,
+    },
+    RelativeHealth {
+        higher: bool,
+    },
+    CounterpartGender(i32),
+    EnemyStatusDispelled(Vec<i32>),
+    FallenAlliesOnEntry,
+    PerAllyPosition {
+        ahead: bool,
+    },
     ActionOrderRange {
         start: i32,
         count: i32,
     },
     None(NoneMode),
+    InRouge2,
     SovereignCardCreated,
     RankAtLeast(i32),
     BuffId {
@@ -83,6 +103,10 @@ pub enum ParsedConditionKind {
         threshold: i32,
     },
     BuffGroup(Vec<i32>),
+    BuffGroupAtLeast {
+        group_id: i32,
+        threshold: i32,
+    },
     PerBuffGroupCount {
         group_id: i32,
     },
@@ -91,6 +115,10 @@ pub enum ParsedConditionKind {
         divisor: i32,
     },
     PerBullet {
+        divisor: i32,
+        max_count: i32,
+    },
+    PerTeamBullet {
         divisor: i32,
         max_count: i32,
     },
@@ -153,6 +181,10 @@ pub enum ParsedConditionKind {
         type_ids: Vec<i32>,
         threshold: i32,
     },
+    AccEnemyBuffTypeAddedCount {
+        type_ids: Vec<i32>,
+        threshold: i32,
+    },
     HpPermille {
         compare: ConditionCompare,
         threshold: i32,
@@ -182,6 +214,9 @@ pub enum ParsedConditionKind {
     },
     CardAnchor(card::AnchorOrder),
     HandSkillPresence(Vec<i32>),
+    MaxCardEffectTag(card::SpellGroup),
+    CardEffectTagCount(card::SpellGroup),
+    RiderAction(i32),
     RoundUsedMinimumRank {
         minimum_rank: i32,
         threshold: i32,
@@ -191,6 +226,7 @@ pub enum ParsedConditionKind {
         threshold: i32,
     },
     ExPointFull,
+    RoundMoxieGainedAtLeast(i32),
     ExSkillLevel(i32),
     ExSkillLevels(Vec<i32>),
     Synchronization {
@@ -212,6 +248,7 @@ pub enum ParsedConditionKind {
     Random {
         threshold: i32,
     },
+    ProcessStressOnce(i32),
     PowerCompare {
         compare_code: i32,
         power_id: i32,
@@ -321,6 +358,10 @@ pub enum ParsedConditionKind {
         compare: ConditionCompare,
         threshold: i32,
     },
+    TeamDamageTypeAtLeast {
+        damage_type: crate::engine::skill::target::EntityDamageType,
+        threshold: i32,
+    },
     OtherAllyDamageTypeCount {
         damage_type: crate::engine::skill::target::EntityDamageType,
         max_count: i32,
@@ -330,6 +371,7 @@ pub enum ParsedConditionKind {
     ActiveUseSkill {
         slot: i32,
     },
+    ActiveAllyAttackAgainstGroup(i32),
     ActiveAllyUseSkill {
         slot: i32,
     },
@@ -360,6 +402,8 @@ pub enum ParsedConditionKind {
     SourceDamageType(crate::engine::skill::target::EntityDamageType),
     AttackerDamageType(crate::engine::skill::target::EntityDamageType),
     AttackCrit,
+    AttackAllCrit,
+    SingleAttackCrit,
     BeforeCrit,
     GuardBroken,
     EntityBroken,
@@ -549,6 +593,34 @@ pub(super) fn multi_hp_segment(
     Some(ParsedConditionKind::MultiHpSegment(first_i32(raw_args)?))
 }
 
+pub(super) fn fallen_allies(_: i32, _: &str, args: &[String]) -> Option<ParsedConditionKind> {
+    args.is_empty()
+        .then_some(ParsedConditionKind::FallenAlliesOnEntry)
+}
+
+pub(super) fn relative_health(
+    opcode: i32,
+    _: &str,
+    args: &[String],
+) -> Option<ParsedConditionKind> {
+    args.is_empty()
+        .then_some(ParsedConditionKind::RelativeHealth {
+            higher: opcode == 3201,
+        })
+}
+
+pub(super) fn gender(_: i32, _: &str, args: &[String]) -> Option<ParsedConditionKind> {
+    let [gender] = parse_fixed(args)?;
+    matches!(gender, 1 | 2).then_some(ParsedConditionKind::CounterpartGender(gender))
+}
+
+pub(super) fn ally_position(opcode: i32, _: &str, args: &[String]) -> Option<ParsedConditionKind> {
+    args.is_empty()
+        .then_some(ParsedConditionKind::PerAllyPosition {
+            ahead: opcode == 574002,
+        })
+}
+
 pub(super) fn hp_less(_: i32, _: &str, raw_args: &[String]) -> Option<ParsedConditionKind> {
     Some(ParsedConditionKind::HpPermille {
         compare: ConditionCompare::LessThan,
@@ -634,6 +706,15 @@ pub(super) fn mental_damage(_: i32, _: &str, raw_args: &[String]) -> Option<Pars
         .then_some(ParsedConditionKind::AttackerDamageType(
             crate::engine::skill::target::EntityDamageType::Mental,
         ))
+}
+
+pub(super) fn attack_all_crit(_: i32, _: &str, args: &[String]) -> Option<ParsedConditionKind> {
+    args.is_empty().then_some(ParsedConditionKind::AttackAllCrit)
+}
+
+pub(super) fn single_attack_crit(_: i32, _: &str, args: &[String]) -> Option<ParsedConditionKind> {
+    args.is_empty()
+        .then_some(ParsedConditionKind::SingleAttackCrit)
 }
 
 pub(super) fn attack_crit(_: i32, _: &str, raw_args: &[String]) -> Option<ParsedConditionKind> {

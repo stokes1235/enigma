@@ -695,6 +695,30 @@ fn equip_bonus(game: &config::GameDB, input: &StatInputs) -> Stats {
     }
 }
 
+pub(crate) fn equipment_crit_rate(
+    game: &config::GameDB,
+    entity: &sonettobuf::FightEntityInfo,
+) -> i32 {
+    let equips = entity.equips.iter().chain(
+        entity
+            .trial_equip
+            .iter()
+            .filter(|_| entity.equips.is_empty()),
+    );
+    equips
+        .filter_map(|equip| {
+            let input = StatInputs {
+                equip_id: equip.equip_id?,
+                equip_level: equip.equip_lv?,
+                equip_break_level: equip.break_lv.unwrap_or_default(),
+                ..Default::default()
+            };
+            // Critical rate is a flat secondary stat from the break table.
+            Some(equip_break_bonus(game, &input, Stats::default()).cri)
+        })
+        .sum()
+}
+
 fn equip_break_bonus(game: &config::GameDB, input: &StatInputs, base: Stats) -> Stats {
     let Some(equip) = game.equip.get(input.equip_id) else {
         return Stats::default();

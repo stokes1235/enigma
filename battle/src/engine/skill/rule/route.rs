@@ -173,7 +173,13 @@ fn compile_branch(
             && conditions.iter().any(|other| {
                 other.opcode == 45102 && other.type_name == "HeroRoundInterval"
             });
-        if predicate_only || event_guard || interval_guard {
+        // On an ultimate the effect tag is a filter on the same cast. Do not
+        // subscribe a second time during HitPassives or change tag-only rules.
+        let ultimate_tag_guard = definition.key.matches(34210, "UseSkillEffectTag")
+            && conditions.iter().any(|other| {
+                other.opcode == 25210 && other.type_name == "UseExSkill"
+            });
+        if predicate_only || event_guard || interval_guard || ultimate_tag_guard {
             continue;
         }
 
@@ -182,6 +188,13 @@ fn compile_branch(
             ConditionDriver::Setup(setup) => setup.key == definition.key,
         });
         let candidate = match (contextual, contextual_driver) {
+            _ if matches!(condition.kind, ParsedConditionKind::RiderAction(_)) => {
+                ConditionDriver::Trigger(ConditionTrigger {
+                    key: definition.key,
+                    event: EventKind::AllyAction,
+                    phase: None,
+                })
+            }
             (true, Some(driver)) => driver,
             _ => match definition.role {
                 ConditionRole::Predicate => continue,

@@ -1,5 +1,80 @@
 use super::*;
 
+// Each completion of Grey Blue's heat threshold is a separate BuffIdAdd
+// event. Leaving the hidden marker in place turns later grants into refreshes.
+pub(super) fn heat_threshold_ops(
+    context: &BehaviorOpContext<'_>,
+    behavior: &ParsedBehavior,
+) -> Option<Vec<RuleOp>> {
+    let buff_id = behavior.arg(0)?;
+    if buff_id != 31350201 || behavior.spec.kind != BehaviorKind::AddBuff {
+        return None;
+    }
+    let origin = command_origin(behavior)?;
+    let mut ops = Vec::new();
+    for _ in 0..context.transfer_count {
+        let grant = grant_command(
+            context.source_uid,
+            context.target_uid,
+            1,
+            context.event,
+            behavior,
+        )?;
+        ops.push(RuleOp::Command(BattleCommand::Buff(grant)));
+        ops.push(RuleOp::Command(BattleCommand::Buff(BuffCommand::Remove(
+            BuffRemove {
+                origin,
+                target_uid: context.target_uid,
+                selector: BuffRemoveSelector::IdOrType(buff_id),
+            },
+        ))));
+    }
+    Some(ops)
+}
+
+// Each planet occupies one slot in the shared FIFO. Each of Jessica's
+// poison applications also needs its own duration and settlement event.
+pub(super) fn independent_grant_ops(
+    context: &BehaviorOpContext<'_>,
+    behavior: &ParsedBehavior,
+) -> Option<Vec<RuleOp>> {
+    if behavior.spec.kind != BehaviorKind::AddBuff {
+        return None;
+    }
+    let buff_id = behavior.arg(0)?;
+    let amount = behavior
+        .arg(1)
+        .unwrap_or(1)
+        .checked_mul(context.transfer_count)?;
+    if amount <= 1 {
+        return None;
+    }
+    if buff_id != 30560206 {
+        if behavior.arg(1)? <= 1 {
+            return None;
+        }
+        let capacity =
+            crate::engine::manager::buff::BuffPolicy::for_buff_id(buff_id)?.shared_group_capacity?;
+        if capacity.group_id != 6 {
+            return None;
+        }
+    }
+    let grant = BuffGrant {
+        origin: command_origin(behavior)?,
+        source_uid: context.source_uid,
+        target_uid: context.target_uid,
+        buff_id,
+        amount: None,
+        occurrences: 1,
+        child_uid_reservations: 0,
+    };
+    Some(
+        (0..amount)
+            .map(|_| RuleOp::Command(BattleCommand::Buff(BuffCommand::Grant(grant))))
+            .collect(),
+    )
+}
+
 pub(super) fn grant_command(
     source_uid: i64,
     target_uid: i64,
@@ -48,7 +123,9 @@ pub(super) fn random_pool_grant_commands(
     let definition = super::registry::find(behavior)?;
     if !matches!(
         definition.kind,
-        BehaviorKind::AddBuffRanId | BehaviorKind::AddBuffRanTypeId
+        BehaviorKind::AddBuffRanId
+            | BehaviorKind::AddBuffRanTypeId
+            | BehaviorKind::AddBuffRanTypeGroup
     ) {
         return None;
     }
@@ -67,7 +144,7 @@ pub(super) fn random_pool_grant_commands(
                 .managers
                 .buff
                 .has_buff_id(context.target_uid, *buff_id),
-            BehaviorKind::AddBuffRanTypeId => true,
+            BehaviorKind::AddBuffRanTypeId | BehaviorKind::AddBuffRanTypeGroup => true,
             _ => false,
         })
         .collect::<Vec<_>>();
@@ -116,7 +193,10 @@ pub(super) fn random_pool_grant_commands(
                 source_uid: context.source_uid,
                 target_uid: context.target_uid,
                 buff_id,
-                amount: None,
+                amount: context
+                    .managers
+                    .catalog()
+                    .buff_pool_amount(behavior.arg(0)?, buff_id),
                 occurrences: 1,
                 child_uid_reservations: 0,
             },
@@ -145,7 +225,9 @@ fn resolve_random_buff_pool(
     let definition = super::registry::find(behavior)?;
     if !matches!(
         definition.kind,
-        BehaviorKind::AddBuffRanId | BehaviorKind::AddBuffRanTypeId
+        BehaviorKind::AddBuffRanId
+            | BehaviorKind::AddBuffRanTypeId
+            | BehaviorKind::AddBuffRanTypeGroup
     ) {
         return None;
     }

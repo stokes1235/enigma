@@ -7,7 +7,7 @@ use crate::engine::{
             ExPointChange, ExPointCommand, ExPointCompleteSynchronization,
             ExPointConfigureSynchronization, ExPointPublishSynchronizationHit,
             ExPointRecordSynchronizationAction, ExPointRecordSynchronizationDamage,
-            SynchronizationDefinition,
+            SynchronizationDefinition, SynchronizationEffect,
         },
         hp::{DamageEffectKind, DamageRecord, HpCommand, HurtDamageFromType},
     },
@@ -48,6 +48,18 @@ impl BehaviorHandler for Handler {
     }
 
     fn references(behavior: &ParsedBehavior) -> RuleReferences {
+        if behavior.spec.kind == BehaviorKind::EzioBigSkillWeapon1 {
+            return RuleReferences {
+                buffs: behavior.arg(0).into_iter().collect(),
+                ..Default::default()
+            };
+        }
+        if behavior.spec.kind == BehaviorKind::EzioReuseDead {
+            return RuleReferences {
+                skills: behavior.arg(0).into_iter().collect(),
+                ..Default::default()
+            };
+        }
         RuleReferences {
             skills: definition(behavior)
                 .map(|definition| definition.skills.to_vec())
@@ -60,10 +72,47 @@ impl BehaviorHandler for Handler {
 }
 
 fn emit_ops(
-    context: BehaviorOpContext<'_>,
+    mut context: BehaviorOpContext<'_>,
     behavior: &ParsedBehavior,
     catalog: &SkillEffectCatalog,
 ) -> Option<Vec<RuleOp>> {
+    if matches!(
+        behavior.spec.kind,
+        BehaviorKind::EzioBigSkillWeapon1 | BehaviorKind::EzioBigSkillWeapon3
+    ) {
+        return Some(vec![RuleOp::Command(
+            BattleCommand::ConfigureSynchronizationEffect {
+                target_uid: context.source_uid,
+                effect: effect(behavior)?,
+            },
+        )]);
+    }
+    if behavior.spec.kind == BehaviorKind::EzioOrigin {
+        let assassination = crate::engine::skill::buff_act::assassination::target_modifier(
+            context.managers,
+            context.source_uid,
+            context.target_uid,
+            context.target.active_skill_assassinate,
+            None,
+            None,
+        );
+        return Some(
+            genesis_op(
+                &mut context,
+                behavior,
+                effect(behavior)?,
+                assassination.final_damage_bonus,
+            )
+            .into_iter()
+            .collect(),
+        );
+    }
+    if matches!(
+        behavior.spec.kind,
+        BehaviorKind::EzioReuseDead | BehaviorKind::EzioAddSynchronizationByDead
+    ) {
+        return death_reaction_ops(context, behavior);
+    }
     if behavior.spec.kind == BehaviorKind::EzioBigSkillCheckTimes {
         return synchronization_progress_ops(context, behavior);
     }
@@ -78,6 +127,123 @@ fn emit_ops(
             definition,
         }),
     ))])
+}
+
+pub(super) fn supports_effect(behavior: &ParsedBehavior) -> bool {
+    effect(behavior).is_some()
+}
+
+fn effect(behavior: &ParsedBehavior) -> Option<SynchronizationEffect> {
+    match (behavior.spec.kind, behavior.args.as_slice()) {
+        (BehaviorKind::EzioBigSkillWeapon1, &[buff_id, cost, rate])
+            if buff_id > 0 && cost > 0 && rate > 0 =>
+        {
+            Some(SynchronizationEffect::AdditionalActions {
+                buff_id,
+                cost,
+                rate,
+            })
+        }
+        (
+            BehaviorKind::EzioOrigin | BehaviorKind::EzioBigSkillWeapon3,
+            &[group, per_stack, base, threshold, enhanced, crit_at],
+        ) if group > 0
+            && per_stack > 0
+            && base > 0
+            && threshold > 0
+            && enhanced > 0
+            && crit_at >= threshold =>
+        {
+            Some(SynchronizationEffect::Genesis {
+                group,
+                per_stack,
+                base,
+                threshold,
+                enhanced,
+                crit_at,
+            })
+        }
+        _ => None,
+    }
+}
+
+pub(super) fn supports_death_follow_up(behavior: &ParsedBehavior) -> bool {
+    matches!(behavior.args.as_slice(), [skill, limit] if *skill > 0 && *limit > 0)
+}
+
+fn death_reaction_ops(
+    context: BehaviorOpContext<'_>,
+    behavior: &ParsedBehavior,
+) -> Option<Vec<RuleOp>> {
+    use crate::engine::{
+        event::payload::BattleEvent,
+        skill::{
+            action::{SkillExecutionMode, SkillInvocation, SkillStart},
+            condition::extra::ExtraSkillKind,
+        },
+    };
+    let Some(BattleEvent::AllyAction(action)) = context.event else {
+        return Some(Vec::new());
+    };
+    let source_uid = context.source_uid;
+    if action.kill_count == 0
+        || context.pool.team_type(action.source_uid) != Some(context.source_team)
+        || context.managers.hp.current(source_uid) <= 0
+    {
+        return Some(Vec::new());
+    }
+    let origin = super::command_origin(behavior)?;
+    if behavior.spec.kind == BehaviorKind::EzioAddSynchronizationByDead {
+        return Some(vec![RuleOp::Command(BattleCommand::ExPoint(
+            ExPointCommand::Change(ExPointChange {
+                origin,
+                source_uid,
+                target_uid: source_uid,
+                delta: behavior.arg(0)?,
+                config_effect: 0,
+                effect_type: EffectType::Expointchange as i32,
+            }),
+        ))]);
+    }
+    let [skill_id, limit] = behavior.args.as_slice() else {
+        return None;
+    };
+    if !context
+        .managers
+        .can_fire_buff_act(source_uid, 0, origin.key, *limit)
+    {
+        return Some(Vec::new());
+    }
+    let hp = &context.managers.hp;
+    let Some(target) = context
+        .pool
+        .enemies(source_uid, true)
+        .iter()
+        .filter(|enemy| hp.current(enemy.uid) > 0)
+        .min_by(|a, b| {
+            let left = i64::from(hp.current(a.uid)) * i64::from(hp.max(b.uid));
+            let right = i64::from(hp.current(b.uid)) * i64::from(hp.max(a.uid));
+            left.cmp(&right)
+        })
+    else {
+        return Some(Vec::new());
+    };
+    let mut invocation = SkillInvocation::from(SkillRequest {
+        source_uid,
+        skill_id: *skill_id,
+    });
+    invocation.target = SkillTarget::Explicit(target.uid);
+    invocation.mode = SkillExecutionMode::Active;
+    invocation.start = SkillStart::AfterCurrentAction;
+    invocation.extra_skill_kind = Some(ExtraSkillKind::FollowUp);
+    Some(vec![
+        RuleOp::MarkBuffActFired {
+            owner_uid: source_uid,
+            buff_uid: 0,
+            key: origin.key,
+        },
+        RuleOp::Skill(invocation),
+    ])
 }
 
 fn synchronization_progress_ops(
@@ -140,8 +306,90 @@ fn synchronization_progress_ops(
     Some(ops)
 }
 
+fn genesis_op(
+    context: &mut BehaviorOpContext<'_>,
+    behavior: &ParsedBehavior,
+    effect: SynchronizationEffect,
+    assassination_bonus: i32,
+) -> Option<RuleOp> {
+    use crate::engine::{
+        damage::{DamageFormulaInput, calculate_with_trace_for_version, handler, modifiers},
+        manager::hp::{HpLoss, HurtInfoData},
+    };
+    let SynchronizationEffect::Genesis {
+        group,
+        per_stack,
+        base,
+        threshold,
+        enhanced,
+        crit_at,
+    } = effect
+    else {
+        return None;
+    };
+    let managers = context.managers;
+    let source_uid = context.source_uid;
+    let target_uid = context.target_uid;
+    if managers.hp.current(target_uid) <= 0
+        || context.pool.team_type(target_uid) == Some(context.source_team)
+    {
+        return None;
+    }
+    let stacks = managers.buff.buff_group_amount(target_uid, group);
+    let bonus = if stacks >= threshold {
+        enhanced
+    } else {
+        per_stack
+    };
+    let mut input = DamageFormulaInput::genesis(
+        managers.origin_attribute(source_uid, AttrId::Attack),
+        base.saturating_add(stacks.saturating_mul(bonus)),
+        modifiers::genesis_multiplier(managers, source_uid, target_uid),
+    );
+    input.final_rate = input.final_rate.saturating_add(assassination_bonus);
+    let skill_id = context.target.active_skill_id;
+    input.is_crit = stacks >= crit_at
+        && context.determinism.roll_crit(
+            skill_id,
+            source_uid,
+            target_uid,
+            handler::crit_chance(source_uid, target_uid, context.pool, managers),
+        );
+    if input.is_crit {
+        input.crit_multiplier =
+            handler::crit_damage_multiplier(source_uid, target_uid, context.pool, managers);
+    }
+    let amount = calculate_with_trace_for_version(input, managers.fight_version()).amount;
+    Some(RuleOp::Command(BattleCommand::Hp(HpCommand::Lose(
+        HpLoss {
+            origin: super::command_origin(behavior)?,
+            source_uid,
+            target_uid,
+            amount,
+            config_effect: behavior.config_effect,
+            hurt: Some(HurtInfoData {
+                from_uid: source_uid,
+                is_crit: input.is_crit,
+                career_restraint: false,
+                reduce_hp: 0,
+                effect_id: context.active_skill_id,
+                skill_id,
+                damage_from: HurtDamageFromType::SkillEffect,
+                buff_act_id: 0,
+                buff_uid: 0,
+                hurt_effect_type: if input.is_crit {
+                    EffectType::Origincrit
+                } else {
+                    EffectType::Origindamage
+                } as i32,
+                display_amount: Some(amount),
+            }),
+        },
+    ))))
+}
+
 fn damage_rule_ops(
-    context: BehaviorOpContext<'_>,
+    mut context: BehaviorOpContext<'_>,
     behavior: &ParsedBehavior,
     catalog: &SkillEffectCatalog,
 ) -> Option<Vec<RuleOp>> {
@@ -244,8 +492,26 @@ fn damage_rule_ops(
         None,
         None,
     );
-    if assassination.final_damage_bonus != 0 {
-        attack_attributes.push((AttrId::FinalDmgBonus, assassination.final_damage_bonus));
+    let effect = context
+        .managers
+        .ex_point
+        .synchronization_effect(context.source_uid);
+    let physical_bonus = match effect {
+        Some(SynchronizationEffect::Genesis { .. }) => 0,
+        Some(SynchronizationEffect::AdditionalActions { rate, .. }) => {
+            let technique = context
+                .managers
+                .origin_attribute(context.source_uid, AttrId::CriticalTechnique)
+                - context
+                    .managers
+                    .origin_attribute(context.target_uid, AttrId::CriticalTechnique);
+            assassination.final_damage_bonus
+                + technique.max(0) / 100 * rate * progress.completed_actions
+        }
+        None => assassination.final_damage_bonus,
+    };
+    if physical_bonus != 0 {
+        attack_attributes.push((AttrId::FinalDmgBonus, physical_bonus));
     }
     for attr_id in [AttrId::CriticalDmg, AttrId::DmgBonus] {
         let delta = crate::engine::skill::buff_act::target_attack_attribute_delta(
@@ -425,6 +691,18 @@ fn damage_rule_ops(
         damage.hurt.hurt_effect_type = EffectType::Damage as i32;
         command = HpCommand::SettleAccumulatedDamage(*damage);
         ops.push(RuleOp::Command(BattleCommand::Hp(command)));
+        // The sequence settles as one ultimate. Apply its additional genesis
+        // hit once, independently of the number of preceding choices.
+        if let Some(profile) = effect
+            && let Some(op) = genesis_op(
+                &mut context,
+                behavior,
+                profile,
+                assassination.final_damage_bonus,
+            )
+        {
+            ops.push(op);
+        }
         ops.push(RuleOp::Command(BattleCommand::Buff(BuffCommand::Remove(
             BuffRemove {
                 origin,

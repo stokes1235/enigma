@@ -8,7 +8,7 @@ fn sovereign_card_generation_has_an_exact_runtime_route() {
         runtime_event(1133, "UnnamedAddSpCard", 105),
         Some(EventKind::RoundStartCard)
     );
-    assert!(definition.completion_gap.is_some());
+    assert!(definition.completion_gap.is_none());
     assert!(definition.runtime.fallible_scoped_handler.is_some());
     for args in [
         &[31472131, 9, 31470001][..],
@@ -92,7 +92,10 @@ fn each_change_attr_requires_exact_attribute_arguments() {
     assert!(!supports(&[205, -1, 102, 150]));
     assert!(!supports(&[205, 0, 999, 150]));
     assert!(!supports(&[205, 0, 102, -1]));
-    assert!(!supports(&[101, 40, 101, 40]));
+    assert!(supports(&[101, 40, 101, 40]));
+    assert!(supports(&[101, 80, 101, 80]));
+    assert!(!supports(&[101, 40, 102, 40]));
+    assert!(!supports(&[101, -40, 101, 40]));
     assert!(!supports(&[206, 0, 206, 100]));
 }
 
@@ -855,6 +858,8 @@ fn passive_state_consumers_reject_unsupported_argument_shapes() {
         ),
         (933, "SubBuff", vec![31260201], vec![0]),
         (951, "CardNotCalSize", vec![31340161], vec![]),
+        (1062, "HeatScaleDecrCounter", vec![50], vec![0]),
+        (1114, "HeatScaleBurnAddFix", vec![1000], vec![]),
         (1137, "EntityExSkillNotCalSize", vec![], vec![1]),
         (
             1053,

@@ -9,7 +9,7 @@ use crate::engine::{
         effect::SkillEffectCatalog,
         rule::{CommandOrigin, DefinitionKey, RuleDomain, output::RuleOp},
         target::{
-            TargetContext, TargetPool, TargetRequest, TargetResolver, request::SOURCE_TARGET_CODE,
+            TargetContext, TargetPool, TargetResolver, request::SOURCE_TARGET_CODE,
             resolve::preserves_selected_frame_target,
         },
     },
@@ -39,6 +39,8 @@ pub(in crate::engine::runtime) struct SkillExecution {
     pub(super) resolved_hit_additional_damage: Vec<LinkedDamagePlan>,
     pub(super) activated_additional_damage: Vec<LinkedDamagePlan>,
     pub(super) temporary_damage_buffs: Vec<(CommandOrigin, i32)>,
+    conditional_leech: Vec<(i64, i32)>,
+    pub(super) leech_heal: i32,
     pub(super) pending_additional_damage: Vec<HpCommand>,
     pending_after_damage_ops: Vec<RuleOp>,
     pending_after_damage_frame_owner: Option<crate::engine::runtime::record::FrameOwner>,
@@ -75,7 +77,11 @@ impl SkillExecution {
                 &[invocation.plan.source_uid],
                 crate::engine::skill::buff_act::registry::BuffActKind::Bullet,
             ) > 0,
-            rank: managers.catalog().skill_rank(invocation.plan.skill_id),
+            rank: crate::engine::skill::action::effective_skill_rank(
+                managers,
+                invocation.plan.source_uid,
+                invocation.plan.skill_id,
+            ),
             ultimate: catalog.is_big_skill(invocation.plan.skill_id),
             support: crate::rouge::is_support_card(
                 managers,
@@ -184,6 +190,8 @@ impl SkillExecution {
             resolved_hit_additional_damage: Vec::new(),
             activated_additional_damage: Vec::new(),
             temporary_damage_buffs: Vec::new(),
+            conditional_leech: Vec::new(),
+            leech_heal: 0,
             pending_additional_damage: Vec::new(),
             pending_after_damage_ops: Vec::new(),
             pending_after_damage_frame_owner: None,
@@ -225,6 +233,8 @@ impl SkillExecution {
             resolved_hit_additional_damage: Vec::new(),
             activated_additional_damage: Vec::new(),
             temporary_damage_buffs: Vec::new(),
+            conditional_leech: Vec::new(),
+            leech_heal: 0,
             pending_additional_damage: Vec::new(),
             pending_after_damage_ops: Vec::new(),
             pending_after_damage_frame_owner: None,
@@ -332,6 +342,18 @@ impl SkillExecution {
 
     pub(in crate::engine::runtime) fn record_guard_breaks(&mut self, count: i32) {
         self.context.action_guard_break_count += count.max(0);
+    }
+
+    pub(in crate::engine::runtime) fn record_leech(&mut self, target_uid: i64, damage: i32) {
+        if let Some((_, rate)) = self
+            .conditional_leech
+            .iter()
+            .find(|(uid, _)| *uid == target_uid)
+        {
+            self.leech_heal = self
+                .leech_heal
+                .saturating_add(crate::engine::damage::scale_permille(damage.max(0), *rate));
+        }
     }
 
     pub(in crate::engine::runtime) fn record_damage(&mut self, amount: i32) {
@@ -514,6 +536,7 @@ fn hp_command_target(command: HpCommand) -> i64 {
         HpCommand::Heal(value) => value.target_uid,
         HpCommand::SetCurrent(value) => value.target_uid,
         HpCommand::GrantShield(value) => value.target_uid,
+        HpCommand::RemoveShield { target_uid, .. } => target_uid,
         HpCommand::AdjustMax(value) => value.target_uid,
     }
 }
@@ -797,6 +820,13 @@ pub(super) fn damage_ops(
             }),
         );
     }
+    let main_target_rate = crate::engine::skill::buff_act::attack_skill_rate_up::rate_term(
+        managers,
+        catalog,
+        source_uid,
+        skill_id,
+        effect_skill_id,
+    );
     let active_rate_terms =
         crate::engine::skill::buff_act::life_attack_fix_rate::active_damage_rate_terms(
             source_uid,
@@ -952,7 +982,11 @@ pub(super) fn damage_ops(
                 .as_deref(),
         );
         execution.context.active_skill_assassinate |= assassination.assassinate;
-        if assassination.final_damage_bonus != 0 {
+        let bonus_to_genesis = matches!(
+            managers.ex_point.synchronization_effect(source_uid),
+            Some(crate::engine::manager::ex_point::SynchronizationEffect::Genesis { .. })
+        );
+        if assassination.final_damage_bonus != 0 && !bonus_to_genesis {
             attack_attributes.push((
                 crate::engine::entity::attr::AttrId::FinalDmgBonus,
                 assassination.final_damage_bonus,
@@ -1020,6 +1054,7 @@ pub(super) fn damage_ops(
                 composition: modifier.composition,
             })
             .chain(active_rate_terms.iter().copied())
+            .chain(main_target_rate.filter(|_| additional_main_target == Some(target_uid)))
             .chain(rend.as_ref().and_then(|rend| rend.rate_term(target_uid)))
             .collect::<Vec<_>>();
         let linked_rate_terms = linked_modifiers
@@ -1062,6 +1097,17 @@ pub(super) fn damage_ops(
                 )
             });
         let main_target = main_target == Some(target_uid);
+        // Compare HP before dealing damage. The conditional modifier can
+        // differ for every recipient of the same card.
+        let leech = attack_attributes
+            .iter()
+            .filter_map(|(id, delta)| {
+                (*id == crate::engine::entity::attr::AttrId::LeechRate).then_some(*delta)
+            })
+            .sum::<i32>();
+        if leech > 0 {
+            execution.conditional_leech.push((target_uid, leech));
+        }
         let attack_plan = AttackPlan {
             source_uid,
             target_uid,
@@ -1205,7 +1251,7 @@ pub(super) fn damage_ops(
                                 .assassination_rate_marks_at_action_start
                                 .as_deref(),
                         );
-                    if linked_assassination.final_damage_bonus != 0 {
+                    if linked_assassination.final_damage_bonus != 0 && !bonus_to_genesis {
                         additional_attributes.push((
                             crate::engine::entity::attr::AttrId::FinalDmgBonus,
                             linked_assassination.final_damage_bonus,
@@ -1329,10 +1375,7 @@ fn damage_targets(
 ) -> (Vec<i64>, usize, usize) {
     let source_uid = invocation.plan.source_uid;
     let skill_id = invocation.plan.skill_id;
-    let request = TargetRequest {
-        code: catalog.logic_target(effect_skill_id),
-        raw: Vec::new(),
-    };
+    let request = catalog.logic_target_request(effect_skill_id);
     if let Some(rend) = rend {
         let targets = rend.targets();
         let base_count = targets.len();
@@ -1354,6 +1397,23 @@ fn damage_targets(
     } else {
         execution.modifiers.redirected_damage_targets.clone()
     };
+    if source_uid == crate::engine::manager::emitter::UID
+        && execution.modifiers.redirected_damage_targets.is_empty()
+        && let Some(marked) = pool.enemies(source_uid, true).iter().find(|enemy| {
+            managers.hp.current(enemy.uid) > 0
+                && managers.buff.has_buff_act_kind(
+                    enemy.uid,
+                    crate::engine::skill::buff_act::registry::BuffActKind::EmitterMainTarget,
+                )
+        })
+        && !targets.is_empty()
+    {
+        if let Some(index) = targets.iter().position(|uid| *uid == marked.uid) {
+            targets.swap(0, index);
+        } else {
+            targets[0] = marked.uid;
+        }
+    }
     let base_count = catalog
         .target_limit(effect_skill_id)
         .max(managers.catalog().target_count(request.code).max(0) as usize)

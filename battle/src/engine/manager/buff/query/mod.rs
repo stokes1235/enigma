@@ -259,6 +259,21 @@ impl BuffManager {
             .sum()
     }
 
+    // A zero selector applies to timed effects granted by the caster. Nonzero
+    // selectors in grant_duration_delta instead belong to the recipient.
+    pub(crate) fn outgoing_duration_delta(&self, hp: &HpManager, caster: i64) -> i32 {
+        if hp.current(caster) <= 0 || !self.has_buff_act_kind(caster, BuffActKind::BuffRoundAdd) {
+            return 0;
+        }
+        self.active_features_for_owner(hp, caster)
+            .iter()
+            .filter_map(|feature| match feature.values.as_slice() {
+                [604, 0, rounds] if *rounds > 0 => Some(*rounds),
+                _ => None,
+            })
+            .sum()
+    }
+
     pub(crate) fn grant_duration_delta(
         &self,
         hp: &HpManager,
@@ -689,6 +704,21 @@ impl BuffManager {
         type_ids.len() as i32
     }
 
+    pub(crate) fn group_snapshots(&self, uid: i64, group_id: i32) -> Vec<sonettobuf::BuffInfo> {
+        self.buffs
+            .iter()
+            .filter(|active| {
+                active.effective
+                    && active.owner_uid == uid
+                    && active
+                        .definition
+                        .as_ref()
+                        .is_some_and(|definition| definition.group == group_id)
+            })
+            .map(|active| active.buff.clone())
+            .collect()
+    }
+
     pub fn buff_group_amount(&self, uid: i64, group_id: i32) -> i32 {
         self.buffs
             .iter()
@@ -854,6 +884,34 @@ impl BuffManager {
                         + definition
                             .features()
                             .iter()
+                            .filter(|feature| attr_id == AttrId::CriticalRate
+                                && feature.arguments_supported
+                                && feature.kind == Some(BuffActKind::EquipAttr))
+                            .filter_map(|feature| {
+                                let rate = *feature.values.get(2)?;
+                                let base = self.entities.iter()
+                                    .find(|entity| entity.uid == uid)?.equipment_crit_rate;
+                                Some(crate::engine::damage::scale_permille(base, rate))
+                            })
+                            .sum::<i32>()
+                        + definition
+                            .features()
+                            .iter()
+                            .filter(|feature| feature.arguments_supported
+                                && feature.kind == Some(BuffActKind::BeAttackAccrualFixAttr))
+                            .filter_map(|feature| {
+                                let [act_id, attr, 0, _, rate, limit] = feature.values.as_slice() else {
+                                    return None;
+                                };
+                                if AttrId::from_raw(*attr) != Some(attr_id) {
+                                    return None;
+                                }
+                                Some(self.act_value(active.buff.uid?, *act_id).min(*limit).saturating_mul(*rate))
+                            })
+                            .sum::<i32>()
+                        + definition
+                            .features()
+                            .iter()
                             .filter(|feature| {
                                 feature.kind == Some(BuffActKind::AttrAndLayerAttr)
                             })
@@ -986,7 +1044,10 @@ impl BuffManager {
                     .iter()
                     .any(|feature| {
                         feature.arguments_supported
-                            && feature.kind == Some(BuffActKind::EachChangeAttr)
+                            && matches!(
+                                feature.kind,
+                                Some(BuffActKind::EachChangeAttr | BuffActKind::FixAttrAddFrom)
+                            )
                     })
                     .then(|| {
                         crate::engine::skill::buff_act::each_change_attr::attribute_delta(
@@ -1222,7 +1283,10 @@ impl BuffManager {
                 active.definition.as_ref().is_some_and(|definition| {
                     definition.features().iter().any(|feature| {
                         feature.arguments_supported
-                            && feature.kind == Some(BuffActKind::EachChangeAttr)
+                            && matches!(
+                                feature.kind,
+                                Some(BuffActKind::EachChangeAttr | BuffActKind::FixAttrAddFrom)
+                            )
                     })
                 })
             })

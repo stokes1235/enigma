@@ -71,16 +71,27 @@ impl CardManager {
         owner_uid: i64,
         kind: SovereignEnhancement,
         team_type: i32,
-    ) -> Result<CardChange, CardCommandError> {
+    ) -> Result<Option<CardChange>, CardCommandError> {
         if owner_uid == 0 || team_type != 1 {
             return Err(CardCommandError::InvalidCommand);
         }
-        let (index, card) = self
+        let held = self
             .hand()
             .iter()
-            .enumerate()
-            .find(|(_, card)| card.uid == Some(owner_uid) && Self::is_sovereign(card))
-            .ok_or(CardCommandError::InvalidCommand)?;
+            .position(|card| card.uid == Some(owner_uid) && Self::is_sovereign(card));
+        let (index, card) = if let Some(index) = held {
+            (index, &self.hand()[index])
+        } else {
+            let (index, played) = self
+                .played()
+                .iter()
+                .enumerate()
+                .find(|(_, played)| {
+                    played.card.uid == Some(owner_uid) && Self::is_sovereign(&played.card)
+                })
+                .ok_or(CardCommandError::InvalidCommand)?;
+            (index, &played.card)
+        };
         let mut state = required_state(card)?;
         let level = state.level_mut(kind);
         if *level >= 4 {
@@ -94,11 +105,17 @@ impl CardManager {
             .ok_or(CardCommandError::InvalidCommand)?
             .value =
             Some(serde_json::to_string(&state).map_err(|_| CardCommandError::InvalidCommand)?);
+        // A queued card no longer has a hand slot. Its invocation reads this
+        // exact played-card record at resolution time.
+        if held.is_none() {
+            self.played[index].card = card;
+            return Ok(None);
+        }
         self.deck.hand_mut()[index] = card.clone();
-        Ok(CardChange::SovereignCharged {
+        Ok(Some(CardChange::SovereignCharged {
             card,
             index,
             team_type,
-        })
+        }))
     }
 }

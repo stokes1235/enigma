@@ -23,6 +23,23 @@ fn parses_exact_exclude_type_ids() {
 }
 
 #[test]
+fn lucy_and_spathodea_wire_rules_follow_their_feature_families() {
+    use crate::engine::skill::buff_act::wire::{self, WirePhase};
+    crate::test_support::init_config();
+    let charge=wire::find(766,"AddToBuffEntity2").unwrap();
+    let burn=wire::find(1114,"HeatScaleBurnAddFix").unwrap();
+    assert!(!charge.has_output());
+    for phase in [WirePhase::Add, WirePhase::Refresh, WirePhase::Static] {
+        assert_eq!(charge.markers(phase), wire::find(856,"AddToBuffEntity2").unwrap().markers(phase));
+        assert_eq!(burn.markers(phase),wire::find(1070,"HeatScaleAddFix").unwrap().markers(phase));
+        assert_eq!(BuffDefinition::get(30730201).unwrap().wire_markers(phase),burn.markers(phase));
+        for buff in [30860121,30860122] {
+            assert_eq!(BuffDefinition::get(buff).unwrap().wire_markers(phase),wire::find(827,"Bullet").unwrap().markers(phase));
+        }
+    }
+}
+
+#[test]
 fn halo_fanout_keeps_add_markers_from_non_halo_features() {
     crate::test_support::init_config();
 

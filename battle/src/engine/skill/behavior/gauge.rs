@@ -1,9 +1,10 @@
 use crate::engine::{
     manager::{
-        buff::{BuffCommand, BuffGrant},
+        buff::{BuffCommand, BuffGrant, BuffReplace, BuffSelector},
         gauge::{GaugeCommand, GaugeKey, GaugeKind, GaugeOperation},
     },
     skill::{
+        action::{SkillExecutionMode, SkillInvocation, SkillRequest, SkillStart, SkillTarget},
         behavior::{BehaviorOpContext, classify::BehaviorKind, registry::BehaviorHandler},
         effect::ParsedBehavior,
         rule::{
@@ -18,6 +19,59 @@ pub(super) struct Handler;
 impl BehaviorHandler for Handler {
     fn emit_ops(context: BehaviorOpContext<'_>, behavior: &ParsedBehavior) -> Option<Vec<RuleOp>> {
         let origin = super::command_origin(behavior)?;
+        if matches!(
+            behavior.spec.kind,
+            BehaviorKind::ConsumeBloodPoolChangeBuff | BehaviorKind::ConsumeBloodPoolDirectUseSkill
+        ) {
+            if !supports_blood_pool_spend(behavior) {
+                return None;
+            }
+            let cost = behavior.arg(0)?;
+            let key = crate::engine::mechanic::bloodtithe::rule::key(context.source_team);
+            if context
+                .managers
+                .gauge
+                .get(key)
+                .is_none_or(|g| g.current < cost)
+            {
+                return Some(Vec::new());
+            }
+            let gauge =
+                GaugeCommand::new(origin, key, GaugeOperation::ChangeValue { delta: -cost })
+                    .attributed_to(context.source_uid, 0)
+                    .caused_by_skill(context.active_skill_id);
+            let id = behavior.arg(1)?;
+            if behavior.spec.kind == BehaviorKind::ConsumeBloodPoolChangeBuff {
+                if !context.managers.buff.has_buff_id(context.target_uid, id) {
+                    return Some(Vec::new());
+                }
+                // Spend and replace together. Removing the previous tier also
+                // removes its linked conversion before the new one is granted.
+                return Some(vec![RuleOp::Command(BattleCommand::BloodtitheSpend(
+                    crate::engine::mechanic::bloodtithe::spend::SpendCommand {
+                        gauge,
+                        buff: BuffCommand::Replace(BuffReplace {
+                            origin,
+                            source_uid: context.source_uid,
+                            target_uid: context.target_uid,
+                            sources: vec![BuffSelector::IdOrType(id)],
+                            replacement_id_or_type: behavior.arg(2)?,
+                        }),
+                    },
+                ))]);
+            }
+            let mut invocation = SkillInvocation::from(SkillRequest {
+                source_uid: context.source_uid,
+                skill_id: id,
+            });
+            invocation.target = SkillTarget::Configured;
+            invocation.mode = SkillExecutionMode::Active;
+            invocation.start = SkillStart::AfterCurrentAction;
+            return Some(vec![
+                RuleOp::Command(BattleCommand::Gauge(gauge)),
+                RuleOp::Skill(invocation),
+            ]);
+        }
         if matches!(
             behavior.spec.kind,
             BehaviorKind::ConsumeBloodAddBuff | BehaviorKind::ConsumeBloodAddBuff2
@@ -68,15 +122,19 @@ impl BehaviorHandler for Handler {
 
 fn references(behavior: &ParsedBehavior) -> RuleReferences {
     RuleReferences {
-        skills: Vec::new(),
-        buffs: matches!(
-            behavior.spec.kind,
-            BehaviorKind::ConsumeBloodAddBuff | BehaviorKind::ConsumeBloodAddBuff2
-        )
-        .then(|| behavior.arg(1))
-        .flatten()
-        .into_iter()
-        .collect(),
+        skills: match behavior.spec.kind {
+            BehaviorKind::ConsumeBloodPoolDirectUseSkill => behavior.arg(1).into_iter().collect(),
+            _ => Vec::new(),
+        },
+        buffs: match behavior.spec.kind {
+            BehaviorKind::ConsumeBloodAddBuff | BehaviorKind::ConsumeBloodAddBuff2 => {
+                behavior.arg(1).into_iter().collect()
+            }
+            BehaviorKind::ConsumeBloodPoolChangeBuff => {
+                behavior.arg(1).into_iter().chain(behavior.arg(2)).collect()
+            }
+            _ => Vec::new(),
+        },
         models: Vec::new(),
         summons: Vec::new(),
     }
@@ -165,6 +223,16 @@ pub(super) fn supports_shared_pool_mutation(behavior: &ParsedBehavior) -> bool {
 
 pub(super) fn supports_consume_blood_add_buff(behavior: &ParsedBehavior) -> bool {
     ConsumeBloodAddBuff::from_behavior(behavior).is_some()
+}
+
+pub(super) fn supports_blood_pool_spend(behavior: &ParsedBehavior) -> bool {
+    match (behavior.spec.kind, behavior.args.as_slice()) {
+        (BehaviorKind::ConsumeBloodPoolChangeBuff, [cost, old, new]) => {
+            *cost > 0 && *old > 0 && *new > 0 && old != new
+        }
+        (BehaviorKind::ConsumeBloodPoolDirectUseSkill, [cost, skill]) => *cost > 0 && *skill > 0,
+        _ => false,
+    }
 }
 
 fn route_shared_pool_change(

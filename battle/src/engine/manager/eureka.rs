@@ -11,6 +11,7 @@ use crate::engine::{
 #[repr(i32)]
 pub enum PowerType {
     Eureka = 1,
+    Stress = 3,
     AssistBoss = 4,
     ZongMaoBossEnergy = 9,
 }

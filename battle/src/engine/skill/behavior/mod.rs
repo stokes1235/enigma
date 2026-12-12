@@ -51,6 +51,11 @@ pub mod synchronization;
 pub mod toughness;
 pub mod ultimate_kind;
 pub mod use_skill;
+mod argus;
+pub mod brimley;
+pub mod bullet;
+pub mod corvus;
+pub mod movement;
 
 use crate::engine::{
     event::payload::BattleEvent,

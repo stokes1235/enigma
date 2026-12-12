@@ -1,3 +1,4 @@
+use crate::db::game::items as item_db;
 use common::time::ServerTime;
 use sonettobuf;
 use sqlx::{FromRow, SqlitePool};
@@ -161,132 +162,98 @@ impl ItemModel<Item> for UserItemModel {
     }
 }
 
+enum BatchKind {
+    Power,
+    Insight,
+}
+
+impl UserItemModel {
+    async fn subtract_batches(
+        &self,
+        kind: BatchKind,
+        item_id: i32,
+        mut remaining: i64,
+    ) -> Result<bool, sqlx::Error> {
+        let (select, update, delete) = match kind {
+            BatchKind::Power => (
+                "SELECT uid, quantity FROM power_items
+                 WHERE user_id = ? AND item_id = ? AND quantity > 0
+                   AND (expire_time = 0 OR expire_time > ?) ORDER BY created_at, uid",
+                "UPDATE power_items SET quantity = quantity - ?
+                 WHERE user_id = ? AND uid = ? AND quantity >= ?",
+                "DELETE FROM power_items WHERE user_id = ? AND uid = ? AND quantity = 0",
+            ),
+            BatchKind::Insight => (
+                "SELECT uid, quantity FROM insight_items
+                 WHERE user_id = ? AND item_id = ? AND quantity > 0 AND expire_time > ? ORDER BY uid",
+                "UPDATE insight_items SET quantity = quantity - ?
+                 WHERE user_id = ? AND uid = ? AND quantity >= ?",
+                "DELETE FROM insight_items WHERE user_id = ? AND uid = ? AND quantity = 0",
+            ),
+        };
+        let mut tx = self.pool.begin().await?;
+        let batches = sqlx::query_as::<_, (i64, i64)>(select)
+            .bind(self.user_id)
+            .bind(item_id)
+            .bind(ServerTime::now_ms() / 1000)
+            .fetch_all(&mut *tx)
+            .await?;
+        for (uid, quantity) in batches {
+            let used = remaining.min(quantity);
+            let result = sqlx::query(update)
+                .bind(used)
+                .bind(self.user_id)
+                .bind(uid)
+                .bind(used)
+                .execute(&mut *tx)
+                .await?;
+            if result.rows_affected() != 1 {
+                return Ok(false);
+            }
+            if used == quantity {
+                sqlx::query(delete)
+                    .bind(self.user_id)
+                    .bind(uid)
+                    .execute(&mut *tx)
+                    .await?;
+            }
+            remaining -= used;
+            if remaining == 0 {
+                tx.commit().await?;
+                return Ok(true);
+            }
+        }
+        // An insufficient balance rolls the whole request back.
+        Ok(false)
+    }
+}
+
 #[async_trait::async_trait]
 impl ItemModel<PowerItem> for UserItemModel {
     async fn get_all(&self) -> Result<Vec<PowerItem>, sqlx::Error> {
-        sqlx::query_as::<_, PowerItem>(
-            "SELECT
-                uid,
-                user_id,
-                item_id,
-                quantity,
-                expire_time,
-                created_at
-            FROM power_items
-            WHERE user_id = ?
-              AND expire_time = 0
-            GROUP BY user_id, item_id
-
-            UNION ALL
-
-
-            SELECT
-                MIN(uid)              AS uid,
-                user_id               AS user_id,
-                item_id               AS item_id,
-                SUM(quantity)         AS quantity,
-                MIN(expire_time)      AS expire_time,
-                MIN(created_at)       AS created_at
-            FROM power_items
-            WHERE user_id = ?
-              AND expire_time > CAST(strftime('%s','now') AS INTEGER)
-            GROUP BY user_id, item_id
-
-            ORDER BY expire_time ASC",
-        )
-        .bind(self.user_id)
-        .bind(self.user_id)
-        .fetch_all(&self.pool)
-        .await
+        item_db::get_all_power_items(&self.pool, self.user_id).await
     }
 
     async fn get(&self, item_id: i64) -> Result<Option<PowerItem>, sqlx::Error> {
-        sqlx::query_as::<_, PowerItem>(
-            "SELECT uid, user_id, item_id, quantity, expire_time, created_at
-             FROM power_items WHERE user_id = ? AND item_id = ?",
-        )
-        .bind(self.user_id)
-        .bind(item_id)
-        .fetch_optional(&self.pool)
-        .await
+        let Ok(item_id) = u32::try_from(item_id) else {
+            return Ok(None);
+        };
+        item_db::get_power_item(&self.pool, self.user_id, item_id).await
     }
 
     async fn create(&self, item_id: i32, amount: i32) -> Result<Vec<i32>, sqlx::Error> {
-        let mut changed_item_ids = Vec::new();
-        let now = common::time::ServerTime::now_ms();
-        let game_data = config::configs::get();
-
-        let power_item_config = game_data.power_item.get(item_id);
-        let expire_time = if let Some(config) = power_item_config {
-            match config.expire_type {
-                0 => 0,
-                1..=3 => (now / 1000) + (10 * 24 * 60 * 60),
-                _ => 0,
-            }
-        } else {
-            0
-        };
-
-        for _ in 0..amount {
-            sqlx::query(
-                "INSERT INTO power_items (user_id, item_id, quantity, expire_time, created_at)
-                     VALUES (?, ?, 1, ?, ?)",
-            )
-            .bind(self.user_id)
-            .bind(item_id)
-            .bind(expire_time)
-            .bind(now)
-            .execute(&self.pool)
-            .await?;
-        }
-
-        changed_item_ids.push(item_id);
-        tracing::info!(
-            "Added {} power items (id: {}) to user {} with expire_time: {}",
-            amount,
-            item_id,
-            self.user_id,
-            expire_time
-        );
-
-        Ok(changed_item_ids)
+        item_db::add_power_items(&self.pool, self.user_id, &[(item_id, amount)]).await
     }
 
     async fn update_quantity(&self, item_id: i32, delta: i32) -> Result<bool, sqlx::Error> {
-        let current: Option<i64> = sqlx::query_scalar(
-            "SELECT SUM(quantity) FROM power_items WHERE user_id = ? AND item_id = ?",
-        )
-        .bind(self.user_id)
-        .bind(item_id)
-        .fetch_optional(&self.pool)
-        .await?;
-
-        let current_qty = current.unwrap_or(0) as i32;
-
-        if delta < 0 && current_qty < delta.abs() {
-            return Ok(false);
-        }
-
         if delta < 0 {
-            let to_remove = delta.abs();
-            sqlx::query(
-                "DELETE FROM power_items
-                     WHERE uid IN (
-                         SELECT uid FROM power_items
-                         WHERE user_id = ? AND item_id = ?
-                         ORDER BY created_at ASC
-                         LIMIT ?
-                     )",
-            )
-            .bind(self.user_id)
-            .bind(item_id)
-            .bind(to_remove)
-            .execute(&self.pool)
-            .await?;
-        } else if delta > 0 {
+            return self
+                .subtract_batches(BatchKind::Power, item_id, -i64::from(delta))
+                .await;
+        }
+        if delta > 0 {
             ItemModel::<PowerItem>::create(self, item_id, delta).await?;
         }
-
         Ok(true)
     }
 }
@@ -294,97 +261,29 @@ impl ItemModel<PowerItem> for UserItemModel {
 #[async_trait::async_trait]
 impl ItemModel<InsightItem> for UserItemModel {
     async fn get_all(&self) -> Result<Vec<InsightItem>, sqlx::Error> {
-        sqlx::query_as::<_, InsightItem>(
-            "SELECT uid, user_id, item_id, quantity, expire_time
-             FROM insight_items WHERE user_id = ?
-             ORDER BY expire_time",
-        )
-        .bind(self.user_id)
-        .fetch_all(&self.pool)
-        .await
+        item_db::get_all_insight_items(&self.pool, self.user_id).await
     }
 
     async fn get(&self, item_id: i64) -> Result<Option<InsightItem>, sqlx::Error> {
-        sqlx::query_as::<_, InsightItem>(
-            "SELECT uid, user_id, item_id, quantity, expire_time
-             FROM insight_items WHERE user_id = ? AND item_id = ?",
-        )
-        .bind(self.user_id)
-        .bind(item_id as i32)
-        .fetch_optional(&self.pool)
-        .await
+        let Ok(item_id) = u32::try_from(item_id) else {
+            return Ok(None);
+        };
+        item_db::get_insight_item(&self.pool, self.user_id, item_id).await
     }
 
     async fn create(&self, item_id: i32, amount: i32) -> Result<Vec<i32>, sqlx::Error> {
-        let now = common::time::ServerTime::now_ms();
-        let game_data = config::configs::get();
-
-        let insight_config = game_data.insight_item.get(item_id);
-        let expire_time = if let Some(config) = insight_config {
-            let hours = config.expire_hours as i64;
-            ((now / 1000) + (hours * 60 * 60)) as i32
-        } else {
-            0
-        };
-
-        for _ in 0..amount {
-            sqlx::query(
-                "INSERT INTO insight_items (user_id, item_id, quantity, expire_time)
-                     VALUES (?, ?, 1, ?)",
-            )
-            .bind(self.user_id)
-            .bind(item_id)
-            .bind(expire_time)
-            .execute(&self.pool)
-            .await?;
-        }
-
-        tracing::info!(
-            "Added {} insight items (id: {}) to user {} with expire_time: {}",
-            amount,
-            item_id,
-            self.user_id,
-            expire_time
-        );
-
-        Ok(vec![item_id])
+        item_db::add_insight_items(&self.pool, self.user_id, &[(item_id, amount)]).await
     }
 
     async fn update_quantity(&self, item_id: i32, delta: i32) -> Result<bool, sqlx::Error> {
-        let current: Option<i64> = sqlx::query_scalar(
-            "SELECT SUM(quantity) FROM insight_items WHERE user_id = ? AND item_id = ?",
-        )
-        .bind(self.user_id)
-        .bind(item_id)
-        .fetch_optional(&self.pool)
-        .await?;
-
-        let current_qty = current.unwrap_or(0) as i32;
-
-        if delta < 0 && current_qty < delta.abs() {
-            return Ok(false);
-        }
-
         if delta < 0 {
-            let to_remove = delta.abs();
-            sqlx::query(
-                "DELETE FROM insight_items
-                     WHERE uid IN (
-                         SELECT uid FROM insight_items
-                         WHERE user_id = ? AND item_id = ?
-                         ORDER BY uid ASC
-                         LIMIT ?
-                     )",
-            )
-            .bind(self.user_id)
-            .bind(item_id)
-            .bind(to_remove)
-            .execute(&self.pool)
-            .await?;
-        } else if delta > 0 {
+            return self
+                .subtract_batches(BatchKind::Insight, item_id, -i64::from(delta))
+                .await;
+        }
+        if delta > 0 {
             ItemModel::<InsightItem>::create(self, item_id, delta).await?;
         }
-
         Ok(true)
     }
 }
@@ -419,24 +318,14 @@ impl UserItemModel {
         &self,
         items: Vec<(i32, i32)>,
     ) -> Result<Vec<i32>, sqlx::Error> {
-        let mut all_changed_ids = Vec::new();
-        for (item_id, amount) in items {
-            let changed = ItemModel::<PowerItem>::create(self, item_id, amount).await?;
-            all_changed_ids.extend(changed);
-        }
-        Ok(all_changed_ids)
+        item_db::add_power_items(&self.pool, self.user_id, &items).await
     }
 
     pub async fn create_insight_items(
         &self,
         items: Vec<(i32, i32)>,
     ) -> Result<Vec<i32>, sqlx::Error> {
-        let mut all_changed_ids = Vec::new();
-        for (item_id, amount) in items {
-            let changed = ItemModel::<InsightItem>::create(self, item_id, amount).await?;
-            all_changed_ids.extend(changed);
-        }
-        Ok(all_changed_ids)
+        item_db::add_insight_items(&self.pool, self.user_id, &items).await
     }
 
     pub async fn update_item_quantity(
@@ -472,6 +361,9 @@ impl UserItemModel {
         item_id: i32,
         amount: i32,
     ) -> Result<bool, sqlx::Error> {
+        if amount <= 0 {
+            return Ok(false);
+        }
         self.update_power_item_quantity(item_id, amount).await
     }
 
@@ -480,6 +372,9 @@ impl UserItemModel {
         item_id: i32,
         amount: i32,
     ) -> Result<bool, sqlx::Error> {
+        if amount <= 0 {
+            return Ok(false);
+        }
         self.update_power_item_quantity(item_id, -amount).await
     }
 
@@ -496,6 +391,9 @@ impl UserItemModel {
         item_id: i32,
         amount: i32,
     ) -> Result<bool, sqlx::Error> {
+        if amount <= 0 {
+            return Ok(false);
+        }
         self.update_insight_item_quantity(item_id, amount).await
     }
 
@@ -504,6 +402,9 @@ impl UserItemModel {
         item_id: i32,
         amount: i32,
     ) -> Result<bool, sqlx::Error> {
+        if amount <= 0 {
+            return Ok(false);
+        }
         self.update_insight_item_quantity(item_id, -amount).await
     }
 }

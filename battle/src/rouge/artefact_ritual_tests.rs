@@ -241,6 +241,7 @@ fn ritual_loss_accumulates_across_living_allies_and_rounds_and_ignores_duplicate
         act_id: 0,
         act_value: 0,
         duration_expired: false,
+        dispelled: false,
     });
     assert!(observe(&mut managers, &pool, &duplicate).is_empty());
     schedule::run_attacker_round_end(

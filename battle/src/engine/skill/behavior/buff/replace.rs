@@ -1,5 +1,42 @@
 use super::*;
 
+pub(super) fn buff_id_transitions(behavior: &ParsedBehavior) -> Option<Vec<(i32, i32)>> {
+    let sources = behavior.arg_list(0)?;
+    let targets = behavior.arg_list(1)?;
+    if sources.is_empty()
+        || sources.len() != targets.len()
+        || sources.iter().chain(&targets).any(|id| *id <= 0)
+        || behavior.raw_args.len() > 2
+        || (behavior.raw_args.is_empty() && behavior.args.len() > 2)
+    {
+        return None;
+    }
+    Some(sources.into_iter().zip(targets).collect())
+}
+
+pub(super) fn change_buff_by_id(
+    context: &BehaviorOpContext<'_>,
+    behavior: &ParsedBehavior,
+) -> Option<Vec<RuleOp>> {
+    // Select once from the current state. A sequence such as I→II→III→IV→I
+    // must advance exactly one stage per cast or round-start trigger.
+    let Some((current, next)) = buff_id_transitions(behavior)?
+        .into_iter()
+        .find(|(id, _)| context.managers.buff.has_buff_id(context.target_uid, *id))
+    else {
+        return Some(Vec::new());
+    };
+    Some(vec![RuleOp::Command(BattleCommand::Buff(
+        BuffCommand::Replace(BuffReplace {
+            origin: super::command_origin(behavior)?,
+            source_uid: context.source_uid,
+            target_uid: context.target_uid,
+            sources: vec![BuffSelector::IdOrType(current)],
+            replacement_id_or_type: next,
+        }),
+    ))])
+}
+
 pub(super) fn consume_buff_command(
     target_uid: i64,
     behavior: &ParsedBehavior,

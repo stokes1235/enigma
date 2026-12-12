@@ -91,6 +91,7 @@ fn forbid_discards_support_cards_but_preserves_locked_cards() {
                 target_uid: 10,
                 skill_id: 100,
                 hero_id: 3147,
+                initial_shift: 0,
                 max_position: 1,
                 team_type: 1,
             },
@@ -171,6 +172,41 @@ fn forbid_discards_support_cards_but_preserves_locked_cards() {
     .unwrap();
     assert_eq!(managers.card.hand().len(), 1);
     assert_eq!(managers.card.hand()[0].skill_id, Some(200));
+}
+
+#[test]
+fn five_star_dream_visit_allows_the_special_spell_and_ultimate_only() {
+    init_config();
+    for buff in [30990132, 30990134] {
+        let managers = BattleManagers::seeded(&Fight {
+            attacker: Some(FightTeam {
+                entitys: vec![FightEntityInfo {
+                    uid: Some(10),
+                    team_type: Some(1),
+                    current_hp: Some(1000),
+                    buffs: vec![BuffInfo {
+                        uid: Some(1),
+                        buff_id: Some(buff),
+                        from_uid: Some(10),
+                        duration: Some(3),
+                        layer: Some(1),
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }),
+            ..Default::default()
+        });
+        let catalog = crate::engine::skill::effect::catalog::global();
+        for skill in [30990111, 30990121, 30990131, 30990151] {
+            assert_eq!(
+                card_skill_is_blocked(&managers, catalog, 10, skill),
+                matches!(skill, 30990111 | 30990121),
+                "{skill}"
+            );
+        }
+    }
 }
 
 #[test]

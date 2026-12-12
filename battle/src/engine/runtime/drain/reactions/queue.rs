@@ -314,6 +314,7 @@ fn event_target(event: &BattleEvent) -> Option<i64> {
         BattleEvent::ExPointChanged(change) | BattleEvent::ExPointOverflow(change) => {
             Some(change.target_uid)
         }
+        BattleEvent::StressResolved { target_uid, .. } => Some(*target_uid),
         BattleEvent::EurekaChanged(change) => Some(change.target_uid),
         BattleEvent::ConduitActivated(change) => Some(change.source_uid),
         BattleEvent::SkillEffectStarted(started) => Some(started.target_uid),
@@ -370,6 +371,7 @@ pub(in crate::engine::runtime::drain) fn reaction_counterparty(
         BattleEvent::ExPointChanged(change) | BattleEvent::ExPointOverflow(change) => {
             (change.source_uid, change.target_uid)
         }
+        BattleEvent::StressResolved { target_uid, .. } => (*target_uid, *target_uid),
         BattleEvent::EurekaChanged(change) => (change.source_uid, change.target_uid),
         BattleEvent::ConduitActivated(change) => (change.source_uid, change.source_uid),
         _ => return None,

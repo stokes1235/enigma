@@ -30,6 +30,16 @@ fn target_buff_metadata_uses_configured_type_and_exact_feature_identities() {
     assert!(buff.has_monster_label(3132));
     assert!(!buff.has_monster_label(0));
 
+    let passenger = TargetBuff::from_buff_info(
+        catalog,
+        &BuffInfo {
+            buff_id: Some(31350162),
+            r#type: Some(0),
+            ..Default::default()
+        },
+    );
+    assert_eq!(passenger.type_id, 31350161);
+
     let wire_type = TargetBuff::from_buff_info(
         catalog,
         &BuffInfo {

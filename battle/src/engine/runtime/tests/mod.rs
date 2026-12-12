@@ -9,6 +9,7 @@ mod auto_battle;
 mod cards;
 mod cloth;
 mod core;
+mod hero_effects;
 mod myth_poison;
 mod nightmare;
 mod old_answers;

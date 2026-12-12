@@ -54,6 +54,7 @@ fn moxie_cleanup_keeps_sovereign() {
             target_uid: 10,
             skill_id: 31472131,
             hero_id: 3147,
+            initial_shift: 0,
             max_position: 1,
             team_type: 1,
         }))
@@ -96,6 +97,7 @@ fn sovereign_insertion_keeps_physical_identity_and_denies_the_resolved_locked_so
             target_uid: 10,
             skill_id: 31472131,
             hero_id: 3147,
+            initial_shift: 0,
             max_position: 9,
             team_type: 1,
         });

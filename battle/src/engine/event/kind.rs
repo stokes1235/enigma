@@ -3,6 +3,7 @@ pub enum EventKind {
     EnterFight,
     EntityEntered,
     EntityTransformed,
+    EntityMoved,
     EntityDied,
     BattleTerminalCommitted,
     RoundStart,
@@ -59,4 +60,5 @@ pub enum EventKind {
     RoundEndAfterSettlement,
     RoundEndAfterOwnerSettlement,
     Riposte,
+    StressResolved,
 }

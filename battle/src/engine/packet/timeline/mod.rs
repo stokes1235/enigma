@@ -955,13 +955,12 @@ fn project_change(
                 .ok_or(ProjectionError::Card(changes.kind))?;
             vec![CardPacket::from_change(change)]
         }
-        BattleChange::Card(changes) if changes.kind == CardChangeKind::SovereignCharged => {
-            let change = changes
-                .operation
-                .clone()
-                .ok_or(ProjectionError::Card(changes.kind))?;
-            vec![CardPacket::from_change(change)]
-        }
+        BattleChange::Card(changes) if changes.kind == CardChangeKind::SovereignCharged => changes
+            .operation
+            .clone()
+            .map(CardPacket::from_change)
+            .into_iter()
+            .collect(),
         BattleChange::Card(changes) if changes.kind == CardChangeKind::Dissolved => {
             if changes
                 .origin
@@ -1473,6 +1472,17 @@ fn project_change(
                     changes.origin.key.opcode,
                 )]
             }
+            crate::engine::manager::entity::EntityOperation::Reposition(movement) => movement
+                .changes()
+                .map(|(uid, from, to)| ActEffect {
+                    target_id: Some(uid),
+                    effect_type: Some(sonettobuf::effect_type_enum::EffectType::Move as i32),
+                    effect_num: Some(to),
+                    effect_num1: Some(from),
+                    config_effect: Some(changes.origin.key.opcode),
+                    ..Default::default()
+                })
+                .collect(),
             crate::engine::manager::entity::EntityOperation::ChangeCareer { career } => {
                 vec![EffectPacket::career_change(
                     changes.target_uid,

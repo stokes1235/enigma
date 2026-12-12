@@ -64,6 +64,30 @@ impl Destiny {
         Some(exchanges)
     }
 
+    /// A facet can replace the regular portrait progression at a specific rank.
+    /// Later rows may reference replacements made by earlier portraits.
+    pub fn portrait_rows(
+        game: &config::GameDB,
+        facets_id: i32,
+        rank: i32,
+        ex_level: i32,
+    ) -> impl Iterator<Item = &config::destiny_facets_ex_level::DestinyFacetsExLevel> {
+        let mut rows = Vec::new();
+        if facets_id > 0
+            && ex_level > 0
+            && game
+                .character_destiny_facets
+                .iter()
+                .any(|row| row.facets_id == facets_id && row.level == rank && row.ex_level_exchange)
+        {
+            rows.extend(game.destiny_facets_ex_level.iter().filter(|row| {
+                row.hero_id == facets_id && (1..=ex_level).contains(&row.skill_level)
+            }));
+            rows.sort_by_key(|row| row.skill_level);
+        }
+        rows.into_iter()
+    }
+
     pub fn unique_skill_point(game: &config::GameDB, facets_id: i32, rank: i32) -> Option<&str> {
         game.character_destiny_facets
             .iter()

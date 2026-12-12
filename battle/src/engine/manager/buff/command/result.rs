@@ -279,10 +279,15 @@ impl BuffChanges {
                 })
                 .collect()
         };
-        if self.duration_expired {
+        let dispelled = matches!(
+            self.origin.key.opcode,
+            30003 | 30004 | 30008 | 30009 | 60060 | 90002
+        );
+        if self.duration_expired || dispelled {
             for event in &mut events {
                 if let BattleEvent::BuffRemoved(change) = event {
-                    change.duration_expired = true;
+                    change.duration_expired = self.duration_expired;
+                    change.dispelled = dispelled;
                 }
             }
         }

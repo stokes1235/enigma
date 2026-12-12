@@ -17,6 +17,244 @@ fn init_config() {
     config::init(data.to_str().unwrap()).unwrap();
 }
 
+async fn gm_batch_pool() -> SqlitePool {
+    init_config();
+    let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
+    database::run_migrations(&pool).await.unwrap();
+    sqlx::query(
+        "INSERT INTO users (id, username, created_at, updated_at)
+         VALUES (1, 'gm-batch-owner', 0, 0), (2, 'other-player', 0, 0)",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    pool
+}
+
+#[tokio::test]
+async fn gm_batch_candies_and_insight_items_keep_their_usable_quantities() {
+    let pool = gm_batch_pool().await;
+    let model = super::UserItemModel::new(1, pool.clone());
+    let before = ServerTime::now_ms() / 1000;
+    let power = model
+        .create_power_items(vec![(20, 7), (10, 9)])
+        .await
+        .unwrap();
+    let insight = model
+        .create_insight_items(vec![(489094, 3), (489092, 2)])
+        .await
+        .unwrap();
+    let after = ServerTime::now_ms() / 1000;
+    let inventory = super::InventoryManager::new(1);
+    let changes = inventory
+        .item_snapshots(&pool, vec![], power, insight)
+        .await
+        .unwrap();
+    let login = item_list(&pool, 1).await.unwrap();
+    assert_eq!(changes.power_items, login.power_items);
+    assert_eq!(changes.insight_items, login.insight_items);
+    assert_eq!(changes.power_items.len(), 2);
+    assert_eq!(changes.insight_items.len(), 2);
+    let permanent = &changes.power_items[0];
+    assert_eq!(
+        (permanent.item_id, permanent.quantity, permanent.expire_time),
+        (Some(20), Some(7), Some(0))
+    );
+    let timed = &changes.power_items[1];
+    assert_eq!((timed.item_id, timed.quantity), (Some(10), Some(9)));
+    assert!((before..=after).contains(&(i64::from(timed.expire_time.unwrap()) - 10 * 86_400)));
+    for (item, id, quantity, hours) in [
+        (&changes.insight_items[0], 489092, 2, 504i64),
+        (&changes.insight_items[1], 489094, 3, 70_128i64),
+    ] {
+        assert_eq!((item.item_id, item.quantity), (Some(id), Some(quantity)));
+        assert!((before..=after).contains(&(i64::from(item.expire_time.unwrap()) - hours * 3600)));
+    }
+    let uses = [1, 2]
+        .into_iter()
+        .map(|num| sonettobuf::UsePowerItemInfo {
+            uid: permanent.uid,
+            num: Some(num),
+            ..Default::default()
+        })
+        .collect();
+    let (_, updates) = super::use_power_item_list(&pool, 1, uses).await.unwrap();
+    assert_eq!(updates.len(), 1);
+    assert_eq!(
+        (updates[0].uid, updates[0].quantity),
+        (permanent.uid, Some(4))
+    );
+    let power: i32 =
+        sqlx::query_scalar("SELECT quantity FROM currencies WHERE user_id = 1 AND currency_id = 4")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(power, 180);
+    UserHeroModel::new(1, pool.clone())
+        .create_hero(3003)
+        .await
+        .unwrap();
+    let uid = changes.insight_items[1].uid.unwrap();
+    use_insight_item(&pool, 1, uid, 3003).await.unwrap();
+    let partial = inventory
+        .item_snapshots(&pool, vec![], vec![], vec![489094])
+        .await
+        .unwrap();
+    assert_eq!(partial.insight_items.len(), 1);
+    assert_eq!(
+        (
+            partial.insight_items[0].uid,
+            partial.insight_items[0].quantity
+        ),
+        (Some(uid), Some(2))
+    );
+}
+
+#[tokio::test]
+async fn gm_batch_legacy_uids_stay_separate_and_expired_rows_do_not_hide_new_items() {
+    use database::db::game::items;
+    let pool = gm_batch_pool().await;
+    let now = ServerTime::now_ms() / 1000;
+    sqlx::query(
+        "INSERT INTO power_items (uid, user_id, item_id, quantity, expire_time, created_at) VALUES
+            (1, 1, 20, 1, 0, 0), (2, 1, 20, 2, 0, 1),
+            (3, 1, 10, 7, 1, 2), (4, 1, 10, 1, ?, 3),
+            (5, 1, 10, 1, ?, 4), (6, 1, 20, 0, 0, 5), (7, 2, 20, 10, 0, 0)",
+    )
+    .bind(now + 1800)
+    .bind(now + 3600)
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO insight_items (uid, user_id, item_id, quantity, expire_time) VALUES
+            (1, 1, 489094, 1, 1), (2, 1, 489094, 0, ?), (3, 1, 489094, 1, ?)",
+    )
+    .bind(now + 1800)
+    .bind(now + 3600)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let model = super::UserItemModel::new(1, pool.clone());
+    model
+        .create_power_items(vec![(20, 5), (10, 4)])
+        .await
+        .unwrap();
+    model.create_insight_items(vec![(489094, 6)]).await.unwrap();
+    let list = item_list(&pool, 1).await.unwrap();
+    assert_eq!(list.power_items.len(), 6);
+    assert_eq!(
+        list.power_items
+            .iter()
+            .map(|p| p.quantity.unwrap())
+            .sum::<i32>(),
+        14
+    );
+    assert_eq!(list.insight_items.len(), 2);
+    assert_eq!(
+        list.insight_items
+            .iter()
+            .map(|i| i.quantity.unwrap())
+            .sum::<i32>(),
+        7
+    );
+    let changes = super::InventoryManager::new(1)
+        .item_snapshots(&pool, vec![], vec![20, 10, 20], vec![489094, 489094])
+        .await
+        .unwrap();
+    assert_eq!(changes.power_items, list.power_items);
+    assert_eq!(changes.insight_items.len(), 3);
+    assert_eq!(
+        (
+            changes.insight_items[0].uid,
+            changes.insight_items[0].quantity
+        ),
+        (Some(2), Some(0))
+    );
+    assert!(!changes.insight_items.iter().any(|i| i.uid == Some(1)));
+    assert!(use_power_item(&pool, 1, 3).await.is_err());
+    assert!(use_power_item(&pool, 1, 7).await.is_err());
+    assert!(!model.remove_power_item_quantity(20, 9).await.unwrap());
+    assert!(!model.remove_insight_item_quantity(489094, 8).await.unwrap());
+    assert_eq!(
+        item_list(&pool, 1).await.unwrap().power_items,
+        list.power_items
+    );
+    assert!(model.remove_power_item_quantity(20, 4).await.unwrap());
+    assert!(model.remove_insight_item_quantity(489094, 3).await.unwrap());
+    assert_eq!(
+        items::cleanup_expired_power_items(&pool, None)
+            .await
+            .unwrap(),
+        1
+    );
+    let final_list = item_list(&pool, 1).await.unwrap();
+    assert_eq!(final_list.power_items[0].quantity, Some(4));
+    assert_eq!(final_list.insight_items[0].quantity, Some(4));
+    assert_eq!(
+        item_list(&pool, 2).await.unwrap().power_items[0].quantity,
+        Some(10)
+    );
+}
+
+#[tokio::test]
+async fn gm_batch_rolls_back_bad_ids_and_rejects_overflow_without_spending() {
+    let pool = gm_batch_pool().await;
+    let model = super::UserItemModel::new(1, pool.clone());
+    assert!(
+        model
+            .create_power_items(vec![(20, 5), (99999999, 1)])
+            .await
+            .is_err()
+    );
+    assert!(
+        model
+            .create_insight_items(vec![(489094, 6), (99999999, 1)])
+            .await
+            .is_err()
+    );
+    let list = item_list(&pool, 1).await.unwrap();
+    assert!(list.power_items.is_empty() && list.insight_items.is_empty());
+    model
+        .create_power_items(vec![(10, i32::MAX)])
+        .await
+        .unwrap();
+    let powers = model.get_all_power_items().await.unwrap();
+    assert_eq!(powers.len(), 1);
+    let uid = powers[0].uid;
+    let request = [i32::MAX, 1]
+        .into_iter()
+        .map(|num| sonettobuf::UsePowerItemInfo {
+            uid: Some(uid),
+            num: Some(num),
+            ..Default::default()
+        })
+        .collect();
+    assert!(super::use_power_item_list(&pool, 1, request).await.is_err());
+    assert_eq!(
+        model.get_all_power_items().await.unwrap()[0].quantity,
+        i32::MAX
+    );
+    sqlx::query("UPDATE power_items SET expire_time = 1 WHERE uid = ?")
+        .bind(uid)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        auto_use_expired_power_items(&pool, 1).await.unwrap().used,
+        Some(true)
+    );
+    let stamina: i32 =
+        sqlx::query_scalar("SELECT quantity FROM currencies WHERE user_id = 1 AND currency_id = 4")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        stamina,
+        config::configs::get().currency.get(4).unwrap().max_limit
+    );
+}
+
 #[test]
 fn selector_preserves_selected_reward_type_by_index() {
     let data_dir = format!("{}/../data/excel2json", env!("CARGO_MANIFEST_DIR"));

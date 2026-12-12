@@ -683,15 +683,34 @@ fn direct_damage_trace(
         let components = [
             ("buff", entity_buffs.attribute_delta(entity.uid, attr_id)),
             (
+                "enemy_buff_type",
+                if entity.uid == source.uid {
+                    active_features.iter()
+                        .filter(|feature| feature.owner_uid == source.uid)
+                        .map(|feature| {
+                            crate::engine::skill::buff_act::attr_from_entity::enemy_buff_type_delta(
+                                feature, attr_id, target.uid, target_buffs,
+                            )
+                        })
+                        .sum()
+                } else {
+                    0
+                },
+            ),
+            (
                 "from_entity",
-                crate::engine::skill::buff_act::attr_from_entity::active_feature_delta(
-                active_features,
-                entity.uid,
-                attr_id,
-                attributes,
-                entity_buffs,
-                hp,
-                ),
+                if attr_id == AttrId::Attack {
+                    0
+                } else {
+                    crate::engine::skill::buff_act::attr_from_entity::active_feature_delta(
+                        active_features,
+                        entity.uid,
+                        attr_id,
+                        attributes,
+                        entity_buffs,
+                        hp,
+                    )
+                },
             ),
             (
                 "hero_id",
@@ -863,21 +882,41 @@ fn direct_damage_trace(
             })
             .sum::<i32>()
     };
-    let flat_attack =
-        crate::engine::manager::snapshotted_attribute_delta(buffs, hp, source.uid, AttrId::Attack)
-            .saturating_add(buffs.fixed_attribute_delta(source.uid, AttrId::Attack))
-            .saturating_add(if source.uid == crate::engine::manager::emitter::UID {
-                runtime.emitter.map_or(0, |emitter| {
-                    crate::engine::manager::emitter::ally_attack_bonus(
-                        emitter,
-                        attributes,
-                        buffs,
-                        hp,
-                    )
-                })
-            } else {
-                0
-            });
+    // Only the rider's extra action inherits a flat portion of the caster's
+    // attack. A normal cast of the same spell gains no additional attack.
+    let rider_bonus = source_active_features
+        .iter()
+        .filter(|feature| {
+            feature.owner_uid == source.uid && is_kind(feature, BuffActKind::FixedAttrByExtraType)
+        })
+        .filter_map(|feature| {
+            let [_, 102, rate, kind] = feature.values.as_slice() else {
+                return None;
+            };
+            if *kind != extra_skill_kind || hp.current(feature.source_uid) <= 0 {
+                return None;
+            }
+            let attack =
+                attributes.primary_with_buffs(feature.source_uid, AttrId::Attack, buffs, hp);
+            Some(crate::engine::damage::scale_permille(attack, *rate))
+        })
+        .sum::<i32>();
+    let flat_attack = crate::engine::manager::derived_flat_delta(
+        attributes,
+        buffs,
+        hp,
+        source.uid,
+        AttrId::Attack,
+    )
+    .saturating_add(buffs.fixed_attribute_delta(source.uid, AttrId::Attack))
+    .saturating_add(rider_bonus)
+    .saturating_add(if source.uid == crate::engine::manager::emitter::UID {
+        runtime.emitter.map_or(0, |emitter| {
+            crate::engine::manager::emitter::ally_attack_bonus(emitter, attributes, buffs, hp)
+        })
+    } else {
+        0
+    });
     let base_attack = attributes.base(source.uid, AttrId::Attack);
     let attack_rate = 1000
         + attributes.get(source.uid, AttrId::Attack)
@@ -1233,7 +1272,8 @@ fn direct_damage_trace(
                         )
                     };
                     let fixed_attack = buffs.fixed_attribute_delta(*uid, AttrId::Attack);
-                    let snapshotted_attack = crate::engine::manager::snapshotted_attribute_delta(
+                    let snapshotted_attack = crate::engine::manager::derived_flat_delta(
+                        attributes,
                         buffs,
                         hp,
                         *uid,

@@ -144,6 +144,23 @@ pub struct SynchronizationProgress {
     pub total_damage: i32,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SynchronizationEffect {
+    AdditionalActions {
+        buff_id: i32,
+        cost: i32,
+        rate: i32,
+    },
+    Genesis {
+        group: i32,
+        per_stack: i32,
+        base: i32,
+        threshold: i32,
+        enhanced: i32,
+        crit_at: i32,
+    },
+}
+
 impl SynchronizationDefinition {
     pub fn new(skills: [i32; 3], action_count: i32, threshold: i32) -> Option<Self> {
         (skills.iter().all(|skill_id| *skill_id > 0) && action_count > 0 && threshold > 0)
@@ -257,6 +274,7 @@ pub struct ExPointConfigureSynchronization {
 pub struct ExPointRestartSynchronization {
     pub origin: CommandOrigin,
     pub target_uid: i64,
+    pub additional_actions: i32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -427,12 +445,23 @@ pub enum ExPointCommandError {
 #[derive(Debug, Clone, Default)]
 pub struct ExPointManager {
     round_ultimate_spend: HashMap<i32, i32>,
+    round_moxie_gained: HashMap<i64, i32>,
     states: HashMap<i64, ExPointState>,
     synchronization: HashMap<i64, SynchronizationDefinition>,
+    synchronization_effects: HashMap<i64, SynchronizationEffect>,
+    additional_actions: HashMap<i64, i32>,
     synchronization_progress: HashMap<i64, SynchronizationProgress>,
 }
 
 impl ExPointManager {
+    pub(crate) fn moxie_gained_this_round(&self, owner_uid: i64) -> i32 {
+        self.round_moxie_gained.get(&owner_uid).copied().unwrap_or_default()
+    }
+
+    pub(super) fn clear_round_moxie_gained(&mut self) {
+        self.round_moxie_gained.clear();
+    }
+
     pub(crate) fn execute_command(
         &mut self,
         command: ExPointCommand,
@@ -468,6 +497,8 @@ impl ExPointManager {
             if ExPointKind::from_wire(state.kind) != ExPointKind::Synchronization {
                 return Err(ExPointCommandError::InvalidCommand);
             }
+            self.additional_actions
+                .insert(restart.target_uid, restart.additional_actions);
             self.synchronization_progress
                 .insert(restart.target_uid, SynchronizationProgress::default());
             return Ok(ExPointChanges::SynchronizationRestarted {
@@ -488,6 +519,7 @@ impl ExPointManager {
             }
             state.current = 0;
             state.recent_decrement = 0;
+            self.additional_actions.remove(&complete.target_uid);
             return Ok(ExPointChanges::SynchronizationCompleted {
                 origin: complete.origin,
                 target_uid: complete.target_uid,
@@ -495,8 +527,7 @@ impl ExPointManager {
         }
         if let ExPointCommand::RecordSynchronizationAction(record) = command {
             let definition = self
-                .synchronization
-                .get(&record.target_uid)
+                .synchronization_definition(record.target_uid)
                 .ok_or(ExPointCommandError::InvalidCommand)?;
             if record.action_target_uid == 0 {
                 return Err(ExPointCommandError::InvalidCommand);
@@ -768,7 +799,10 @@ impl ExPointManager {
         mut configured: impl FnMut(&FightEntityInfo) -> Option<i32>,
     ) {
         self.states.clear();
+        self.clear_round_moxie_gained();
         self.synchronization.clear();
+        self.synchronization_effects.clear();
+        self.additional_actions.clear();
         self.synchronization_progress.clear();
         for entity in entities(fight).chain(
             fight
@@ -891,7 +925,25 @@ impl ExPointManager {
     }
 
     pub fn synchronization_definition(&self, uid: i64) -> Option<SynchronizationDefinition> {
-        self.synchronization.get(&uid).copied()
+        let mut definition = *self.synchronization.get(&uid)?;
+        definition.action_count += self
+            .additional_actions
+            .get(&uid)
+            .copied()
+            .unwrap_or_default();
+        Some(definition)
+    }
+
+    pub fn synchronization_effect(&self, uid: i64) -> Option<SynchronizationEffect> {
+        self.synchronization_effects.get(&uid).copied()
+    }
+
+    pub(crate) fn configure_synchronization_effect(
+        &mut self,
+        uid: i64,
+        effect: SynchronizationEffect,
+    ) {
+        self.synchronization_effects.insert(uid, effect);
     }
 
     pub fn synchronization_progress(&self, uid: i64) -> Option<SynchronizationProgress> {
@@ -1002,6 +1054,12 @@ impl ExPointManager {
         };
         state.current = after;
         state.recent_decrement = if applied_delta < 0 { -applied_delta } else { 0 };
+        // Track actual positive gains on the recipient after redirects and
+        // clamping. Paying for an ultimate does not undo earlier gains.
+        if kind == ExPointKind::Common && applied_delta > 0 {
+            let gained = self.round_moxie_gained.entry(target_uid).or_default();
+            *gained = gained.saturating_add(applied_delta);
+        }
 
         ExPointApplyResult {
             spent: false,

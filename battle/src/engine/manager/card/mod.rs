@@ -65,6 +65,7 @@ pub struct CardManager {
     prepared_ai_skills: Vec<PreparedAiSkill>,
     cleaned_owners: HashSet<i64>,
     played: Vec<PlayedCard>,
+    previous_unplayed_energy_max: i32,
     committed_hand: Vec<CardInfo>,
     refilled: Vec<CardInfo>,
     action_phase: action_phase::ActionPhaseCards,
@@ -170,6 +171,7 @@ impl CardManager {
             prepared_ai_skills: Vec::new(),
             cleaned_owners: HashSet::new(),
             played: Vec::new(),
+            previous_unplayed_energy_max: 0,
             committed_hand: Vec::new(),
             refilled: Vec::new(),
             action_phase: action_phase::ActionPhaseCards::default(),
@@ -198,6 +200,7 @@ impl CardManager {
             prepared_ai_skills: Vec::new(),
             cleaned_owners: HashSet::new(),
             played: Vec::new(),
+            previous_unplayed_energy_max: 0,
             committed_hand: Vec::new(),
             refilled: Vec::new(),
             action_phase: action_phase::ActionPhaseCards::default(),
@@ -242,10 +245,14 @@ impl CardManager {
             .collect()
     }
 
+    pub(crate) fn is_preserved(card: &CardInfo) -> bool {
+        deck::has_enchant_type(card, EnchantedType::Preserved)
+    }
+
     pub fn normal_hand_len(&self) -> usize {
         self.hand()
             .iter()
-            .filter(|card| !card.temp_card.unwrap_or_default())
+            .filter(|card| !card.temp_card.unwrap_or_default() && !Self::is_preserved(card))
             .count()
     }
 
@@ -1145,7 +1152,20 @@ impl CardManager {
         }
     }
 
+    pub(crate) fn previous_unplayed_energy_max(&self) -> i32 {
+        self.previous_unplayed_energy_max
+    }
+
     pub fn clear_energy(&mut self) {
+        // At this point the played cards have left the hand, and next round's
+        // draw has not yet allocated inspiration.
+        self.previous_unplayed_energy_max = self
+            .hand()
+            .iter()
+            .filter_map(|card| card.energy)
+            .max()
+            .unwrap_or(0)
+            .max(0);
         for card in self.deck.hand_mut() {
             card.energy = Some(0);
         }
@@ -1325,7 +1345,35 @@ impl CardManager {
         card
     }
 
+    pub(crate) fn expiring_precasts(&self) -> impl Iterator<Item = &CardInfo> {
+        self.hand().iter().enumerate().filter_map(|(index, card)| {
+            let id = self.deck.hand_id(index)?;
+            (card.temp_card == Some(true)
+                && self.expiring_temporary.contains(&id)
+                && !self.persisting_temporary.contains(&id))
+            .then_some(card)
+        })
+    }
+
+    pub(crate) fn upgraded_skill(&self, owner_uid: i64, skill_id: i32) -> i32 {
+        self.rank_up
+            .get(&(owner_uid, skill_id))
+            .copied()
+            .filter(|next| self.skill_rank(*next) > self.skill_rank(skill_id))
+            .unwrap_or(skill_id)
+    }
+
     fn expire_temporary(&mut self) -> Vec<usize> {
+        for card in self.deck.hand_mut() {
+            card.enchants.retain_mut(|enchant| {
+                if enchant.enchant_id != Some(EnchantedType::Preserved.id()) {
+                    return true;
+                }
+                let left = enchant.duration.unwrap_or_default().saturating_sub(1);
+                enchant.duration = Some(left);
+                left > 0
+            });
+        }
         self.deck.expire_temporary(
             &std::mem::take(&mut self.expiring_temporary),
             &std::mem::take(&mut self.persisting_temporary),

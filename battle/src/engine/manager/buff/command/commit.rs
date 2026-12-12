@@ -1,5 +1,14 @@
 use super::*;
 
+// Both ordinary Vila songs share label 3087. The final euphoria versions
+// deliberately omit it, allowing simultaneous holders.
+fn is_unique_vila_song(definition: &BuffDefinition) -> bool {
+    definition.features().iter().any(|feature| {
+        feature.kind == Some(crate::engine::skill::buff_act::registry::BuffActKind::MonsterLabel)
+            && feature.values.as_slice() == [720, 3087, 2]
+    })
+}
+
 impl BuffManager {
     /// Applies a validated `BuffPlan` exactly once without re-resolving its policies.
     pub(crate) fn commit(&mut self, hp: &HpManager, plan: BuffPlan) -> BuffChanges {
@@ -457,6 +466,24 @@ impl BuffManager {
             layer_refresh_uid,
             &plan.fanout,
         );
+        // Transfer the song only after a successful grant. Keep the previous
+        // holder if the incoming buff was resisted or rejected.
+        if let Some(added) = &change.added
+            && added.effective
+            && is_unique_vila_song(&plan.definition)
+            && let Some(team) = self.team_type(added.target_uid)
+        {
+            let previous = self.buffs.iter().filter_map(|active| {
+                let uid = active.buff.uid?;
+                (active.team_type == team
+                    && (active.owner_uid != added.target_uid || Some(uid) != added.buff.uid)
+                    && active.definition.as_ref().is_some_and(is_unique_vila_song))
+                    .then_some((active.owner_uid, uid))
+            }).collect::<Vec<_>>();
+            for (holder, uid) in previous {
+                change.removed.extend(self.delete(holder, uid));
+            }
+        }
         if let Some(progress) = plan.transition_progress {
             self.transition_progress
                 .insert((plan.route.target_uid, plan.route.buff_id), progress);

@@ -133,6 +133,20 @@ impl HpManager {
                 let gain = self.add_shield(target_uid, value.amount, value.max);
                 changes.shield_granted = (gain.added != 0).then_some(gain);
             }
+            HpCommand::RemoveShield { amount, .. } => {
+                let before = self.shield(target_uid);
+                let absorbed = amount.min(before);
+                if absorbed > 0 {
+                    self.set_shield(target_uid, before - absorbed);
+                    changes.shield_absorbed = Some(ShieldChange {
+                        target_uid,
+                        buff_uid: 0,
+                        before,
+                        absorbed,
+                        after: before - absorbed,
+                    });
+                }
+            }
             HpCommand::AdjustMax(value) => {
                 let before = self.get(target_uid);
                 let after = self.add_max_snapshot(target_uid, value.delta);
@@ -223,6 +237,12 @@ impl HpManager {
                 value.target_uid,
                 value.value >= 0 && value.effect_type != 0,
             ),
+            HpCommand::RemoveShield {
+                origin,
+                source_uid,
+                target_uid,
+                amount,
+            } => (origin, source_uid, target_uid, amount > 0),
             HpCommand::GrantShield(value) => (
                 value.origin,
                 value.source_uid,

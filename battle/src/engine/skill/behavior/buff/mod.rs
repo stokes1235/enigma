@@ -80,6 +80,11 @@ pub(super) fn supports_consume_power_add_buff(behavior: &ParsedBehavior) -> bool
 }
 
 /// Listed heroes, then the buff for listed heroes and the buff for everyone else.
+pub(super) fn supports_random_add_by_target_buff_type(behavior: &ParsedBehavior) -> bool {
+    matches!(behavior.args.as_slice(), [category, buff, amount]
+        if *category > 0 && *buff > 0 && *amount > 0)
+}
+
 pub(super) fn supports_add_buff_by_hero_id(behavior: &ParsedBehavior) -> bool {
     let Some(heroes) = behavior.arg_list(0) else {
         return false;
@@ -154,6 +159,23 @@ pub(super) fn supports_channel_count_reduction(behavior: &ParsedBehavior) -> boo
     matches!(behavior.args.as_slice(), [buff_id_or_type, amount] if *buff_id_or_type > 0 && *amount > 0)
 }
 
+pub(super) fn supports_replace_buff2(behavior: &ParsedBehavior) -> bool {
+    let count = if behavior.raw_args.is_empty() {
+        behavior.args.len()
+    } else {
+        behavior.raw_args.len()
+    };
+    count == 4
+        && behavior
+            .arg_list(0)
+            .is_some_and(|ids| ids.iter().all(|id| *id > 0))
+        && (1..4).all(|index| behavior.arg(index).is_some_and(|n| n > 0))
+}
+
+pub(super) fn supports_change_buff_by_id(behavior: &ParsedBehavior) -> bool {
+    replace::buff_id_transitions(behavior).is_some()
+}
+
 pub(super) fn supports_count_multiplier(behavior: &ParsedBehavior) -> bool {
     matches!(behavior.args.as_slice(), [buff_id, multiplier] if *buff_id > 0 && *multiplier == 2)
 }
@@ -167,8 +189,13 @@ impl BehaviorHandler for Handler {
             BehaviorKind::AddTargetBuffByPoison => {
                 add_target_buff_by_poison_ops(&context, behavior)
             }
-            BehaviorKind::AddBuffRanId | BehaviorKind::AddBuffRanTypeId => {
+            BehaviorKind::AddBuffRanId
+            | BehaviorKind::AddBuffRanTypeId
+            | BehaviorKind::AddBuffRanTypeGroup => {
                 random_pool_grant_commands(&mut context, behavior)
+            }
+            BehaviorKind::RandomAddBuffByTargetBuffType => {
+                distribute::random_by_target_buff_type(&mut context, behavior)
             }
             BehaviorKind::AddBuffByHeroId => hero_grant_command(&context, behavior)
                 .map(|command| vec![RuleOp::Command(BattleCommand::Buff(command))]),
@@ -201,6 +228,7 @@ impl BehaviorHandler for Handler {
                 })
             }
             BehaviorKind::ReplaceBuff2 => replace_buff2_ops(&context, behavior),
+            BehaviorKind::ChangeBuffById => replace::change_buff_by_id(&context, behavior),
             BehaviorKind::ConsumePowerAddBuff => consume_power_add_buff_ops(&context, behavior),
             BehaviorKind::ReplaceBuff => replace_buff_ops(&context, behavior),
             BehaviorKind::ConsumePowerAddMultiBuff1 => {
@@ -243,7 +271,21 @@ impl BehaviorHandler for Handler {
                     .map(|command| vec![RuleOp::Command(BattleCommand::Buff(command))])
             }
             BehaviorKind::AddBuff | BehaviorKind::AddBuffPowerUse | BehaviorKind::AddBuffRound2 => {
+                if context.target.ignored_stun_resistance > 0 && behavior.arg(0) == Some(4010) {
+                    let BuffCommand::Grant(grant) = grant_command(
+                        context.source_uid, context.target_uid, 1, context.event, behavior,
+                    )? else {
+                        return None;
+                    };
+                    return Some(vec![RuleOp::Command(BattleCommand::GrantWithReducedResistance {
+                        grant, ignore_permille: context.target.ignored_stun_resistance,
+                    })]);
+                }
                 shield_grant_ops(&context, behavior)
+                    .or_else(|| grant::independent_grant_ops(&context, behavior))
+                    .or_else(|| grant::heat_threshold_ops(&context, behavior))
+                    .or_else(|| super::corvus::move_mark(&context, behavior))
+                    .or_else(|| super::brimley::rider_grant(&context, behavior))
                     .or_else(|| synchronization_cycle_grant_ops(&context, behavior))
                     .or_else(|| heat_scale_snapshot_grant_ops(&context, behavior))
                     .or_else(|| team_energy_snapshot_grant_ops(&context, behavior))
@@ -281,11 +323,16 @@ fn references(behavior: &ParsedBehavior) -> RuleReferences {
     let buffs = match behavior.spec.kind {
         BehaviorKind::AddBuff
         | BehaviorKind::AddBuffPowerUse
-        | BehaviorKind::AddBuffRound
         | BehaviorKind::AddBuffRound2
         | BehaviorKind::ConsumeCardAddBuff => behavior.arg(0).into_iter().collect(),
         BehaviorKind::AddTargetBuffByPoison => behavior.arg(2).into_iter().collect(),
+        BehaviorKind::AddBuffRanTypeGroup => random_buff_pool(behavior).unwrap_or_default(),
         BehaviorKind::ConsumePowerAddBuff => behavior.arg_list(1).unwrap_or_default(),
+        BehaviorKind::ChangeBuffById => replace::buff_id_transitions(behavior)
+            .unwrap_or_default()
+            .into_iter()
+            .flat_map(|(source, target)| [source, target])
+            .collect(),
         BehaviorKind::ConsumePowerAddMultiBuff1 => [2, 5, 6]
             .into_iter()
             .filter_map(|index| behavior.arg(index))
@@ -296,7 +343,9 @@ fn references(behavior: &ParsedBehavior) -> RuleReferences {
             .collect(),
         // Both select existing buff state by id or type; neither introduces a
         // concrete buff dependency.
-        BehaviorKind::AddBuffDuration | BehaviorKind::ReduceCastChannelCount => Vec::new(),
+        BehaviorKind::AddBuffRound
+        | BehaviorKind::AddBuffDuration
+        | BehaviorKind::ReduceCastChannelCount => Vec::new(),
         // These own id-or-type selectors, so their operands are not necessarily
         // concrete buff dependencies (for example type 8112).
         BehaviorKind::DisperseForce1 | BehaviorKind::DisperseForce2 | BehaviorKind::DisperseForce3 => Vec::new(),
@@ -330,6 +379,7 @@ fn references(behavior: &ParsedBehavior) -> RuleReferences {
             .filter_map(|index| behavior.arg(index))
             .collect(),
         BehaviorKind::DistributeBuff => behavior.args.clone(),
+        BehaviorKind::RandomAddBuffByTargetBuffType => behavior.arg(1).into_iter().collect(),
         BehaviorKind::AddBuffByHeroId => behavior
             .raw_args
             .iter()

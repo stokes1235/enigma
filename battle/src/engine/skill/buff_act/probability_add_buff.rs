@@ -28,7 +28,18 @@ pub fn rule_ops(
     if !supports(&subscriber.args) {
         return None;
     }
-    if subscriber.owner_uid != action.source_uid {
+    let to_self = super::subscriber_is_kind(
+        subscriber,
+        super::registry::BuffActKind::ProbabilityAddBuffToSelf,
+    );
+    if to_self {
+        if !subscriber.owner_alive
+            || action.mode != crate::engine::skill::action::SkillExecutionMode::Active
+            || managers.entity.team_type(action.source_uid) != Some(subscriber.team_type)
+        {
+            return Some(Vec::new());
+        }
+    } else if subscriber.owner_uid != action.source_uid {
         return Some(Vec::new());
     }
     let [chance, buff_id, types @ ..] = subscriber.args.as_slice() else {
@@ -51,7 +62,14 @@ pub fn rule_ops(
         if !types.contains(&(status as i32)) {
             continue;
         }
-        for _ in 0..count.max(0) {
+        // One application of a multi-layer ailment still grants one Clarity.
+        let rolls = if to_self { count.min(1) } else { count };
+        let target_uid = if to_self {
+            subscriber.owner_uid
+        } else {
+            target_uid
+        };
+        for _ in 0..rolls.max(0) {
             if determinism.roll_permille(*chance) {
                 ops.push(RuleOp::Command(BattleCommand::Buff(BuffCommand::Grant(
                     BuffGrant {
@@ -68,6 +86,49 @@ pub fn rule_ops(
         }
     }
     Some(ops)
+}
+
+pub fn after_hit_ops(
+    managers: &BattleManagers,
+    determinism: &mut RoundDeterminism,
+    subscriber: &BuffActSubscriber,
+    event: &BattleEvent,
+) -> Option<Vec<RuleOp>> {
+    let BattleEvent::Hit(hit) = event else {
+        return None;
+    };
+    let &[mode, 1, pool_id] = subscriber.args.as_slice() else {
+        return None;
+    };
+    if hit.target_uid != subscriber.owner_uid || !subscriber.owner_alive {
+        return Some(Vec::new());
+    }
+    let target_uid = match mode {
+        1 => subscriber.owner_uid,
+        2 => subscriber.source_uid,
+        3 => hit.source_uid,
+        _ => return None,
+    };
+    if managers.hp.current(target_uid) <= 0 {
+        return Some(Vec::new());
+    }
+    let candidates = managers.catalog().buff_pool(pool_id)?;
+    let buff_id = determinism.take_random_buff(&candidates).or_else(|| {
+        determinism
+            .lua_random_index(candidates.len())
+            .map(|index| candidates[index])
+    })?;
+    Some(vec![RuleOp::Command(BattleCommand::Buff(
+        BuffCommand::Grant(BuffGrant {
+            origin: super::command_origin(subscriber)?,
+            source_uid: subscriber.owner_uid,
+            target_uid,
+            buff_id,
+            amount: managers.catalog().buff_pool_amount(pool_id, buff_id),
+            occurrences: 1,
+            child_uid_reservations: 0,
+        }),
+    ))])
 }
 
 #[cfg(test)]

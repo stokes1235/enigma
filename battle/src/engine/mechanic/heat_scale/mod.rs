@@ -568,7 +568,9 @@ pub fn creation_specs(
         if tag.team_type == 0 || !tag.owner_alive || !is_kind(tag, BuffActKind::HeatScaleTag) {
             continue;
         }
-        let Some((amount, raw_amount)) = features
+        // The tag enables the shared gauge even in teams without Beryl's
+        // crystal cards (e.g. Isolde or Spathodea after Euphoria).
+        let (amount, raw_amount) = features
             .iter()
             .filter(|feature| {
                 feature.team_type == tag.team_type
@@ -577,21 +579,7 @@ pub fn creation_specs(
             })
             .filter_map(|feature| linked_heat_scale_amount(feature, catalog))
             .max_by_key(|(amount, _)| *amount)
-            .or_else(|| {
-                // Lorentz can open the shared vessel without Beryl's linked cards.
-                let has_lorentz = features.iter().any(|feature| {
-                    feature.team_type == tag.team_type
-                        && feature.owner_alive
-                        && matches!(
-                            feature.buff_id,
-                            235002..=235004 | 31390152 | 31390161 | 31390163
-                        )
-                });
-                has_lorentz.then_some((750, 75_000))
-            })
-        else {
-            continue;
-        };
+            .unwrap_or((750, 75_000));
         let create = HeatScaleCreate {
             team: tag.team_type,
             amount,

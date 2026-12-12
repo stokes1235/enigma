@@ -4,7 +4,7 @@ use super::registry::BuffActKind;
 
 pub fn supports(args: &[i32]) -> bool {
     matches!(args, [status, rounds]
-        if BuffStatus::from_id(*status).is_good() && *rounds > 0)
+        if (*status == 0 || BuffStatus::from_id(*status).is_good()) && *rounds > 0)
 }
 
 pub fn supports_type_id(args: &[i32]) -> bool {
@@ -15,6 +15,7 @@ pub fn duration_delta(kind: Option<BuffActKind>, values: &[i32], status: BuffSta
     match (kind, values) {
         (Some(BuffActKind::BuffRoundAdd), [_, configured_status, rounds])
             if supports(&[*configured_status, *rounds])
+                && *configured_status != 0
                 && BuffStatus::from_id(*configured_status) == status =>
         {
             *rounds

@@ -20,6 +20,31 @@ pub fn rule_ops(subscriber: &BuffActSubscriber, event: &BattleEvent) -> Option<V
     if action.phase != SkillPhase::Immediate || action.source_uid != subscriber.owner_uid {
         return None;
     }
+    if !action.is_attack {
+        return Some(Vec::new());
+    }
+    grant(subscriber)
+}
+
+pub fn after_attack(context: &mut super::registry::RuntimeContext<'_>) -> Option<Vec<RuleOp>> {
+    let subscriber = context.subscriber;
+    let BattleEvent::SkillAction(action) = context.event? else {
+        return None;
+    };
+    if action.source_uid != subscriber.owner_uid
+        || !action.is_attack
+        || action.phase != SkillPhase::HitPassives
+        || context
+            .managers
+            .buff
+            .has_buff_id(subscriber.owner_uid, 303004026)
+    {
+        return Some(Vec::new());
+    }
+    grant(subscriber)
+}
+
+fn grant(subscriber: &BuffActSubscriber) -> Option<Vec<RuleOp>> {
     let [buff_id, layer] = subscriber.args.as_slice() else {
         return None;
     };

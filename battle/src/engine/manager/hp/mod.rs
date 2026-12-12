@@ -247,6 +247,12 @@ pub enum HpCommand {
     Heal(HpHeal),
     SetCurrent(CurrentHpSet),
     GrantShield(ShieldGrant),
+    RemoveShield {
+        origin: CommandOrigin,
+        source_uid: i64,
+        target_uid: i64,
+        amount: i32,
+    },
     AdjustMax(MaxHpAdjust),
 }
 
@@ -342,7 +348,8 @@ impl HpChanges {
     }
 
     pub fn applied_damage(&self) -> i32 {
-        if self.kill.is_some() {
+        // An explicit shield reduction is a change in shield value, not a hit.
+        if self.kill.is_some() || (self.damage.is_none() && self.hp.is_none()) {
             return 0;
         }
         self.shield_absorbed

@@ -103,6 +103,7 @@ impl CardManager {
         if insert.target_uid == 0
             || insert.skill_id <= 0
             || insert.hero_id <= 0
+            || insert.initial_shift > 4
             || insert.max_position == 0
             || insert.max_position > i32::MAX as usize
             || insert.team_type != 1
@@ -112,9 +113,18 @@ impl CardManager {
         if self.has_sovereign_card(insert.target_uid) {
             return Ok(None);
         }
+        // Each spent layer grants two levels. Break ties in configured type
+        // order so that the four tracks always differ by at most one.
+        let levels = insert.initial_shift * 2;
+        let level = |track: usize| (levels / 4 + usize::from(track < levels % 4)) as u8;
         let value = serde_json::to_string(&SovereignState {
             lock: true,
-            strengthen: Strengthen::default(),
+            strengthen: Strengthen {
+                first: level(0),
+                second: level(1),
+                third: level(2),
+                fourth: level(3),
+            },
         })
         .map_err(|_| CardCommandError::InvalidCommand)?;
         let card = CardInfo {
@@ -140,7 +150,11 @@ impl CardManager {
             .collect(),
             ..super::temp_card(insert.skill_id)
         };
-        let index = self.hand().len().min(insert.max_position - 1);
+        let index = self
+            .hand()
+            .len()
+            .min(insert.max_position - 1)
+            .saturating_sub(insert.initial_shift);
         self.deck
             .insert_hand(index, card.clone())
             .ok_or(CardCommandError::InvalidCommand)?;

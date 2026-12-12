@@ -56,21 +56,16 @@ pub fn run_temporary_card_expiration(
     determinism: &mut RoundDeterminism,
     context: TargetContext,
 ) -> Result<DrainResult, DrainError> {
-    drain::run(
-        managers,
-        pool,
-        catalog,
-        determinism,
-        context,
-        [RuleOp::Command(BattleCommand::Card(
-            CardCommand::ExpireTemporary {
-                origin: CommandOrigin {
-                    domain: RuleDomain::Lifecycle,
-                    key: DefinitionKey::new(0, "TemporaryCardExpiration"),
-                },
+    let mut ops = crate::engine::skill::buff_act::store_clear_temp_card::capture(managers, pool);
+    ops.push(RuleOp::Command(BattleCommand::Card(
+        CardCommand::ExpireTemporary {
+            origin: CommandOrigin {
+                domain: RuleDomain::Lifecycle,
+                key: DefinitionKey::new(0, "TemporaryCardExpiration"),
             },
-        ))],
-    )
+        },
+    )));
+    drain::run(managers, pool, catalog, determinism, context, ops)
 }
 
 /// Refills the normal hand deficit, then resolves composition and replacement rules.

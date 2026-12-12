@@ -1,7 +1,7 @@
 use crate::engine::{
     manager::buff::{
-        BuffChangeDuration, BuffCommand, BuffConsume, BuffGrant, BuffGrantChild, BuffRemove,
-        BuffRemoveSelector, BuffSelector, DepletedBuff,
+        BuffCommand, BuffConsume, BuffGrant, BuffGrantChild, BuffRemove, BuffRemoveSelector,
+        BuffSelector, DepletedBuff,
     },
     skill::{
         action::{
@@ -20,9 +20,9 @@ use crate::engine::{
 
 pub(super) struct Handler;
 
-/// A used Scene Direction survives all actions until the round transition.
-/// The marker is carried in the existing buff snapshot across reconnects.
-pub(crate) fn direction_round_end_ops(
+/// Scene Direction persists until the end of a round in which it was used.
+/// The hidden ritual counter has zero configured duration and only counts this round.
+pub(crate) fn round_end_ops(
     managers: &crate::engine::manager::BattleManagers,
     pool: &crate::engine::skill::target::TargetPool,
 ) -> Vec<RuleOp> {
@@ -30,17 +30,26 @@ pub(crate) fn direction_round_end_ops(
         domain: crate::engine::skill::rule::RuleDomain::Behavior,
         key: crate::engine::skill::rule::DefinitionKey::new(60010, "DisperseForce2"),
     };
-    pool.attacker_main.iter().chain(&pool.defender_main).flat_map(|entity| {
-        managers.buff.active_for(entity.uid).filter_map(move |buff| {
-            (matches!(buff.buff_id, Some(31110202 | 31110203)) && buff.ex_info == Some(1))
-                .then(|| buff.uid.map(|uid| RuleOp::Command(BattleCommand::Buff(
+    let mut ops = Vec::new();
+    for entity in pool.attacker_main.iter().chain(&pool.defender_main) {
+        for buff in managers.buff.active_for(entity.uid) {
+            let expires = match buff.buff_id {
+                Some(31110202 | 31110203) => buff.ex_info == Some(1),
+                Some(31110204) => true,
+                _ => false,
+            };
+            if expires && let Some(uid) = buff.uid {
+                ops.push(RuleOp::Command(BattleCommand::Buff(
                     BuffCommand::ForceExpire(BuffRemove {
-                        origin, target_uid: entity.uid, selector: BuffRemoveSelector::Uid(uid),
+                        origin,
+                        target_uid: entity.uid,
+                        selector: BuffRemoveSelector::Uid(uid),
                     }),
-                ))))
-                .flatten()
-        })
-    }).collect()
+                )));
+            }
+        }
+    }
+    ops
 }
 
 pub(super) fn supports_spotlight(behavior: &ParsedBehavior) -> bool {
@@ -170,7 +179,6 @@ impl BehaviorHandler for Handler {
                 let category = behavior.arg(0)?;
                 let origin = super::command_origin(behavior)?;
                 let mut commands = Vec::new();
-                let mut desired = std::collections::BTreeMap::<i32, i32>::new();
                 for donor in context
                     .pool
                     .enemies(context.source_uid, true)
@@ -182,54 +190,25 @@ impl BehaviorHandler for Handler {
                         .buff
                         .category_snapshots(donor.uid, category)
                     {
-                        let id = snap.buff_id?;
-                        let old = context
-                            .managers
-                            .buff
-                            .buff_id_uid(context.target_uid, id)
-                            .and_then(|uid| context.managers.buff.snapshot(context.target_uid, uid))
-                            .and_then(|buff| buff.duration)
-                            .unwrap_or(0);
-                        let duration = desired.entry(id).or_insert(old);
-                        *duration = (*duration).max(snap.duration.unwrap_or(0));
-                        commands.push(BuffCommand::GrantStateful(BuffGrantChild {
-                            origin,
-                            source_uid: snap.from_uid.unwrap_or(context.source_uid),
-                            target_uid: context.target_uid,
-                            buff_id: id,
-                            amount: snap.layer.or(snap.count).filter(|n| *n > 0),
-                            params: snap.act_common_params,
-                            act_info: Some(snap.act_info),
-                        }));
+                        commands.push(BuffCommand::GrantTransferred {
+                            grant: BuffGrantChild {
+                                origin,
+                                source_uid: snap.from_uid.unwrap_or(context.source_uid),
+                                target_uid: context.target_uid,
+                                buff_id: snap.buff_id?,
+                                amount: snap
+                                    .layer
+                                    .filter(|n| *n > 0)
+                                    .or_else(|| snap.count.filter(|n| *n > 0)),
+                                params: snap.act_common_params,
+                                act_info: Some(snap.act_info),
+                            },
+                            remaining_duration: snap.duration,
+                        });
                         commands.push(BuffCommand::Remove(BuffRemove {
                             origin,
                             target_uid: donor.uid,
                             selector: BuffRemoveSelector::Uid(snap.uid?),
-                        }));
-                    }
-                }
-                for (id, duration) in desired {
-                    let base = context
-                        .managers
-                        .catalog()
-                        .game_data()
-                        .skill_buff
-                        .get(id)?
-                        .during_time;
-                    let old = context
-                        .managers
-                        .buff
-                        .buff_id_uid(context.target_uid, id)
-                        .and_then(|uid| context.managers.buff.snapshot(context.target_uid, uid))
-                        .and_then(|buff| buff.duration)
-                        .unwrap_or(0);
-                    let delta = duration - base.max(old);
-                    if delta != 0 {
-                        commands.push(BuffCommand::ChangeDuration(BuffChangeDuration {
-                            origin,
-                            target_uid: context.target_uid,
-                            selector: BuffSelector::ExactId(id),
-                            delta,
                         }));
                     }
                 }

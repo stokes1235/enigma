@@ -721,6 +721,13 @@ pub(crate) fn execute_rule_op_with(
             }
             Ok(RuleOutcome::Buff(Box::new(changes)))
         }
+        RuleOp::Command(BattleCommand::GrantWithReducedResistance { grant, ignore_permille }) => {
+            let changes = managers.grant_with_reduced_resistance(grant, ignore_permille, determinism)?;
+            for event in changes.events() {
+                events.push(event);
+            }
+            Ok(RuleOutcome::Buff(Box::new(changes)))
+        }
         RuleOp::Command(BattleCommand::BuffBatch(commands)) => {
             managers.buff.begin_transaction();
             let batch_result = (|| {
@@ -890,6 +897,9 @@ pub(crate) fn execute_rule_op_with(
             for event in changes.events() {
                 events.push(event);
             }
+            if let Some(resolved) = crate::engine::mechanic::stress::resolution(managers, &changes, determinism) {
+                events.push(resolved);
+            }
             Ok(RuleOutcome::Eureka(changes))
         }
         RuleOp::Command(BattleCommand::RougePowerChange(delta)) => {
@@ -992,6 +1002,16 @@ pub(crate) fn execute_rule_op_with(
                 events.push(event);
             }
             Ok(RuleOutcome::MonsterChange(Box::new(changes)))
+        }
+        RuleOp::Command(BattleCommand::ConfigureSynchronizationEffect { target_uid, effect }) => {
+            managers
+                .ex_point
+                .configure_synchronization_effect(target_uid, effect);
+            Ok(RuleOutcome::StateChanged)
+        }
+        RuleOp::Command(BattleCommand::Bullet(command)) => {
+            managers.bullet.apply(command);
+            Ok(RuleOutcome::StateChanged)
         }
         RuleOp::Command(BattleCommand::EntitySkill(command)) => {
             managers.execute_entity_skill(command)?;
@@ -1204,7 +1224,28 @@ pub(crate) fn execute_rule_op_with(
             }
             Ok(RuleOutcome::RaspberryCapacity(Box::new(changes)))
         }
-        RuleOp::Command(BattleCommand::Summon(command)) => {
+        RuleOp::Command(BattleCommand::Summon(mut command)) => {
+            use crate::engine::manager::summon::SummonOperation;
+            // Resolve the available slots after earlier planting operations.
+            // The ultimate requests growth for both varieties, even on an empty board.
+            let count = managers
+                .summon
+                .count(command.owner_uid, command.summoned_id, 0);
+            match &mut command.operation {
+                SummonOperation::ChangeLevel { .. } if count == 0 => {
+                    return Ok(RuleOutcome::StateChanged);
+                }
+                SummonOperation::Add {
+                    count: requested, ..
+                } if command.origin.key.opcode == 40009 => {
+                    let space = 2 - managers.summon.total(command.owner_uid, 0);
+                    if space <= 0 {
+                        return Ok(RuleOutcome::StateChanged);
+                    }
+                    *requested = count.saturating_add((*requested).min(space));
+                }
+                _ => {}
+            }
             let changes = managers.execute_summon(command)?;
             for event in changes.events() {
                 events.push(event);

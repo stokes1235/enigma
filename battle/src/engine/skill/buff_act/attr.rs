@@ -179,6 +179,7 @@ mod tests {
             act_id: 0,
             act_value: 0,
             duration_expired: false,
+            dispelled: false,
         });
 
         assert!(transaction_rule_ops(&managers, &event).is_empty());
@@ -198,6 +199,7 @@ mod tests {
             act_id: 0,
             act_value: 0,
             duration_expired: false,
+            dispelled: false,
         });
 
         assert!(transaction_rule_ops(&managers, &event).is_empty());

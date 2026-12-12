@@ -1,7 +1,7 @@
 use super::*;
 use chrono::{NaiveDateTime, TimeZone, Utc};
 
-pub(super) fn is_item_expired(expire_time: &str, now: i64) -> bool {
+pub fn is_item_expired(expire_time: &str, now: i64) -> bool {
     !expire_time.trim().is_empty()
         && parse_item_expire_time(expire_time).is_some_and(|expire_time| expire_time <= now)
 }
@@ -161,13 +161,13 @@ pub(super) async fn auto_use_expired_power_items(
         return Ok(AutoUseExpirePowerItemReply { used: Some(false) });
     }
 
-    let mut stamina = 0;
+    let mut stamina = 0i32;
     for item in &expired {
         if let Some(row) = i32::try_from(item.item_id)
             .ok()
             .and_then(|item_id| config::configs::get().power_item.get(item_id))
         {
-            stamina += row.effect * item.quantity;
+            stamina = stamina.saturating_add(row.effect.saturating_mul(item.quantity));
         }
     }
 
@@ -236,7 +236,8 @@ async fn consume_power_items(
             if *uid <= 0 || *num <= 0 {
                 return Err(AppError::InvalidRequest);
             }
-            *total.entry(*uid).or_default() += num;
+            let quantity = total.entry(*uid).or_insert(0i32);
+            *quantity = quantity.checked_add(*num).ok_or(AppError::InvalidRequest)?;
             Ok(total)
         })?;
     if quantities.is_empty() {

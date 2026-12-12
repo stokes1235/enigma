@@ -85,7 +85,8 @@ fn resolve_at(current_hp: i32, max_hp: i32, behavior: &ParsedBehavior) -> Option
     if max_hp <= 0 || *bucket_size <= 0 {
         return None;
     }
-    let missing = (max_hp - current_hp).max(0) * 1000 / max_hp;
+    let lost_hp = max_hp - current_hp.clamp(0, max_hp);
+    let missing = (i64::from(lost_hp) * 1000 / i64::from(max_hp)) as i32;
     let buckets = (missing / *bucket_size).min((*max_buckets).max(0));
     Some((AttrId::from_raw(*attr_id)?, per_bucket * buckets))
 }
@@ -122,6 +123,10 @@ mod tests {
         assert_eq!(
             resolve(10, &managers, &behavior),
             Some((AttrId::DmgBonus, 600))
+        );
+        assert_eq!(
+            resolve_at(7_000_000, 10_000_000, &behavior),
+            Some((AttrId::DmgBonus, 225))
         );
     }
 }

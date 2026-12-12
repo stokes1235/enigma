@@ -38,6 +38,11 @@ pub(super) fn supports_ex_point_chance(behavior: &ParsedBehavior) -> bool {
     matches!(behavior.args.as_slice(), [chance, amount] if (0..=1000).contains(chance) && *amount > 0)
 }
 
+pub(super) fn supports_consume_buff_add_ex_point(behavior: &ParsedBehavior) -> bool {
+    matches!(behavior.args.as_slice(), [cost_id, cost, moxie, reward_id, amount]
+        if *cost_id > 0 && *cost > 0 && *moxie > 0 && *reward_id > 0 && *amount > 0)
+}
+
 fn greatest_common_divisor(mut left: i128, mut right: i128) -> i128 {
     while right != 0 {
         (left, right) = (right, left % right);
@@ -217,6 +222,10 @@ impl BehaviorHandler for Handler {
                     .map(|(buff_id, _)| vec![buff_id])
                     .unwrap_or_default()
             }
+            BehaviorKind::ConsumeBuffAddExPointAndBuff => [behavior.arg(0), behavior.arg(3)]
+                .into_iter()
+                .flatten()
+                .collect(),
             BehaviorKind::ConsumeBuffIntoChargeAndRewards => {
                 let Some(parsed) = ConsumeBuffIntoChargeAndRewards::from_behavior(behavior) else {
                     return RuleReferences::default();
@@ -318,6 +327,73 @@ pub fn rule_ops(context: BehaviorOpContext<'_>, behavior: &ParsedBehavior) -> Op
     };
 
     match behavior.spec.kind {
+        BehaviorKind::ConsumeBuffAddExPointAndBuff => {
+            let &[cost_id, cost, moxie, reward_id, amount] = behavior.args.as_slice() else {
+                return None;
+            };
+            if !supports_consume_buff_add_ex_point(behavior) {
+                return None;
+            }
+            let available = context
+                .managers
+                .buff
+                .buff_id_or_type_amount(context.source_uid, cost_id);
+            let payouts = available / cost;
+            if payouts == 0 {
+                return Some(Vec::new());
+            }
+            // Shamane draws an ally independently for each pair of stacks.
+            // The stage variant spends Burn on other allies only.
+            let others_only = behavior.effect_id == 72300003;
+            let allies = context
+                .pool
+                .allies(context.source_uid)
+                .iter()
+                .map(|entity| entity.uid)
+                .filter(|&uid| !others_only || uid != context.source_uid)
+                .filter(|&uid| context.managers.hp.current(uid) > 0)
+                .collect::<Vec<_>>();
+            if allies.is_empty() {
+                return Some(Vec::new());
+            }
+            let mut ops = vec![RuleOp::Command(BattleCommand::Buff(BuffCommand::Consume(
+                BuffConsume {
+                    origin,
+                    target_uid: context.source_uid,
+                    selector: BuffSelector::IdOrType(cost_id),
+                    amount: payouts * cost,
+                    depleted: DepletedBuff::Remove,
+                },
+            )))];
+            let mut recorded = Vec::new().into_iter();
+            for _ in 0..payouts {
+                if recorded.len() == 0
+                    && let Some(choice) = context.determinism.take_skill_target_choice(
+                        context.active_skill_id,
+                        context.source_uid,
+                        if others_only { 201 } else { 106 },
+                    )
+                {
+                    recorded = choice.targets.into_iter();
+                }
+                let uid = match recorded.next().filter(|uid| allies.contains(uid)) {
+                    Some(uid) => uid,
+                    None => allies[context.determinism.lua_random_index(allies.len())?],
+                };
+                ops.push(ex_point(uid, moxie));
+                ops.push(RuleOp::Command(BattleCommand::Buff(BuffCommand::Grant(BuffGrant {
+                    origin,
+                    source_uid: context.source_uid,
+                    target_uid: uid,
+                    buff_id: reward_id,
+                    amount: crate::engine::manager::buff::BuffManager::configured_accepts_explicit_grant_amount(reward_id)
+                        .then_some(amount),
+                    occurrences: 1,
+                    child_uid_reservations: 0,
+                }))));
+            }
+            Some(ops)
+        }
         BehaviorKind::AddExPointByChance => {
             let [chance, amount] = behavior.args.as_slice() else {
                 return None;
@@ -402,6 +478,35 @@ pub fn rule_ops(context: BehaviorOpContext<'_>, behavior: &ParsedBehavior) -> Op
                             effect_type: EffectType::Averagelife as i32,
                         })))
                     })
+                    .collect(),
+            )
+        }
+        BehaviorKind::ChangePowerStress => {
+            let &[mode, value] = behavior.args.as_slice() else {
+                return None;
+            };
+            let power = crate::engine::manager::eureka::PowerType::Stress.id();
+            let state = context.managers.eureka.get(context.target_uid, power);
+            let maximum = if state.max > 0 {
+                state.max
+            } else if value > 0 && crate::engine::mechanic::stress::recipient(
+                context.managers,
+                context.target_uid,
+            ).is_some() {
+                crate::engine::mechanic::stress::STRESS_THRESHOLD
+            } else {
+                return Some(Vec::new());
+            };
+            let delta = match mode {
+                1 => value,
+                2 => maximum.saturating_mul(value) / 1000,
+                3 => maximum.saturating_mul(value) / 1000 - state.current,
+                _ => return None,
+            };
+            Some(
+                (delta != 0)
+                    .then(|| eureka(power, delta))
+                    .into_iter()
                     .collect(),
             )
         }
@@ -513,8 +618,17 @@ pub fn rule_ops(context: BehaviorOpContext<'_>, behavior: &ParsedBehavior) -> Op
                     .collect(),
             )
         }
-        BehaviorKind::AddEmitterEnergy => {
-            let delta = behavior.arg(0)?;
+        BehaviorKind::AddEmitterEnergy | BehaviorKind::CardRoundHighestEnergyToEmitter => {
+            let delta = if behavior.spec.kind == BehaviorKind::CardRoundHighestEnergyToEmitter {
+                if !context.managers.buff.has_buff_act_kind(
+                    context.source_uid, crate::engine::skill::buff_act::registry::BuffActKind::NoUseCardEnergyRecordByRound,
+                ) {
+                    return Some(Vec::new());
+                }
+                context.managers.card.previous_unplayed_energy_max()
+            } else {
+                behavior.arg(0)?
+            };
             let key = crate::engine::mechanic::impromptu::inspiration_key(
                 crate::engine::manager::emitter::UID,
             );
@@ -781,6 +895,10 @@ pub(super) fn supports_ex_point_gain(behavior: &ParsedBehavior) -> bool {
 
 pub(super) fn supports_conduit_skill_group(behavior: &ParsedBehavior) -> bool {
     matches!(behavior.args.as_slice(), [group] if *group > 0)
+}
+
+pub(super) fn supports_stress(behavior: &ParsedBehavior) -> bool {
+    matches!(behavior.args.as_slice(), [1 | 2 | 3, _])
 }
 
 pub(super) fn supports_power_change(behavior: &ParsedBehavior) -> bool {

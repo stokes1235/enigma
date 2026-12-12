@@ -1,7 +1,4 @@
-use super::closure::{
-    apply_destiny, configured_skill_family_ids, configured_skill_ids, enqueue,
-    enqueue_monster_skills,
-};
+use super::closure::{apply_destiny, configured_skill_ids, enqueue, enqueue_monster_skills};
 use super::*;
 
 #[derive(Debug)]
@@ -45,8 +42,7 @@ pub(crate) fn collect_hero_build_roots(
     skills: &mut VecDeque<Pending>,
     report: &mut Report,
 ) -> Result<()> {
-    let hero = db
-        .character
+    db.character
         .get(hero_id)
         .with_context(|| format!("hero {hero_id} is missing from character config"))?;
 
@@ -87,57 +83,84 @@ pub(crate) fn collect_hero_build_roots(
         .map(|(stone, _)| stone)
         .unwrap_or_default();
     let destiny_rank = destiny_selection.map(|(_, rank)| rank).unwrap_or_default();
-    // Device ownership and device skills are chosen per Portrait level.
-    let levels = std::iter::once(0)
-        .chain(if destiny_stone > 0 {
-            (1..=5).collect::<Vec<_>>()
-        } else {
-            db.skill_ex_level
-                .iter()
-                .filter(|row| row.hero_id == hero_id)
-                .map(|row| row.skill_level)
-                .collect()
-        })
-        .collect::<Vec<_>>();
+    let ranks = db
+        .character_rank
+        .iter()
+        .filter(|row| row.hero_id == hero_id)
+        .map(|row| row.rank)
+        .collect::<BTreeSet<_>>();
+    let mut levels = BTreeSet::from([0]);
+    levels.extend(
+        db.skill_ex_level
+            .iter()
+            .filter(|row| row.hero_id == hero_id)
+            .map(|row| row.skill_level),
+    );
+    levels.extend(
+        Destiny::portrait_rows(db, destiny_stone, destiny_rank, i32::MAX)
+            .map(|row| row.skill_level),
+    );
     let mut character_kit_reachable = false;
+    let mut seen = BTreeSet::new();
     for level in levels {
-        match battle::tooling::configured_conduit_skill_ids_for_rank(
+        let device = battle::tooling::configured_conduit_skill_ids_for_rank(
             db,
             hero_id,
             level,
             destiny_stone,
             destiny_rank,
         )
-        .map_err(|error| anyhow::anyhow!("resolve configured device skills: {error}"))?
-        {
-            Some(device_skills) => {
-                for skill_id in device_skills {
+        .map_err(|error| anyhow::anyhow!("resolve configured device skills: {error}"))?;
+        if let Some(ids) = &device {
+            for &id in ids {
+                enqueue(
+                    skills,
+                    id,
+                    format!("hero {hero_id} > device Portrait {level}"),
+                );
+            }
+        }
+        for &rank in &ranks {
+            let build = battle::tooling::entity::HeroBuildInput {
+                hero_id,
+                rank,
+                ex_skill_level: level,
+                destiny_stone,
+                destiny_rank,
+                ..Default::default()
+            };
+            let (first, second, ultimate, passives) =
+                battle::tooling::configured_hero_skills(db, &build, psychube);
+            let path = format!("hero {hero_id} > rank {rank} Portrait {level}");
+            if device.is_none() {
+                character_kit_reachable = true;
+                for (label, group) in [
+                    ("skill group 1", first),
+                    ("skill group 2", second),
+                    ("ultimate", vec![ultimate]),
+                ] {
+                    for id in group {
+                        if seen.insert(id) {
+                            enqueue(skills, id, format!("{path} {label}"));
+                        }
+                    }
+                }
+            }
+            for passive in passives {
+                if seen.insert(passive.skill_id) {
                     enqueue(
                         skills,
-                        skill_id,
-                        format!("hero {hero_id} > device Portrait {level}"),
+                        passive.skill_id,
+                        format!(
+                            "{path} > {:?} {} rank {}",
+                            passive.source.kind, passive.source.source_id, passive.source.rank
+                        ),
                     );
                 }
             }
-            None => character_kit_reachable = true,
         }
     }
     if character_kit_reachable {
-        // Scan every kit tier a player can own, not only the max chain.
-        let base = [("base", hero.skill.as_str(), hero.ex_skill)];
-        let replaced = db
-            .character_rank_replace
-            .get(hero_id)
-            .map(|row| ("Insight replacement", row.skill.as_str(), row.ex_skill));
-        for (tier, skill, ex_skill) in base.into_iter().chain(replaced) {
-            enqueue_kit_tier(
-                skills,
-                &format!("hero {hero_id} > {tier}"),
-                [parse_skill_group(skill, 1), parse_skill_group(skill, 2)],
-                ex_skill,
-                destiny.as_ref(),
-            );
-        }
         for gear in db.gear_rows(hero_id) {
             let path = format!(
                 "hero {hero_id} > gear {}#{} Portrait {}",
@@ -181,32 +204,6 @@ pub(crate) fn collect_hero_build_roots(
                 }
             }
         }
-        for row in db
-            .skill_ex_level
-            .iter()
-            .filter(|row| row.hero_id == hero_id)
-        {
-            enqueue_kit_tier(
-                skills,
-                &format!("hero {hero_id} > Portrait {}", row.skill_level),
-                [
-                    configured_skill_family_ids(&row.skill_group1, db),
-                    configured_skill_family_ids(&row.skill_group2, db),
-                ],
-                row.skill_ex,
-                destiny.as_ref(),
-            );
-        }
-    }
-    for passive in Passive::configured(db, hero_id, psychube, destiny_selection) {
-        enqueue(
-            skills,
-            passive.skill_id,
-            format!(
-                "hero {hero_id} > {:?} {} rank {}",
-                passive.source.kind, passive.source.source_id, passive.source.rank
-            ),
-        );
     }
     if destiny_selection.is_none() && !Destiny::stones(db, hero_id).is_empty() {
         report.warning(format!(

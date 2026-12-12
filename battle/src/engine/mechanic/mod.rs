@@ -10,6 +10,8 @@ pub mod hedone_device_power;
 pub mod hedone_energy;
 pub mod hedone_starting_charge;
 pub mod impromptu;
+pub mod stress;
+pub(crate) mod kaalaa;
 pub mod lingering_glow;
 pub mod magic_circle;
 pub mod magic_circle_level;

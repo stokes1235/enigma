@@ -161,6 +161,22 @@ pub mod use_skill;
 pub mod use_skill_modifier;
 pub mod use_skill_team_add_emitter_energy;
 pub mod wire;
+pub mod act_change_buff_to_from;
+pub mod attack_skill_rate_up;
+pub mod attr_by_layer;
+pub mod be_attacked_from_use_skill;
+pub mod consume_buff_add_ex_point;
+pub mod consume_buff_layer_cast_channel;
+pub mod continue_channel;
+pub mod copy_buff_group_by_kill;
+pub mod corvus;
+pub mod overflow_power_add_buff;
+pub mod per_electric_add_buff;
+pub mod record_add_buff_layer;
+pub mod regain_power_after_act;
+pub mod seed;
+pub mod store_clear_temp_card;
+pub mod use_skill_by_layer_over_count;
 
 use crate::engine::{
     entity::attr::AttrId,
@@ -1112,6 +1128,9 @@ pub fn dynamic_attribute_delta(
     include_trigger_history: bool,
 ) -> i32 {
     match feature_kind(feature) {
+        Some(registry::BuffActKind::AttrByLayer) => {
+            attr_by_layer::attribute_delta(feature, attr_id)
+        }
         Some(registry::BuffActKind::AddAttrBySpecialCount) => {
             add_attr_by_special_count::attribute_delta(feature, attr_id, buffs)
         }

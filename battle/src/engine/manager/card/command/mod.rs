@@ -75,6 +75,7 @@ pub struct CardInsertSovereign {
     pub skill_id: i32,
     pub hero_id: i32,
     pub max_position: usize,
+    pub initial_shift: usize,
     pub team_type: i32,
 }
 
@@ -434,6 +435,7 @@ pub enum CardCommand {
         card_index: usize,
     },
     AddGenerated(CardAddGenerated),
+    ReturnStored(CardAddPrecast),
     AddHedone(CardAddHedone),
     InsertSovereign(CardInsertSovereign),
     InitialSovereignBoost(CardInitialSovereignBoost),
@@ -550,6 +552,7 @@ impl CardCommand {
             Self::UseUniversal(..) => "UseUniversal",
             Self::Dissolve { .. } => "Dissolve",
             Self::AddGenerated(..) => "AddGenerated",
+            Self::ReturnStored(..) => "ReturnStored",
             Self::AddHedone(..) => "AddHedone",
             Self::InsertSovereign(..) => "InsertSovereign",
             Self::InitialSovereignBoost(..) => "InitialSovereignBoost",
@@ -952,7 +955,7 @@ pub(super) fn execute(
             kind,
             team_type,
         } => {
-            operation = Some(manager.charge_sovereign(owner_uid, kind, team_type)?);
+            operation = manager.charge_sovereign(owner_uid, kind, team_type)?;
             (
                 Some(origin),
                 CardChangeKind::SovereignCharged,
@@ -972,6 +975,28 @@ pub(super) fn execute(
                 Some(insert.origin),
                 CardChangeKind::SovereignInserted,
                 added,
+                None,
+                Vec::new(),
+                Vec::new(),
+            )
+        }
+        CardCommand::ReturnStored(add) => {
+            if add.card.uid.unwrap_or_default() == 0
+                || add.card.skill_id.unwrap_or_default() <= 0
+                || add.card.temp_card.unwrap_or_default()
+                || !CardManager::is_preserved(&add.card)
+            {
+                return Err(invalid_card_command!(manager));
+            }
+            let card = manager.add_to_hand(add.card);
+            operation = Some(CardChange::OwnedAddHand {
+                card: card.clone(),
+                team_type: 1,
+            });
+            (
+                Some(add.origin),
+                CardChangeKind::OwnedGeneratedAdded,
+                Some(card),
                 None,
                 Vec::new(),
                 Vec::new(),

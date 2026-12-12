@@ -2,14 +2,16 @@ use crate::engine::{
     manager::{
         buff::{BuffCommand, BuffConsume, BuffSelector, BuffSetState, DepletedBuff},
         card::{
-            CardAddTemporary, CardAddUniversal, CardCommand, CardEnchantHand, CardEnergyChange,
-            CardMarkTemporary, CardQueueUse, EnchantedType, HandCardRankUp, QueuedCardRankUp,
+            CardAddTemporary, CardAddUniversal, CardCommand, CardConsumeForEffect,
+            CardConsumptionKind, CardEnchantHand, CardEnergyChange, CardMarkTemporary,
+            CardQueueUse, EnchantedType, HandCardRankUp, QueuedCardRankUp,
         },
         eureka::{EUREKA_RESOURCE_ID, EurekaChange, EurekaCommand},
     },
     skill::{
-        action::{SkillExecutionMode, SkillInvocation, SkillRequest},
+        action::{SkillExecutionMode, SkillInvocation, SkillRequest, SkillTarget},
         behavior::{BehaviorOpContext, classify::BehaviorKind, registry::BehaviorHandler},
+        condition::extra::ExtraSkillKind,
         effect::ParsedBehavior,
         rule::{
             RuleReferences,
@@ -70,6 +72,18 @@ impl BehaviorHandler for Handler {
     }
 
     fn emit_ops(context: BehaviorOpContext<'_>, behavior: &ParsedBehavior) -> Option<Vec<RuleOp>> {
+        if behavior.spec.kind == BehaviorKind::ProcessStoreClearTempCard {
+            return Some(
+                crate::engine::skill::buff_act::store_clear_temp_card::return_all(
+                    context.managers,
+                    context.pool,
+                    context.source_uid,
+                ),
+            );
+        }
+        if behavior.spec.kind == BehaviorKind::ConvertAndUseCard {
+            return convert_and_use_card(context, behavior);
+        }
         if behavior.spec.kind == BehaviorKind::EnchantHand {
             return enchant_hand_ops(context, behavior);
         }
@@ -277,6 +291,53 @@ impl BehaviorHandler for Handler {
             ))]
         })
     }
+}
+
+pub(super) fn supports_card_conversion(behavior: &ParsedBehavior) -> bool {
+    behavior.args == [2, 2, 1]
+}
+
+fn convert_and_use_card(
+    context: BehaviorOpContext<'_>,
+    behavior: &ParsedBehavior,
+) -> Option<Vec<RuleOp>> {
+    let owner_uid = context.source_uid;
+    let owner = context.pool.entity(owner_uid)?;
+    let origin = super::command_origin(behavior)?;
+    // Hand index zero is rightmost. Resolve the ranks before consuming any
+    // cards, so the second incantation and precasts use the current loadout.
+    let mut indices = Vec::new();
+    let mut casts = Vec::new();
+    for (index, rank) in context.managers.card.plan_effect_consumption(owner_uid) {
+        let Some(&skill_id) = usize::try_from(rank.saturating_sub(1))
+            .ok()
+            .and_then(|index| owner.skill_group1.get(index))
+        else {
+            continue;
+        };
+        indices.push(index);
+        let mut cast = SkillInvocation::from(SkillRequest {
+            source_uid: owner_uid,
+            skill_id,
+        });
+        cast.mode = SkillExecutionMode::Active;
+        cast.extra_skill_kind = Some(ExtraSkillKind::ExtraAction);
+        cast.target = SkillTarget::Explicit(context.target.runtime_target_uid);
+        casts.push(RuleOp::Skill(cast));
+    }
+    if !indices.is_empty() {
+        let consume = CardConsumeForEffect {
+            origin,
+            owner_uid,
+            indices,
+            kind: CardConsumptionKind::Generic,
+        };
+        casts.insert(
+            0,
+            RuleOp::Command(BattleCommand::Card(CardCommand::ConsumeForEffect(consume))),
+        );
+    }
+    Some(casts)
 }
 
 fn queued_skill_card_ops(

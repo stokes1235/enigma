@@ -145,41 +145,16 @@ pub async fn remove_item_quantity(
 }
 
 pub async fn get_all_power_items(pool: &SqlitePool, user_id: i64) -> sqlx::Result<Vec<PowerItem>> {
+    // The client spends a specific UID. Preserve all live batches, including
+    // legacy one-unit rows and batches with different expiration times.
     sqlx::query_as(
-        r#"
-
-        SELECT
-            uid,
-            user_id,
-            item_id,
-            quantity,
-            expire_time,
-            created_at
-        FROM power_items
-        WHERE user_id = ?
-          AND expire_time = 0
-        GROUP BY user_id, item_id
-
-        UNION ALL
-
-
-        SELECT
-            MIN(uid)              AS uid,
-            user_id               AS user_id,
-            item_id               AS item_id,
-            SUM(quantity)         AS quantity,
-            MIN(expire_time)      AS expire_time,
-            MIN(created_at)       AS created_at
-        FROM power_items
-        WHERE user_id = ?
-          AND expire_time > CAST(strftime('%s','now') AS INTEGER)
-        GROUP BY user_id, item_id
-
-        ORDER BY expire_time ASC
-        "#,
+        "SELECT uid, user_id, item_id, quantity, expire_time, created_at
+         FROM power_items
+         WHERE user_id = ? AND quantity > 0 AND (expire_time = 0 OR expire_time > ?)
+         ORDER BY expire_time, uid",
     )
     .bind(user_id)
-    .bind(user_id)
+    .bind(ServerTime::now_ms() / 1000)
     .fetch_all(pool)
     .await
 }
@@ -192,7 +167,7 @@ pub async fn get_expired_power_items(
     sqlx::query_as(
         "SELECT uid, user_id, item_id, quantity, expire_time, created_at
          FROM power_items
-         WHERE user_id = ? AND expire_time > 0 AND expire_time < ?",
+         WHERE user_id = ? AND expire_time > 0 AND expire_time <= ?",
     )
     .bind(user_id)
     .bind(now_seconds)
@@ -231,7 +206,7 @@ pub async fn convert_expired_power_items_up_to_limit(
         let deleted = sqlx::query(
             "DELETE FROM power_items
              WHERE user_id = ? AND uid = ? AND expire_time > 0
-               AND expire_time < ?",
+               AND expire_time <= ?",
         )
         .bind(user_id)
         .bind(uid)
@@ -284,16 +259,21 @@ pub async fn consume_power_items_for_currency(
     let mut tx = pool.begin().await?;
     let mut updates = Vec::with_capacity(uses.len());
     for (uid, amount) in uses {
+        if *amount <= 0 {
+            return Ok(None);
+        }
         let Some(item) = sqlx::query_as::<_, PowerItem>(
             "UPDATE power_items
              SET quantity = quantity - ?
              WHERE user_id = ? AND uid = ? AND quantity >= ?
+               AND (expire_time = 0 OR expire_time > ?)
              RETURNING uid, user_id, item_id, quantity, expire_time, created_at",
         )
         .bind(amount)
         .bind(user_id)
         .bind(uid)
         .bind(amount)
+        .bind(ServerTime::now_ms() / 1000)
         .fetch_optional(&mut *tx)
         .await?
         else {
@@ -330,11 +310,15 @@ pub async fn get_power_item(
     user_id: i64,
     item_id: u32,
 ) -> sqlx::Result<Option<PowerItem>> {
-    sqlx::query_as("SELECT * FROM power_items WHERE user_id = ? AND item_id = ?")
-        .bind(user_id)
-        .bind(item_id as i64)
-        .fetch_optional(pool)
-        .await
+    sqlx::query_as(
+        "SELECT * FROM power_items WHERE user_id = ? AND item_id = ? AND quantity > 0
+         AND (expire_time = 0 OR expire_time > ?) ORDER BY expire_time, uid LIMIT 1",
+    )
+    .bind(user_id)
+    .bind(item_id as i64)
+    .bind(ServerTime::now_ms() / 1000)
+    .fetch_optional(pool)
+    .await
 }
 
 pub async fn add_power_items(
@@ -342,44 +326,10 @@ pub async fn add_power_items(
     user_id: i64,
     power_items: &[(i32, i32)],
 ) -> sqlx::Result<Vec<i32>> {
-    let mut changed_item_ids = Vec::new();
-    let now = common::time::ServerTime::now_ms();
-    let game_data = config::configs::get();
-    for (item_id, quantity) in power_items {
-        let power_item_config = game_data.power_item.get(*item_id);
-        let expire_time = if let Some(config) = power_item_config {
-            match config.expire_type {
-                0 => 0,
-                1 => (now / 1000) + (10 * 24 * 60 * 60),
-                2 => (now / 1000) + (10 * 24 * 60 * 60),
-                3 => (now / 1000) + (10 * 24 * 60 * 60),
-                _ => 0,
-            }
-        } else {
-            0
-        };
-        for _ in 0..*quantity {
-            sqlx::query(
-                "INSERT INTO power_items (user_id, item_id, quantity, expire_time, created_at)
-                 VALUES (?, ?, 1, ?, ?)",
-            )
-            .bind(user_id)
-            .bind(item_id)
-            .bind(expire_time)
-            .bind(now)
-            .execute(pool)
-            .await?;
-        }
-        changed_item_ids.push(*item_id);
-        tracing::info!(
-            "Added {} power items (id: {}) to user {} with expire_time: {}",
-            quantity,
-            item_id,
-            user_id,
-            expire_time
-        );
-    }
-    Ok(changed_item_ids)
+    let mut tx = pool.begin().await?;
+    let changed = add_power_items_in_transaction(&mut tx, user_id, power_items).await?;
+    tx.commit().await?;
+    Ok(changed)
 }
 
 pub async fn insert_power_item(pool: &SqlitePool, item: &PowerItem) -> sqlx::Result<i64> {
@@ -410,19 +360,15 @@ pub async fn cleanup_expired_power_items(
     pool: &SqlitePool,
     user_id: Option<i64>,
 ) -> sqlx::Result<u64> {
-    let result = match user_id {
-        Some(uid) => sqlx::query(
-            "DELETE FROM power_items WHERE user_id = ? AND expire_time <= strftime('%s', 'now')",
-        )
-        .bind(uid)
-        .execute(pool)
-        .await?,
-        None => {
-            sqlx::query("DELETE FROM power_items WHERE expire_time <= strftime('%s', 'now')")
-                .execute(pool)
-                .await?
-        }
-    };
+    let result = sqlx::query(
+        "DELETE FROM power_items
+         WHERE expire_time > 0 AND expire_time <= ? AND (? IS NULL OR user_id = ?)",
+    )
+    .bind(ServerTime::now_ms() / 1000)
+    .bind(user_id)
+    .bind(user_id)
+    .execute(pool)
+    .await?;
     Ok(result.rows_affected())
 }
 
@@ -431,10 +377,27 @@ pub async fn get_all_insight_items(
     pool: &SqlitePool,
     user_id: i64,
 ) -> sqlx::Result<Vec<InsightItem>> {
-    sqlx::query_as("SELECT * FROM insight_items WHERE user_id = ? AND expire_time > strftime('%s', 'now') ORDER BY expire_time")
-        .bind(user_id)
-        .fetch_all(pool)
-        .await
+    get_insight_batches(pool, user_id, false).await
+}
+
+pub async fn get_insight_batches(
+    pool: &SqlitePool,
+    user_id: i64,
+    include_depleted: bool,
+) -> sqlx::Result<Vec<InsightItem>> {
+    // The last use leaves a zero-quantity row. Incremental pushes must
+    // include that UID so the client can remove it from the inventory.
+    sqlx::query_as(
+        "SELECT uid, user_id, item_id, quantity, expire_time
+         FROM insight_items
+         WHERE user_id = ? AND expire_time > ? AND quantity >= ?
+         ORDER BY expire_time, uid",
+    )
+    .bind(user_id)
+    .bind(ServerTime::now_ms() / 1000)
+    .bind(if include_depleted { 0 } else { 1 })
+    .fetch_all(pool)
+    .await
 }
 
 pub async fn get_insight_item_by_uid(
@@ -478,30 +441,42 @@ pub async fn add_power_items_in_transaction(
 ) -> sqlx::Result<Vec<i32>> {
     let now = ServerTime::now_ms();
     let mut changed = Vec::new();
-    for (item_id, amount) in power_items {
-        let expire_time = config::configs::get()
+    for &(item_id, amount) in power_items {
+        if amount <= 0 {
+            continue;
+        }
+        let item = config::configs::get()
             .power_item
-            .get(*item_id)
-            .map_or(0, |item| match item.expire_type {
-                1..=3 => (now / 1000) + 10 * 24 * 60 * 60,
-                _ => 0,
-            });
-        for _ in 0..*amount {
-            sqlx::query(
-                "INSERT INTO power_items (user_id, item_id, quantity, expire_time, created_at)
-                 VALUES (?, ?, 1, ?, ?)",
-            )
-            .bind(user_id)
-            .bind(item_id)
-            .bind(expire_time)
-            .bind(now)
-            .execute(&mut **tx)
-            .await?;
-        }
-        if *amount > 0 {
-            changed.push(*item_id);
-        }
+            .get(item_id)
+            .ok_or_else(|| sqlx::Error::Protocol(format!("unknown power item {item_id}")))?;
+        let expire_time = match item.expire_type {
+            1..=3 => now / 1000 + 10 * 24 * 60 * 60,
+            _ => 0,
+        };
+        sqlx::query(
+            "INSERT INTO power_items (user_id, item_id, quantity, expire_time, created_at)
+             VALUES (?, ?, ?, ?, ?)",
+        )
+        .bind(user_id)
+        .bind(item_id)
+        .bind(amount)
+        .bind(expire_time)
+        .bind(now)
+        .execute(&mut **tx)
+        .await?;
+        changed.push(item_id);
     }
+    Ok(changed)
+}
+
+pub async fn add_insight_items(
+    pool: &SqlitePool,
+    user_id: i64,
+    insight_items: &[(i32, i32)],
+) -> sqlx::Result<Vec<i32>> {
+    let mut tx = pool.begin().await?;
+    let changed = add_insight_items_in_transaction(&mut tx, user_id, insight_items).await?;
+    tx.commit().await?;
     Ok(changed)
 }
 
@@ -510,29 +485,29 @@ pub async fn add_insight_items_in_transaction(
     user_id: i64,
     insight_items: &[(i32, i32)],
 ) -> sqlx::Result<Vec<i32>> {
-    let now = ServerTime::now_ms();
+    let now = ServerTime::now_ms() / 1000;
     let mut changed = Vec::new();
-    for (item_id, amount) in insight_items {
-        let expire_time = config::configs::get()
+    for &(item_id, amount) in insight_items {
+        if amount <= 0 {
+            continue;
+        }
+        let item = config::configs::get()
             .insight_item
-            .get(*item_id)
-            .map_or(0, |item| {
-                ((now / 1000) + i64::from(item.expire_hours) * 60 * 60) as i32
-            });
-        for _ in 0..*amount {
-            sqlx::query(
-                "INSERT INTO insight_items (user_id, item_id, quantity, expire_time)
-                 VALUES (?, ?, 1, ?)",
-            )
-            .bind(user_id)
-            .bind(item_id)
-            .bind(expire_time)
-            .execute(&mut **tx)
-            .await?;
-        }
-        if *amount > 0 {
-            changed.push(*item_id);
-        }
+            .get(item_id)
+            .ok_or_else(|| sqlx::Error::Protocol(format!("unknown insight item {item_id}")))?;
+        let expire_time = i32::try_from(now + i64::from(item.expire_hours) * 3600)
+            .map_err(|_| sqlx::Error::Protocol(format!("invalid insight item expiry {item_id}")))?;
+        sqlx::query(
+            "INSERT INTO insight_items (user_id, item_id, quantity, expire_time)
+             VALUES (?, ?, ?, ?)",
+        )
+        .bind(user_id)
+        .bind(item_id)
+        .bind(amount)
+        .bind(expire_time)
+        .execute(&mut **tx)
+        .await?;
+        changed.push(item_id);
     }
     Ok(changed)
 }
@@ -542,11 +517,15 @@ pub async fn get_insight_item(
     user_id: i64,
     item_id: u32,
 ) -> sqlx::Result<Option<InsightItem>> {
-    sqlx::query_as("SELECT * FROM insight_items WHERE user_id = ? AND item_id = ?")
-        .bind(user_id)
-        .bind(item_id as i64)
-        .fetch_optional(pool)
-        .await
+    sqlx::query_as(
+        "SELECT * FROM insight_items WHERE user_id = ? AND item_id = ? AND quantity > 0
+         AND expire_time > ? ORDER BY expire_time, uid LIMIT 1",
+    )
+    .bind(user_id)
+    .bind(item_id as i64)
+    .bind(ServerTime::now_ms() / 1000)
+    .fetch_optional(pool)
+    .await
 }
 
 pub async fn insert_insight_item(pool: &SqlitePool, item: &InsightItem) -> sqlx::Result<i64> {

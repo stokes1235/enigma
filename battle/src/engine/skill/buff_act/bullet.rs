@@ -84,8 +84,22 @@ pub fn subscriber_rule_ops(
     let BattleEvent::SkillAction(action) = event else {
         return Some(ops);
     };
-    if ops.is_empty()
-        || !managers.catalog().buff_has_effect_count(subscriber.buff_id)
+    if ops.is_empty() {
+        return Some(ops);
+    }
+    let diamond = managers
+        .buff
+        .definition_features(subscriber.buff_id)
+        .iter()
+        .any(|feature| super::is_kind(feature, super::registry::BuffActKind::DiamondBullet));
+    ops.push(RuleOp::Command(BattleCommand::Bullet(
+        crate::engine::skill::behavior::bullet::Command::Trigger {
+            team: subscriber.team_type,
+            owner_uid: subscriber.owner_uid,
+            diamond,
+        },
+    )));
+    if !managers.catalog().buff_has_effect_count(subscriber.buff_id)
         || preserves_last_charge(managers, subscriber.owner_uid, subscriber.buff_uid)
     {
         return Some(ops);
@@ -99,12 +113,12 @@ pub fn subscriber_rule_ops(
         .collect::<Vec<_>>();
     // Other bullet definitions can have additional independently timed effects;
     // do not consume their carrier ahead of those effects.
-    let simple_add_to_target = carrier_features
+    let consumes_on_attack = carrier_features
         .iter()
-        .any(|feature| feature.act_id() == Some(503))
+        .any(|feature| matches!(feature.act_id(), Some(503 | 766 | 828)))
         && carrier_features
             .iter()
-            .all(|feature| matches!(feature.act_id(), Some(503 | 827)));
+            .all(|feature| matches!(feature.act_id(), Some(503 | 766 | 827 | 828 | 856 | 874)));
     let targets = if action.target_uids.is_empty() {
         std::slice::from_ref(&action.target_uid)
     } else {
@@ -113,7 +127,7 @@ pub fn subscriber_rule_ops(
     let has_enemy_target = targets.iter().any(|uid| {
         *uid != 0 && pool.source_is_attacker(*uid) != pool.source_is_attacker(subscriber.owner_uid)
     });
-    if simple_add_to_target && has_enemy_target {
+    if consumes_on_attack && has_enemy_target {
         ops.push(RuleOp::Command(BattleCommand::Buff(BuffCommand::Consume(
             BuffConsume {
                 origin: super::command_origin(subscriber)?,
@@ -121,6 +135,78 @@ pub fn subscriber_rule_ops(
                 selector: BuffSelector::Uid(subscriber.buff_uid),
                 amount: 1,
                 depleted: DepletedBuff::Remove,
+            },
+        ))));
+    }
+    Some(ops)
+}
+
+pub fn additional_genesis_ops(
+    context: &mut super::registry::RuntimeContext<'_>,
+) -> Option<Vec<RuleOp>> {
+    use crate::engine::{
+        damage::{DamageFormulaInput, calculate, modifiers},
+        entity::attr::AttrId,
+        manager::hp::{DamageEffectKind, HpCommand, HpDamage, HurtDamageFromType, HurtInfoData},
+    };
+    let subscriber = context.subscriber;
+    let action = context.event?.skill_action_event()?;
+    let [0, 102, rate] = subscriber.args.as_slice() else {
+        return None;
+    };
+    let source_uid = subscriber.owner_uid;
+    if action.source_uid != source_uid || !subscriber.owner_alive || !action.is_attack {
+        return Some(Vec::new());
+    }
+    let origin = super::command_origin(subscriber)?;
+    let managers = context.managers;
+    let attack = managers.origin_attribute(source_uid, AttrId::Attack);
+    let targets = if action.attacked_target_uids.is_empty() {
+        &action.target_uids
+    } else {
+        &action.attacked_target_uids
+    };
+    let mut ops = Vec::new();
+    for (index, &target_uid) in targets.iter().enumerate() {
+        if targets[..index].contains(&target_uid)
+            || managers.hp.current(target_uid) <= 0
+            || context.pool.team_type(target_uid) == Some(subscriber.team_type)
+        {
+            continue;
+        }
+        // A carrier's remaining charges represent future attacks. Each
+        // triggered instance contributes its rate once to each hit enemy.
+        let amount = calculate(DamageFormulaInput::genesis(
+            attack,
+            *rate,
+            modifiers::genesis_multiplier(managers, source_uid, target_uid),
+        ));
+        if amount <= 0 {
+            continue;
+        }
+        ops.push(RuleOp::Command(BattleCommand::Hp(HpCommand::Damage(
+            HpDamage {
+                origin,
+                source_uid,
+                target_uid,
+                amount,
+                config_effect: 0,
+                effect_kind: DamageEffectKind::Genesis,
+                assassinate: false,
+                ignore_riposte: false,
+                hurt: HurtInfoData {
+                    from_uid: source_uid,
+                    is_crit: false,
+                    career_restraint: false,
+                    reduce_hp: 0,
+                    effect_id: 0,
+                    skill_id: action.skill_id,
+                    damage_from: HurtDamageFromType::Buff,
+                    buff_act_id: subscriber.key.definition.opcode,
+                    buff_uid: subscriber.buff_uid,
+                    hurt_effect_type: sonettobuf::effect_type_enum::EffectType::Origindamage as i32,
+                    display_amount: Some(amount),
+                },
             },
         ))));
     }

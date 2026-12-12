@@ -14,6 +14,21 @@ use crate::engine::{
 
 pub(super) struct Handler;
 
+pub(super) fn supports_detonation(behavior: &ParsedBehavior) -> bool {
+    let count = if behavior.raw_args.is_empty() {
+        behavior.args.len()
+    } else {
+        behavior.raw_args.len()
+    };
+    count == 4
+        && behavior
+            .arg_list(0)
+            .is_some_and(|ids| ids.iter().all(|id| *id >= 0))
+        && matches!(behavior.arg(1), Some(0 | 1))
+        && matches!(behavior.arg(2), Some(0 | 1))
+        && behavior.arg(3).is_some_and(|rate| rate > 0)
+}
+
 impl BehaviorHandler for Handler {
     fn emit_ops(context: BehaviorOpContext<'_>, behavior: &ParsedBehavior) -> Option<Vec<RuleOp>> {
         let selectors = behavior.arg_list(0)?;

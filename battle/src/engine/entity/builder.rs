@@ -19,11 +19,10 @@ pub struct EntityBuilder {
     stats: Option<Stats>,
     position: i32,
     team_type: i32,
-    is_sub: bool,
 }
 
 impl EntityBuilder {
-    pub fn new(hero: HeroBuildInput, position: i32, team_type: i32, is_sub: bool) -> Self {
+    pub fn new(hero: HeroBuildInput, position: i32, team_type: i32, _is_sub: bool) -> Self {
         Self {
             catalog: None,
             hero,
@@ -31,7 +30,6 @@ impl EntityBuilder {
             stats: None,
             position,
             team_type,
-            is_sub,
         }
     }
 
@@ -79,8 +77,7 @@ impl EntityBuilder {
             .stats
             .map(Stats::base)
             .unwrap_or_else(|| Attr::get(hero, &self.equips));
-        let (sg1, sg2, configured_ex_skill) =
-            Skill::loadout(game, hero, self.is_sub, destiny.as_ref());
+        let (sg1, sg2, configured_ex_skill) = Skill::loadout(game, hero, destiny.as_ref());
         let (ex_point_type, ex_point_max) = Self::ex_point_spec(
             game,
             hero.hero_id,
@@ -237,7 +234,7 @@ impl EntityBuilder {
         }
         let attr = stats.base();
         let (skill_group1, skill_group2, configured_ex_skill) =
-            Skill::active_skills(tables, trial.hero_id, rank, trial.ex_skill_lv);
+            Skill::trial_loadout(tables, trial, rank);
         let (ex_point_type, ex_point_max) = Self::ex_point_spec(
             tables,
             trial.hero_id,
@@ -730,6 +727,78 @@ mod tests {
         assert!(entity.skill_group1.is_empty());
         assert!(entity.skill_group2.is_empty());
         assert_eq!(entity.ex_skill, Some(0));
+    }
+
+    #[test]
+    fn euphoria_portraits_use_the_selected_tier_for_roster_and_trials() {
+        crate::test_support::init_config();
+        let catalog = crate::catalog::BattleCatalog::new(crate::test_support::game_data());
+        for (trial_id, hero_id, stone, level, first, second, ultimate) in [
+            (114340002, 3053, 305301, 2, 30530164, 30530171, 30530183),
+            (113320002, 3081, 308101, 2, 30810427, 30810381, 30810411),
+            (9311002, 3007, 300701, 0, 30070211, 30070221, 30070231),
+        ] {
+            let (trial, _) = EntityBuilder::trial(trial_id, 10, 1, 1).unwrap();
+            let roster = EntityBuilder::new(
+                HeroBuildInput {
+                    hero_id,
+                    rank: 4,
+                    level: 180,
+                    destiny_stone: stone,
+                    destiny_rank: 4,
+                    ex_skill_level: level,
+                    ..Default::default()
+                },
+                1,
+                1,
+                false,
+            )
+            .build()
+            .unwrap();
+            let fallback = catalog.trial_skill_groups(trial_id, hero_id).unwrap();
+            for entity in [roster, trial] {
+                assert_eq!(
+                    entity.skill_group1,
+                    [first, first + 1, first + 2],
+                    "{hero_id}"
+                );
+                assert_eq!(
+                    entity.skill_group2,
+                    [second, second + 1, second + 2],
+                    "{hero_id}"
+                );
+                assert_eq!(entity.ex_skill, Some(ultimate), "{hero_id}");
+                assert_eq!(fallback.group1, entity.skill_group1);
+                assert_eq!(fallback.group2, entity.skill_group2);
+            }
+        }
+    }
+
+    #[test]
+    fn knight_portrait_override_starts_at_the_configured_euphoria_rank() {
+        crate::test_support::init_config();
+        for (rank, first, second, ultimate) in [
+            (3, 30070214, 30070224, 30070234),
+            (4, 30072211, 30074221, 30075231),
+        ] {
+            let hero = HeroBuildInput {
+                hero_id: 3007,
+                rank: 4,
+                level: 180,
+                destiny_stone: 300701,
+                destiny_rank: rank,
+                ex_skill_level: 5,
+                ..Default::default()
+            };
+            for reserve in [false, true] {
+                let entity = EntityBuilder::new(hero.clone(), 1, 1, reserve)
+                    .build()
+                    .unwrap();
+                assert_eq!(entity.skill_group1[0], first);
+                assert_eq!(entity.skill_group2[0], second);
+                assert_eq!(entity.ex_skill, Some(ultimate));
+            }
+        }
     }
 
     #[test]

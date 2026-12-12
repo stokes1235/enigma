@@ -20,7 +20,6 @@ pub enum ChargeFailure {
     InvalidContext,
     TargetDefinition,
     InvalidCard,
-    QueuedCard { card_index: i32 },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -114,10 +113,7 @@ pub fn rule_ops(context: &mut RuntimeContext<'_>) -> Result<Vec<BuffActRuleOp>, 
         .charge_target(subscriber.owner_uid, kind, action.card_index)
         .map_err(|_| error(ChargeFailure::InvalidCard))?
     {
-        Some(ChargeTarget::Hand) => {}
-        Some(ChargeTarget::Queued(card_index)) => {
-            return Err(error(ChargeFailure::QueuedCard { card_index }));
-        }
+        Some(ChargeTarget::Hand | ChargeTarget::Queued(_)) => {}
         None => return Ok(Vec::new()),
     }
     let origin =

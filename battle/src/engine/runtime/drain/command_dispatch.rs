@@ -266,6 +266,12 @@ pub(super) fn drain_command(
             _ => {}
         }
     }
+    if let RuleOp::SkillLifecycle(crate::engine::skill::action::SkillLifecycle::ActionCompleted(
+        action,
+    )) = &mut command
+    {
+        action.removed_self_buff_types = state.take_self_buff_removals(&frame_path);
+    }
     command = prepare_command(managers, pool, determinism, command);
 
     let entry_halo_fanout = matches!(
@@ -311,7 +317,17 @@ pub(super) fn drain_command(
             .ok_or(DrainError::MissingActiveSkillContext)?;
         state.add_target_modifier(action_scope, additional_count);
     }
-    let followups = outcome.followups();
+    let mut followups = outcome.followups();
+    if let RuleOutcome::SkillLifecycle(
+        crate::engine::skill::action::SkillLifecycle::ActionCompleted(action),
+    ) = &outcome
+        && let Some(cast) = crate::engine::mechanic::kaalaa::insight_cast(managers, catalog, action)
+    {
+        followups.push((
+            RuleOp::Skill(cast),
+            crate::engine::skill::behavior::registry::OutputOwner::Skill,
+        ));
+    }
     let damage_amount = outcome.applied_damage();
     let death_count = outcome.death_count();
     let guard_break_count = outcome.guard_break_count();
@@ -384,6 +400,23 @@ pub(super) fn drain_command(
     // Managers publish semantic events through the bus. Reactions are
     // derived from these committed events, never fired by packet code.
     let mut events = std::iter::from_fn(|| bus.pop()).collect::<Vec<_>>();
+    // After-hit grants can evict older stacks after the last skill continuation
+    // has already been emitted. Record only committed removals on this cast.
+    if matches!(trigger, SkillOpTrigger::Active)
+        && let Some((source_uid, _, _)) = current_skill
+    {
+        for event in &events {
+            if let BattleEvent::BuffRemoved(change) = event
+                && change.target_uid == source_uid
+                && state.action_in_progress(&frame_path)
+            {
+                state.record_self_buff_removal(
+                    &frame_path,
+                    managers.catalog().buff_type_id(change.buff_id),
+                );
+            }
+        }
+    }
     let rouge_followups = if managers.rouge.context().is_some() {
         crate::rouge::observe_events(managers, pool, context.current_round, determinism, &events)
     } else {
@@ -415,6 +448,7 @@ pub(super) fn drain_command(
                     | crate::engine::manager::hp::HurtDamageFromType::SkillEffect)
             {
                 execution.record_attacks([hit.target_uid]);
+                execution.record_leech(hit.target_uid, hit.resolved_damage);
                 // Neuralgia is a percentage of this Impromptu strike across all hit
                 // targets. A dying target's remaining HP can be below its hit damage.
                 if hit.source_uid == crate::engine::manager::emitter::UID

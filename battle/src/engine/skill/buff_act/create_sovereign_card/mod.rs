@@ -1,6 +1,9 @@
 use crate::engine::{
     event::{kind::EventKind, payload::BattleEvent},
-    manager::card::{CardCommand, CardInsertSovereign},
+    manager::{
+        buff::{BuffCommand, BuffConsume, BuffSelector, DepletedBuff},
+        card::{CardCommand, CardInsertSovereign},
+    },
     skill::rule::{
         DefinitionKey,
         output::{BattleCommand, RuleOp},
@@ -16,11 +19,6 @@ use super::{
 pub enum GenerationFailure {
     InvalidContext,
     MissingOwner,
-    PositiveResource {
-        resource_uid: i64,
-        count: i32,
-        layer: i32,
-    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -79,25 +77,14 @@ pub fn scoped_rule_ops(
     {
         return Ok(Vec::new());
     }
-    let [skill_id, max_position, resource_buff_id, _max_consume] = subscriber.args.as_slice()
-    else {
+    let [skill_id, max_position, resource_buff_id, max_consume] = subscriber.args.as_slice() else {
         return Err(error(GenerationFailure::InvalidContext));
     };
-    if let Some(resource) = context
+    let spent = context
         .managers
         .buff
-        .active_for(subscriber.owner_uid)
-        .find(|buff| {
-            buff.buff_id == Some(*resource_buff_id)
-                && (buff.count.unwrap_or_default() > 0 || buff.layer.unwrap_or_default() > 0)
-        })
-    {
-        return Err(error(GenerationFailure::PositiveResource {
-            resource_uid: resource.uid.unwrap_or_default(),
-            count: resource.count.unwrap_or_default(),
-            layer: resource.layer.unwrap_or_default(),
-        }));
-    }
+        .buff_id_amount(subscriber.owner_uid, *resource_buff_id)
+        .clamp(0, *max_consume);
     let hero_id = context
         .managers
         .entity
@@ -105,16 +92,30 @@ pub fn scoped_rule_ops(
         .ok_or_else(|| error(GenerationFailure::MissingOwner))?;
     let origin = super::command_origin(subscriber)
         .ok_or_else(|| error(GenerationFailure::InvalidContext))?;
-    Ok(vec![BuffActRuleOp::subscriber_from_owner(RuleOp::Command(
+    let mut ops = Vec::new();
+    if spent > 0 {
+        ops.push(BuffActRuleOp::subscriber_from_owner(RuleOp::Command(
+            BattleCommand::Buff(BuffCommand::Consume(BuffConsume {
+                origin,
+                target_uid: subscriber.owner_uid,
+                selector: BuffSelector::IdOrType(*resource_buff_id),
+                amount: spent,
+                depleted: DepletedBuff::Remove,
+            })),
+        )));
+    }
+    ops.push(BuffActRuleOp::subscriber_from_owner(RuleOp::Command(
         BattleCommand::Card(CardCommand::InsertSovereign(CardInsertSovereign {
             origin,
             target_uid: subscriber.owner_uid,
             skill_id: *skill_id,
             hero_id,
             max_position: *max_position as usize,
+            initial_shift: spent as usize,
             team_type: subscriber.team_type,
         })),
-    ))])
+    )));
+    Ok(ops)
 }
 
 #[cfg(test)]

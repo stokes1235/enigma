@@ -47,6 +47,7 @@ pub struct BuffChangeEvent {
     pub act_id: i32,
     pub act_value: i32,
     pub duration_expired: bool,
+    pub dispelled: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -235,6 +236,12 @@ pub struct ShellChangeEvent {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum BattleEvent {
+    EntityMoved {
+        source_uid: i64,
+        target_uid: i64,
+        from: i32,
+        to: i32,
+    },
     EnterFight,
     EntityEntered {
         target_uid: i64,
@@ -309,6 +316,10 @@ pub enum BattleEvent {
     UltimateMoxiePaid(UltimateMoxiePaidEvent),
     ExPointOverflow(ExPointChangeEvent),
     EurekaChanged(EurekaChangeEvent),
+    StressResolved {
+        target_uid: i64,
+        outcome: i32,
+    },
     ConduitActivated(ConduitActivatedEvent),
     GaugeChanged(GaugeChangeEvent),
     CardChanged(CardChangeEvent),
@@ -340,6 +351,7 @@ impl BattleEvent {
             | Self::PlayerActionsResolved { emitter_uid, .. }
             | Self::ImpromptuResolved { emitter_uid, .. } => Some(*emitter_uid),
             Self::SkillEffectStarted(started) => Some(started.source_uid),
+            Self::EntityMoved { source_uid, .. } => Some(*source_uid),
             Self::SkillAction(action) => Some(action.source_uid),
             Self::AllyAction(action) => Some(action.source_uid),
             Self::BuffAdded(change) | Self::BuffChanged(change) | Self::BuffRemoved(change) => {
@@ -358,6 +370,7 @@ impl BattleEvent {
             Self::ExPointChanged(change) | Self::ExPointOverflow(change) => Some(change.source_uid),
             Self::UltimateMoxiePaid(payment) => Some(payment.source_uid),
             Self::EurekaChanged(change) => Some(change.source_uid),
+            Self::StressResolved { target_uid, .. } => Some(*target_uid),
             Self::ConduitActivated(change) => Some(change.source_uid),
             Self::GaugeChanged(change) => Some(change.source_uid),
             Self::SovereignCardCreated(change) => Some(change.owner_uid),
@@ -379,6 +392,7 @@ impl BattleEvent {
     pub fn target_uid(&self) -> Option<i64> {
         match self {
             Self::EntityEntered { target_uid }
+            | Self::EntityMoved { target_uid, .. }
             | Self::EntityTransformed { target_uid }
             | Self::HpLost { target_uid, .. }
             | Self::DamageShared { target_uid, .. }
@@ -399,6 +413,7 @@ impl BattleEvent {
             Self::ExPointChanged(change) | Self::ExPointOverflow(change) => Some(change.target_uid),
             Self::UltimateMoxiePaid(payment) => Some(payment.source_uid),
             Self::EurekaChanged(change) => Some(change.target_uid),
+            Self::StressResolved { target_uid, .. } => Some(*target_uid),
             Self::ConduitActivated(change) => Some(change.source_uid),
             Self::SummonChanged(change) => Some(change.owner_uid),
             Self::ShellChanged(change) => Some(change.target_uid),
@@ -423,6 +438,7 @@ impl BattleEvent {
             Self::EnterFight => EventKind::EnterFight,
             Self::EntityEntered { .. } => EventKind::EntityEntered,
             Self::EntityTransformed { .. } => EventKind::EntityTransformed,
+            Self::EntityMoved { .. } => EventKind::EntityMoved,
             Self::RoundStart => EventKind::RoundStart,
             Self::ActionQueueCommitted { .. } => EventKind::ActionQueueCommitted,
             Self::PlayerActionsResolved { .. } => EventKind::PlayerActionsResolved,
@@ -449,6 +465,7 @@ impl BattleEvent {
             Self::UltimateMoxiePaid(_) => EventKind::UltimateMoxiePaid,
             Self::ExPointOverflow(_) => EventKind::ExPointOverflow,
             Self::EurekaChanged(_) => EventKind::EurekaChanged,
+            Self::StressResolved { .. } => EventKind::StressResolved,
             Self::ConduitActivated(_) => EventKind::ConduitActivated,
             Self::GaugeChanged(_) => EventKind::GaugeChanged,
             Self::CardChanged(_) => EventKind::CardChanged,
@@ -605,6 +622,7 @@ mod tests {
             act_id: 0,
             act_value: 0,
             duration_expired: false,
+            dispelled: false,
         };
 
         assert_eq!(BattleEvent::BuffAdded(change).kind(), EventKind::BuffAdded);

@@ -630,6 +630,9 @@ fn can_add_enchant(
         if id == target_id {
             return true;
         }
+        if id == EnchantedType::Preserved.id() || target_id == EnchantedType::Preserved.id() {
+            return false;
+        }
         if catalog
             .map(|catalog| catalog.card_enchant_rejected_ids(id))
             .unwrap_or_default()

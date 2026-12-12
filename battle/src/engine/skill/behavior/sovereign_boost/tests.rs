@@ -99,6 +99,7 @@ fn initial_boost_fires_once_for_owner() {
                 target_uid: owner_uid,
                 skill_id: 31472131,
                 hero_id: 3147,
+                initial_shift: 0,
                 max_position: 9,
                 team_type: 1,
             },

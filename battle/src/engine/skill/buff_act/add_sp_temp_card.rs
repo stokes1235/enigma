@@ -63,6 +63,95 @@ pub fn subscriber_rule_ops(
     )
 }
 
+pub fn supports_fixed_precast(args: &[i32]) -> bool {
+    matches!(args, [skill, 1] if *skill > 0)
+}
+
+pub fn supports_missing_precast(args: &[i32]) -> bool {
+    matches!(args, [skill, 1, first, second, third]
+        if *skill == *first && *first > 0 && *second > 0 && *third > 0)
+}
+
+pub fn preparation_rule_ops(
+    context: &mut super::registry::RuntimeContext<'_>,
+) -> Option<Vec<super::BuffActRuleOp>> {
+    let subscriber = context.subscriber;
+    if !matches!(context.event?, BattleEvent::Kind(EventKind::RoundStartCard)) {
+        return None;
+    }
+    if !subscriber.owner_alive || subscriber.team_type != 1 {
+        return Some(Vec::new());
+    }
+    let [skill, 1, ranks @ ..] = subscriber.args.as_slice() else {
+        return None;
+    };
+    let owner = context.pool.entity(subscriber.owner_uid)?;
+    let count = match super::subscriber_kind(subscriber)? {
+        BuffActKind::CreateTempCard if supports_fixed_precast(&subscriber.args) => {
+            let catalog = context.pool.catalog();
+            let buffs = &catalog.game_data().skill_buff;
+            let family = buffs.get(subscriber.buff_id)?.type_id;
+            // Spathodea and Marcus can each prepare only one card. Multiple
+            // tiers can coexist as distinct buff IDs, so retain the highest.
+            if matches!(family, 4150004 | 30650103) {
+                let chosen = context
+                    .managers
+                    .buff
+                    .active_features_of_kind_matching(
+                        &context.managers.hp,
+                        BuffActKind::CreateTempCard,
+                        |uid| uid == subscriber.owner_uid,
+                    )
+                    .into_iter()
+                    .filter(|feature| {
+                        buffs
+                            .get(feature.buff_id)
+                            .is_some_and(|row| row.type_id == family)
+                    })
+                    .max_by_key(|feature| {
+                        (catalog.skill_rank(feature.values[1]), feature.buff_uid)
+                    });
+                if chosen?.buff_uid != subscriber.buff_uid {
+                    return Some(Vec::new());
+                }
+                1
+            } else {
+                subscriber.amount
+            }
+        }
+        BuffActKind::AddCardByNoCard if supports_missing_precast(&subscriber.args) => {
+            if context.managers.card.hand().iter().any(|card| {
+                card.uid == Some(subscriber.owner_uid)
+                    && card.skill_id.is_some_and(|id| ranks.contains(&id))
+            }) {
+                return Some(Vec::new());
+            }
+            1
+        }
+        _ => return None,
+    };
+    // Stage 106 expires the preparation after all of its stage 105 features
+    // have run, including Windsong's optional second incantation.
+    let add = CardAddTemporary {
+        origin: super::command_origin(subscriber)?,
+        target_uid: owner.uid,
+        skill_id: *skill,
+        hero_id: Some(owner.model_id),
+        reserve_id: i64::from(owner.model_id),
+        team_type: subscriber.team_type,
+        kind: TemporaryCardKind::HeroSkill,
+    };
+    Some(
+        (0..count)
+            .map(|_| {
+                super::BuffActRuleOp::subscriber_from_owner(RuleOp::Command(BattleCommand::Card(
+                    CardCommand::AddTemporary(add),
+                )))
+            })
+            .collect(),
+    )
+}
+
 pub fn supports_hero_skill(args: &[i32]) -> bool {
     matches!(args, [group, rank, 1] if matches!(group, 0 | 1 | 2) && (1..=3).contains(rank))
 }
@@ -296,6 +385,207 @@ mod tests {
         test_support::init_config,
     };
     use sonettobuf::{Fight, FightEntityInfo, FightTeam};
+
+    #[test]
+    fn preparation_uses_the_configured_card_layers_and_expires_once() {
+        use crate::engine::{
+            manager::{BattleManagers, card::CardManager},
+            runtime::{determinism::RoundDeterminism, drain},
+            skill::{effect::SkillEffectCatalog, target::TargetContext},
+        };
+        use sonettobuf::{BuffInfo, CardInfo};
+        init_config();
+        for (hero_id, buff_id, layers, held, skill_id, copies, extra) in [
+            (3073, 4150036, 1, 0, 30730112, 1, 0),
+            (3073, 30730249, 1, 0, 30730229, 1, 0),
+            (3065, 30650103, 1, 0, 30650111, 1, 0),
+            (3065, 30650206, 1, 0, 30650212, 1, 0),
+            (3095, 309501111, 1, 0, 309501121, 1, 0),
+            (3151, 31510123, 2, 0, 31510113, 2, 0),
+            (3077, 30770121, 3, 0, 30770111, 3, 30770121),
+            (3077, 30770121, 2, 30770123, 30770111, 2, 0),
+            (3077, 307701243, 2, 307701623, 307701173, 2, 0),
+            (3077, 307701243, 2, 0, 307701173, 2, 307701613),
+        ] {
+            let mut fight = Fight {
+                version: Some(7),
+                attacker: Some(FightTeam {
+                    entitys: vec![FightEntityInfo {
+                        uid: Some(10),
+                        model_id: Some(hero_id),
+                        team_type: Some(1),
+                        position: Some(1),
+                        current_hp: Some(1000),
+                        buffs: vec![BuffInfo {
+                            uid: Some(20),
+                            buff_id: Some(buff_id),
+                            from_uid: Some(10),
+                            layer: Some(layers),
+                            duration: Some(1),
+                            ..Default::default()
+                        }],
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                }),
+                ..Default::default()
+            };
+            if buff_id == 4150036 {
+                // The lower tier must not add a second card or replace the higher one.
+                fight.attacker.as_mut().unwrap().entitys[0]
+                    .buffs
+                    .push(BuffInfo {
+                        uid: Some(21),
+                        buff_id: Some(4150004),
+                        from_uid: Some(10),
+                        duration: Some(1),
+                        ..Default::default()
+                    });
+            }
+            let pool = TargetPool::from_fight(&fight);
+            let catalog = SkillEffectCatalog::from_fight(config::configs::get(), &fight);
+            let mut managers = BattleManagers::seeded(&fight);
+            if held != 0 {
+                managers.card = CardManager::new(vec![CardInfo {
+                    uid: Some(10),
+                    skill_id: Some(held),
+                    ..Default::default()
+                }]);
+            }
+            for current_round in [2, 3] {
+                drain::run_round_start_card_event(
+                    &mut managers,
+                    &pool,
+                    &catalog,
+                    &mut RoundDeterminism::with_seed(42),
+                    TargetContext {
+                        current_round,
+                        ..Default::default()
+                    },
+                    &[10],
+                )
+                .unwrap();
+                let mut expected = Vec::new();
+                if current_round == 2 {
+                    expected.resize(copies, skill_id);
+                    if extra != 0 {
+                        expected.push(extra);
+                    }
+                }
+                let actual = managers
+                    .card
+                    .hand()
+                    .iter()
+                    .filter(|card| card.temp_card == Some(true))
+                    .map(|card| {
+                        assert_eq!(card.uid, Some(10));
+                        assert_eq!(card.hero_id, Some(hero_id));
+                        card.skill_id.unwrap()
+                    })
+                    .collect::<Vec<_>>();
+                assert_eq!(
+                    actual, expected,
+                    "buff {buff_id} held {held}, round {current_round}"
+                );
+                assert_eq!(managers.buff.buff_id_amount(10, buff_id), 0);
+                managers
+                    .execute_card(CardCommand::ExpireTemporary {
+                        origin: crate::engine::manager::card::CARD_PLAY_ORIGIN,
+                    })
+                    .unwrap();
+                assert_eq!(managers.card.hand().len(), usize::from(held != 0));
+            }
+        }
+    }
+
+    #[test]
+    fn windsong_preparation_from_real_attack_deals_next_round_only() {
+        use crate::engine::{
+            manager::BattleManagers,
+            runtime::{determinism::RoundDeterminism, drain},
+            skill::{
+                action::{SkillExecutionMode, SkillInvocation, SkillRequest, SkillTarget},
+                effect::SkillEffectCatalog,
+                target::TargetContext,
+            },
+        };
+        use sonettobuf::HeroAttribute;
+        init_config();
+        let entity = |uid, team_type| FightEntityInfo {
+            uid: Some(uid),
+            team_type: Some(team_type),
+            position: Some(1),
+            current_hp: Some(100_000),
+            attr: Some(HeroAttribute {
+                attack: Some(1_000),
+                hp: Some(100_000),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let fight = Fight {
+            version: Some(7),
+            attacker: Some(FightTeam {
+                entitys: vec![FightEntityInfo {
+                    model_id: Some(3077),
+                    entity_type: Some(1),
+                    skill_group1: vec![30770111, 30770112, 30770113],
+                    skill_group2: vec![30770121, 30770122, 30770123],
+                    ..entity(10, 1)
+                }],
+                ..Default::default()
+            }),
+            defender: Some(FightTeam {
+                entitys: vec![entity(-1, 2)],
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let mut managers = BattleManagers::seeded(&fight);
+        let pool = TargetPool::from_fight(&fight);
+        let catalog = SkillEffectCatalog::from_fight(config::configs::get(), &fight);
+        let mut random = RoundDeterminism::with_seed(42);
+        let mut action = SkillInvocation::from(SkillRequest {
+            source_uid: 10,
+            skill_id: 30770123,
+        });
+        action.mode = SkillExecutionMode::Active;
+        action.target = SkillTarget::Explicit(-1);
+        drain::run_action(
+            &mut managers,
+            &pool,
+            &catalog,
+            &mut random,
+            TargetContext {
+                current_round: 1,
+                ..Default::default()
+            },
+            [],
+            action,
+        )
+        .unwrap();
+        assert!(managers.card.hand().is_empty());
+        assert_eq!(managers.buff.buff_id_amount(10, 30770121), 3);
+        drain::run_round_start_card_event(
+            &mut managers,
+            &pool,
+            &catalog,
+            &mut random,
+            TargetContext {
+                current_round: 2,
+                ..Default::default()
+            },
+            &[10],
+        )
+        .unwrap();
+        let cards = managers
+            .card
+            .hand()
+            .iter()
+            .filter_map(|card| card.skill_id)
+            .collect::<Vec<_>>();
+        assert_eq!(cards, [30770111, 30770111, 30770111, 30770121]);
+    }
 
     #[test]
     fn exact_feature_emits_a_configured_temporary_card_command() {

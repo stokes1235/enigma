@@ -117,6 +117,19 @@ impl BuffManager {
                 plan.layer_refresh_uid = None;
                 (grant.origin, BuffPlanAction::Accumulate(Box::new(plan)))
             }
+            BuffCommand::GrantTransferred {
+                grant,
+                remaining_duration,
+            } => {
+                return self.plan_with_source_attack(
+                    hp,
+                    BuffCommand::GrantStateful(grant),
+                    GrantInputs {
+                        remaining_duration,
+                        ..inputs
+                    },
+                );
+            }
             BuffCommand::GrantStateful(grant) => {
                 let inputs=GrantInputs{snapshot_strength:grant.act_info.as_ref().and_then(|infos|infos.iter().find(|i|i.act_id==Some(1053))).and_then(|i|i.param.first()).copied(),..inputs};
                 let mut plan = self.plan_grant_with_source_attack(
@@ -722,16 +735,21 @@ impl BuffManager {
             .and_then(|id| 1_u32.checked_shl(id))
             .filter(|mask| inputs.duration_status_mask & mask != 0)
             .map_or(0, |_| inputs.duration_delta);
-        let duration_delta = area_duration + self.grant_duration_delta(hp, request.target_uid, definition.status)
+        let duration_delta = area_duration
+            + self.grant_duration_delta(hp, request.target_uid, definition.status)
+            + self.outgoing_duration_delta(hp, request.source_uid)
             + self.grant_type_duration_delta(
                 hp,
                 request.source_uid,
                 definition.effective_type_id(),
             );
-        definition.duration = crate::engine::skill::buff_act::buff_round_add::extend_duration(
-            definition.duration,
-            duration_delta,
-        );
+        // A transferred instance has already received any duration bonuses at application.
+        definition.duration = inputs.remaining_duration.unwrap_or_else(|| {
+            crate::engine::skill::buff_act::buff_round_add::extend_duration(
+                definition.duration,
+                duration_delta,
+            )
+        });
         let occurrences = i32::try_from(request.occurrences)
             .map_err(|_| BuffCommandError::UnsupportedOccurrences(request.occurrences))?;
         let args = match request.input {
@@ -807,18 +825,12 @@ impl BuffManager {
         let resisted = !unconditional
             && semantic_grant_allowed
             && blocker.is_none()
-            && match self.resistance(request.target_uid, &definition) {
-                resistance if resistance >= 1000 => true,
-                resistance if resistance > 0 => {
-                    inputs.resist_roll
-                        == Some(ResistRoll {
-                            target_uid: request.target_uid,
-                            buff_id: request.buff_id,
-                            resisted: true,
-                        })
-                }
-                _ => false,
-            };
+            && inputs.resist_roll
+                .filter(|roll| roll.target_uid == request.target_uid && roll.buff_id == request.buff_id)
+                .map_or_else(
+                    || self.resistance(request.target_uid, &definition) >= 1000,
+                    |roll| roll.resisted,
+                );
         let blocked = blocker.is_some() || resisted || !semantic_grant_allowed;
         let excluded_uids = if blocked || unconditional {
             Vec::new()

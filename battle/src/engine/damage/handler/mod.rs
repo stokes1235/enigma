@@ -58,6 +58,11 @@ pub fn supports_origin_damage(behavior: &ParsedBehavior) -> bool {
     )
 }
 
+pub fn supports_origin_group_damage(behavior: &ParsedBehavior) -> bool {
+    matches!(behavior.args.as_slice(), [1, attr, rate, group]
+        if AttrId::from_raw(*attr).is_some() && *rate >= 0 && *group > 0)
+}
+
 pub fn supports_attribute_damage(behavior: &ParsedBehavior) -> bool {
     matches!(
         behavior.args.as_slice(),
@@ -151,6 +156,45 @@ impl BehaviorHandler for Handler {
                         },
                     )
                 });
+            }
+            (60162, BehaviorKind::EmptyHealCantCrit) => {
+                let &[counter, status, mode, raw_attr, rate] = behavior.args.as_slice() else {
+                    return None;
+                };
+                let stacks = context.managers.buff.buff_id_amount(source_uid, counter);
+                let attr = AttrId::from_raw(raw_attr)?;
+                let mut ops = Vec::new();
+                for ally in context.pool.main_allies(source_uid) {
+                    if stacks <= 0
+                        || context.managers.hp.current(ally.uid) <= 0
+                        || !context
+                            .managers
+                            .buff
+                            .has_active_buff_id_or_type(ally.uid, status)
+                    {
+                        continue;
+                    }
+                    let basis_uid = if mode == 1 { ally.uid } else { source_uid };
+                    let base = crate::engine::damage::attribute_scaled_damage(
+                        context.managers.origin_attribute(basis_uid, attr),
+                        rate,
+                        stacks,
+                    );
+                    let amount = modified_heal(base, source_uid, ally.uid, context.managers, &[]);
+                    if amount > 0 {
+                        ops.push(RuleOp::Command(BattleCommand::Hp(HpCommand::Heal(
+                            HpHeal {
+                                origin,
+                                source_uid,
+                                target_uid: ally.uid,
+                                amount,
+                                config_effect: behavior.config_effect,
+                                kind: HpHealKind::Normal,
+                            },
+                        ))));
+                    }
+                }
+                return Some(ops);
             }
             (20016, BehaviorKind::HealCantCrit) => {
                 return heal::attribute_amount(
@@ -324,6 +368,9 @@ impl BehaviorHandler for Handler {
                         }),
                     },
                 )))]);
+            }
+            (60119, BehaviorKind::ConsumeHpOriginDamage) => {
+                return origin::consume_hp_ops(&context, behavior, performs_extra_action);
             }
             (60146, BehaviorKind::OriginDamageByTeamAttr) => {
                 let amount = origin::team_attribute_amount(
@@ -728,6 +775,11 @@ pub(crate) fn supports_heal(behavior: &ParsedBehavior) -> bool {
     }
 }
 
+pub(crate) fn supports_empty_heal(behavior: &ParsedBehavior) -> bool {
+    matches!(behavior.args.as_slice(), [counter, status, 0 | 1, 101, rate]
+        if *counter > 0 && *status > 0 && *rate > 0)
+}
+
 pub(crate) fn supports_attr_heal(behavior: &ParsedBehavior) -> bool {
     matches!(
         behavior.args.as_slice(),
@@ -744,6 +796,13 @@ pub(crate) fn supports_two_attr_heal(behavior: &ParsedBehavior) -> bool {
                 && AttrId::from_raw(*raw_max_hp) == Some(AttrId::Hp)
                 && *missing_rate >= 0
                 && *max_hp_rate >= 0
+    )
+}
+
+pub(crate) fn supports_consume_hp_origin_damage(behavior: &ParsedBehavior) -> bool {
+    matches!(
+        behavior.args.as_slice(),
+        [0..=1000, 1..=1000, 101, rate, 0] if *rate > 0
     )
 }
 

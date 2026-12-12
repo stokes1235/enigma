@@ -334,19 +334,20 @@ pub(in crate::engine::runtime) fn attack_has_no_target(
     {
         return false;
     }
-    let logic_target = match invocation.target {
-        SkillTarget::LogicRule(code) => code,
-        _ => catalog.logic_target(invocation.plan.skill_id),
-    };
+    let mut request = catalog.logic_target_request(invocation.plan.skill_id);
+    if let SkillTarget::LogicRule(code) = invocation.target
+        && request.code != code
+    {
+        request.code = code;
+        request.raw.clear();
+    }
+    let logic_target = request.code;
     match invocation.target {
         SkillTarget::Configured | SkillTarget::LogicRule(_)
             if targets_enemy(logic_target).is_some() =>
         {
             TargetResolver::resolve_primary_candidates(
-                &TargetRequest {
-                    code: logic_target,
-                    raw: Vec::new(),
-                },
+                &request,
                 invocation.plan.skill_id,
                 invocation.plan.source_uid,
                 pool,

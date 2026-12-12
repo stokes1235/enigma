@@ -1,16 +1,16 @@
 <!doctype html>
-<html lang="en">
+<html lang="zh-CN">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Enigma MUIP</title>
+  <title>Enigma MUIP · 3.9 本地管理</title>
   <style>
     body { margin: 0; font-family: Segoe UI, sans-serif; background: #111318; color: #ece7de; }
-    main { max-width: 880px; margin: 40px auto; padding: 0 20px; }
+    main { max-width: 980px; margin: 32px auto; padding: 0 20px; }
     input, button { min-width: 0; font: inherit; border: 1px solid #393d46; background: #1c2028; color: #ece7de; padding: 10px 12px; box-sizing: border-box; }
     button { cursor: pointer; background: #394150; }
     .grid { display: grid; gap: 10px; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
-    .grant { margin-top: 14px; display: grid; gap: 10px; grid-template-columns: 150px minmax(130px, .8fr) minmax(180px, 1.2fr) 90px auto; }
+    .grant { margin-top: 14px; display: grid; gap: 10px; grid-template-columns: 145px minmax(155px, .7fr) minmax(210px, 1.3fr) 84px auto; }
     .dungeon { margin-top: 10px; display: grid; gap: 10px; grid-template-columns: minmax(150px, 1fr) 110px minmax(180px, 1.4fr) auto; }
     .actions { margin-top: 10px; display: grid; gap: 10px; grid-template-columns: repeat(3, minmax(0, 1fr)); }
     .grant > *, .dungeon > *, .actions > *, .grid > *, .cmd > * { min-width: 0; }
@@ -37,72 +37,129 @@
     .dialog-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 18px; }
     [hidden] { display: none !important; }
     pre { white-space: pre-wrap; overflow-wrap: anywhere; background: #1c2028; border: 1px solid #393d46; padding: 16px; min-height: 180px; }
-    @media (max-width: 640px) { .top { align-items: flex-start; flex-direction: column; } .grid, .cmd, .grant, .dungeon, .actions, .dialog-grid, .destiny { display: block; } input, button, select { width: 100%; box-sizing: border-box; margin: 0 0 10px; } .dialog-head button { width: auto; margin: 0; } }
+    body { font-family: "Segoe UI", "Microsoft YaHei", sans-serif; }
+    section { margin: 18px 0; padding: 16px; background: #181b22; border: 1px solid #393d46; }
+    h2 { font-size: 17px; margin: 0; }
+    h1 small { font-size: 14px; font-weight: normal; color: #dbbc89; }
+    label { display: grid; gap: 5px; color: #bdc6d4; font-size: 14px; }
+    button:disabled, select:disabled { cursor: default; opacity: .55; }
+    button:enabled:hover { border-color: #dbbc89; }
+    button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px solid #dbbc89; }
+    #grant { background: #dbbc89; color: #181b22; font-weight: 600; }
+    .catalog-head, .catalog-footer { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; }
+    .catalog-footer { margin-top: 10px; font-size: 14px; color: #b5c0ce; }
+    .catalog-footer button, #shortcuts { font-size: 14px; padding: 6px 9px; }
+    #materialHint { flex: 1 1 270px; color: #e6cb9c; overflow-wrap: anywhere; }
+    @media (max-width: 810px) { .grant { grid-template-columns: minmax(0,1fr) minmax(0,2fr) 85px auto; } #material { grid-column: 1 / 3; grid-row: 2; } #amount, #grant { grid-row: 2; } #materialSearch { grid-column: 2 / -1; } }
+    @media (max-width: 640px) { .top { align-items: flex-start; flex-direction: column; } .grid, .cmd, .grant, .dungeon, .actions, .dialog-grid, .destiny { display: block; } input, button, select { width: 100%; box-sizing: border-box; margin: 0 0 10px; } .dialog-head button { width: auto; margin: 0; } .catalog-footer { margin-top: 0; } .current-hero { margin-bottom: 10px; } }
   </style>
 </head>
 <body>
   <main>
     <div class="top">
-      <h1>Enigma MUIP</h1>
+      <h1>Enigma MUIP <small>3.9 本地管理</small></h1>
       <div id="onlineState" class="online">
         <span class="dot"></span>
-        <span id="onlineText">Offline</span>
+        <span id="onlineText">正在连接</span>
       </div>
     </div>
     <div class="grid">
-      <input id="token" placeholder="admin token" value="__MUIP_TOKEN__">
-      <input id="uid" placeholder="player uid (blank = online)">
+      <label>管理令牌<input id="token" type="password" autocomplete="off" placeholder="管理令牌" value="__MUIP_TOKEN__"></label>
+      <label>玩家 UID<input id="uid" inputmode="numeric" placeholder="只有一人在线时自动填入"></label>
       <div class="cmd">
-        <input id="command" placeholder="material 2 4 1000">
-        <button onclick="run()">Run</button>
+        <input aria-label="GM 命令" id="command" placeholder="material 2 4 1000">
+        <button onclick="run()">执行命令</button>
       </div>
     </div>
-    <div class="grant">
-      <select id="kind"></select>
-      <input id="materialSearch" placeholder="search id or name">
-      <select id="material"></select>
-      <input id="amount" type="number" min="1" step="1" value="1">
-      <button id="grant" type="button" onclick="grantSelected()">Grant</button>
-    </div>
+    <section aria-labelledby="catalogTitle">
+      <div class="catalog-head">
+        <h2 id="catalogTitle">发放材料</h2>
+        <select id="shortcuts" aria-label="3.9 常用资源">
+          <option value="">3.9 常用资源 · 快速查找</option>
+          <optgroup label="角色与造像">
+            <option value="4/3156">赫多涅</option>
+            <option value="4/3157">纳西索斯</option>
+            <option value="1/133156">赫多涅的造像</option>
+            <option value="1/133157">纳西索斯的造像</option>
+          </optgroup>
+          <optgroup label="共鸣与狂想">
+            <option value="1/111102">锐利尖针</option>
+            <option value="1/111103">真心彩蛋</option>
+            <option value="1/111104">根箱兔</option>
+            <option value="1/111009">自走惊吓夜</option>
+            <option value="1/620104">新芽之钥</option>
+            <option value="1/620105">火花之钥</option>
+          </optgroup>
+          <optgroup label="心相">
+            <option value="9/1575">宣告以弦鸣</option>
+            <option value="9/1576">拢于心潮间</option>
+          </optgroup>
+          <optgroup label="活动货币">
+            <option value="2/3901">一叶欢呼</option>
+            <option value="2/3902">航程凭证</option>
+            <option value="2/3903">循声之环</option>
+            <option value="2/3904">奇彩弹子</option>
+            <option value="2/3905">手提箱再启积分</option>
+          </optgroup>
+          <optgroup label="荒原">
+            <option value="14/91002">赫多涅的纪念旌旗</option>
+            <option value="14/91003">纳西索斯的纪念旌旗</option>
+          </optgroup>
+        </select>
+      </div>
+      <div class="grant">
+        <select id="kind" aria-label="资源类型"></select>
+        <input id="materialSearch" type="search" aria-label="搜索本分类" placeholder="中文、英文或 ID">
+        <select id="material" aria-label="资源" disabled></select>
+        <input id="amount" aria-label="数量" type="number" min="1" max="2147483647" step="1" value="1" required>
+        <button id="grant" type="button" onclick="grantSelected()" disabled>发放</button>
+      </div>
+      <div class="catalog-footer">
+        <span id="materialHint"></span>
+        <span id="materialCount" role="status">正在加载目录…</span>
+        <button id="materialMore" type="button" hidden>加载更多</button>
+        <button id="retry" type="button" hidden>重试</button>
+      </div>
+    </section>
     <div class="dungeon">
       <select id="dungeonChapter"></select>
       <select id="dungeonKind">
-        <option value="chapter">Whole chapter</option>
-        <option value="stage">Stage</option>
+        <option value="chapter">整章</option>
+        <option value="stage">单关</option>
       </select>
       <select id="dungeonEpisode"></select>
-      <button type="button" onclick="unlockDungeon()">Unlock selected</button>
+      <button type="button" onclick="unlockDungeon()">解锁所选关卡</button>
     </div>
     <div class="actions">
-      <button type="button" onclick="completeGuides()">Complete all guides</button>
-      <button type="button" onclick="unlockBgms()">Unlock all BGM</button>
-      <button type="button" onclick="openHeroUpgrade()">Hero upgrade materials</button>
+      <button type="button" onclick="completeGuides()">完成全部指引</button>
+      <button type="button" onclick="unlockBgms()">解锁全部音乐</button>
+      <button type="button" onclick="openHeroUpgrade()">角色养成材料</button>
     </div>
     <div class="status">
-      <span id="server">server: checking</span>
-      <span id="players">players: checking</span>
+      <span id="server">正在检测服务</span>
+      <span id="players">正在查询玩家</span>
     </div>
-    <pre id="out">commands: help, status, players, bgm unlock all, guide complete all, hero upgrade materials &lt;hero id&gt; &lt;1-180&gt; &lt;resonance 1-15&gt; [destiny rank] [destiny stone id], dungeon unlock &lt;stage|chapter&gt; &lt;id&gt;, material &lt;type&gt; &lt;id&gt; &lt;amount&gt;</pre>
+    <pre id="out">选择资源和数量后点击「发放」。也可以在命令栏输入 help 查看可用命令。</pre>
     <dialog id="heroUpgradeDialog">
       <div class="dialog-head">
-        <h2>Hero upgrade materials</h2>
-        <button type="button" aria-label="Close" onclick="closeHeroUpgrade()">×</button>
+        <h2>角色养成材料</h2>
+        <button type="button" aria-label="关闭" onclick="closeHeroUpgrade()">×</button>
       </div>
       <div class="dialog-body">
         <div class="dialog-grid">
-          <label class="wide">Owned hero<select id="heroUpgradeHero"></select></label>
+          <label class="wide">已拥有的角色<select id="heroUpgradeHero"></select></label>
           <p id="heroUpgradeCurrent" class="current-hero wide"></p>
-          <label>Target rank<select id="heroUpgradeRank"></select></label>
-          <label>Target level<select id="heroUpgradeLevel"></select></label>
-          <label>Target Resonance<select id="heroUpgradeResonance"></select></label>
+          <label>目标洞悉<select id="heroUpgradeRank"></select></label>
+          <label>目标等级<select id="heroUpgradeLevel"></select></label>
+          <label>目标共鸣<select id="heroUpgradeResonance"></select></label>
           <div id="heroUpgradeDestiny" class="destiny wide" hidden>
-            <label>Target Destiny rank<select id="heroUpgradeDestinyRank"></select></label>
-            <label>Destiny stone<select id="heroUpgradeDestinyStone"></select></label>
+            <label>目标狂想等阶<select id="heroUpgradeDestinyRank"></select></label>
+            <label>狂想石<select id="heroUpgradeDestinyStone"></select></label>
           </div>
         </div>
         <div class="dialog-actions">
-          <button type="button" onclick="closeHeroUpgrade()">Cancel</button>
-          <button type="button" onclick="grantHeroUpgradeMaterials()">Grant missing materials</button>
+          <button type="button" onclick="closeHeroUpgrade()">取消</button>
+          <button type="button" onclick="grantHeroUpgradeMaterials()">发放所缺材料</button>
         </div>
       </div>
     </dialog>
@@ -119,69 +176,126 @@
         clearTimeout(statusTimer);
         const statusRes = await fetch('/api/status', { cache: 'no-store' });
         const status = await statusRes.json();
+        if (!statusRes.ok || status.retcode) throw new Error('服务未连接');
         const players = status.players || [];
         const isOnline = (status.online || 0) > 0;
-        document.getElementById('onlineState').classList.toggle('is-online', isOnline);
-        document.getElementById('onlineText').textContent = isOnline ? 'Online' : 'Offline';
+        document.getElementById('onlineState').classList.add('is-online');
+        document.getElementById('onlineText').textContent = '服务在线';
         document.getElementById('server').textContent =
-          `server: ${status.status || 'online'} (${status.online || 0} online)`;
+          `在线人数 ${status.online || 0}`;
         document.getElementById('players').textContent =
           players.length === 0
-            ? 'players: none'
-            : `players: ${players.join(', ')}`;
+            ? '暂无在线玩家'
+            : `在线玩家 ${players.join(', ')}`;
         const uid = document.getElementById('uid');
         if (!uid.value && players.length === 1) {
           uid.value = players[0];
-          uid.placeholder = 'player uid';
+          if (field('kind').value === '5') loadMaterials();
+          uid.placeholder = '玩家 UID';
         } else {
-          uid.placeholder = 'player uid (blank = online)';
+          uid.placeholder = '只有一人在线时自动填入';
         }
         statusTimer = setTimeout(refreshStatus, isOnline ? 15000 : 3000);
       } catch {
         document.getElementById('onlineState').classList.remove('is-online');
-        document.getElementById('onlineText').textContent = 'Offline';
-        document.getElementById('server').textContent = 'server: offline';
-        document.getElementById('players').textContent = 'players: unknown';
+        document.getElementById('onlineText').textContent = '服务离线';
+        document.getElementById('server').textContent = '服务离线';
+        document.getElementById('players').textContent = '玩家未知';
         statusTimer = setTimeout(refreshStatus, 3000);
       }
     }
+    const field = id => document.getElementById(id);
+    const kindNames = {
+      1: '物品', 2: '货币', 3: '玩家经验', 4: '角色', 5: '衣着', 7: '调律',
+      8: '调律经验', 9: '心相', 10: '体力糖果', 11: '荒原建筑', 13: '岛屿套装',
+      14: '特殊地块', 18: '纪念品', 24: '洞悉道具'
+    };
+    let revision = 0, searchTimer, preview = '', granting = false;
+    async function readCatalog(params) {
+      const res = await fetch('/api/materials' + (params ? '?' + params : ''), { cache: 'no-store' });
+      if (!res.ok) throw new Error('材料请求失败 (' + res.status + ')');
+      const data = await res.json();
+      if (data.error) throw new Error(data.error);
+      return data;
+    }
     async function loadTypes() {
+      field('shortcuts').disabled = true;
+      field('retry').hidden = true;
       try {
-        const res = await fetch('/api/materials');
-        if (!res.ok) throw new Error(`catalog failed: ${res.status}`);
-        const data = await res.json();
-        catalog.types = data.types || [];
-        const kind = document.getElementById('kind');
-        kind.innerHTML = catalog.types.map(x => `<option value="${x.type}">${x.name}</option>`).join('');
+        const data = await readCatalog();
+        if (!data.types?.length) throw new Error('服务端未返回材料分类');
+        catalog.types = data.types;
+        field('kind').replaceChildren(...catalog.types.map(x =>
+          new Option((kindNames[x.type] || x.name) + ' · ' + x.type, x.type)));
+        for (const option of field('shortcuts').options) {
+          const type = option.value.split('/')[0];
+          option.disabled = Boolean(type) && !catalog.types.some(t => String(t.type) === type);
+        }
+        field('shortcuts').disabled = false;
         await loadMaterials();
       } catch (err) {
-        out.textContent = `Failed to load material catalog: ${err.message}`;
+        catalogError(err);
       }
     }
-    async function loadMaterials() {
+    function catalogError(err) {
+      field('materialCount').textContent = err.message;
+      field('retry').hidden = false;
+      field('materialMore').hidden = true;
+      if (!catalog.items.length) field('material').replaceChildren(new Option('加载失败', ''));
+    }
+    function resetMaterials() {
+      clearTimeout(searchTimer);
+      revision++;
+      catalog.items = [];
+      field('material').replaceChildren(new Option('正在查询…', ''));
+      field('material').disabled = true;
+      field('materialMore').hidden = field('retry').hidden = true;
+      field('materialCount').textContent = '正在查询…';
+      updateCommandPreview();
+    }
+    function displayName(row) {
+      const en = row.name && !row.name.startsWith('language_') ? row.name : '';
+      const names = [...new Set([row.nameZh, en].filter(Boolean))];
+      return names.join(' · ') || row.rawName || row.name || '未命名';
+    }
+    async function loadMaterials(append = false) {
+      if (!append) resetMaterials();
+      const type = field('kind').value;
+      if (!type) return;
+      const current = ++revision;
+      const offset = catalog.items.length;
+      const q = field('materialSearch').value.trim();
+      const params = new URLSearchParams({ type, q, offset, limit: 200 });
+      if (type === '5') {
+        params.set('unowned_only', 'true');
+        const uid = field('uid').value.trim();
+        if (uid) params.set('player_uid', uid);
+      }
+      field('materialMore').disabled = true;
+      field('retry').hidden = true;
       try {
-        const type = document.getElementById('kind').value;
-        if (!type) return;
-        const q = document.getElementById('materialSearch').value;
-        const params = new URLSearchParams({ type, q, limit: 500 });
-        const uid = document.getElementById('uid').value.trim();
-        if (type === '5') {
-          params.set('unowned_only', 'true');
-          if (uid) params.set('player_uid', uid);
+        const data = await readCatalog(params);
+        if (current !== revision) return;
+        const rows = data.items || [];
+        if ((data.offset ?? 0) !== offset || rows.some(x => String(x.type) !== type)) {
+          throw new Error('目录版本不一致，请同步更新两个程序');
         }
-        const res = await fetch('/api/materials?' + params);
-        if (!res.ok) throw new Error(`materials failed: ${res.status}`);
-        const data = await res.json();
-        catalog.items = data.items || [];
-        const material = document.getElementById('material');
-        material.innerHTML = catalog.items.length === 0
-          ? '<option value="">No matches</option>'
-          : catalog.items
-            .map(x => `<option value="${x.id}">${x.id} - ${escapeHtml(x.name)}</option>`)
-            .join('');
-        updateCommandPreview();
+        if (!append) field('material').replaceChildren();
+        catalog.items.push(...rows);
+        const loaded = catalog.items.length;
+        if (!loaded) field('material').add(new Option('无匹配结果', ''));
+        for (const x of rows) {
+          const tag = x.expired ? ' [已过期]' : x.hidden ? ' [隐藏]' : '';
+          field('material').add(new Option(x.id + ' · ' + displayName(x) + tag, x.id));
+        }
+        const total = data.total ?? loaded;
+        field('materialCount').textContent = '已显示 ' + loaded + ' / ' + total + ' 项';
+        field('materialMore').hidden = loaded >= total || !rows.length;
+        field('materialMore').disabled = false;
+        field('material').disabled = !loaded;
+        if (!append) updateCommandPreview();
       } catch (err) {
-        out.textContent = `Failed to load materials: ${err.message}`;
+        if (current === revision) catalogError(err);
       }
     }
     async function loadDungeons() {
@@ -197,7 +311,7 @@
           .join('');
         loadDungeonEpisodes();
       } catch (err) {
-        out.textContent = `Failed to load dungeon catalog: ${err.message}`;
+        out.textContent = `无法读取关卡列表。${err.message}`;
       }
     }
     function loadDungeonEpisodes() {
@@ -218,7 +332,7 @@
         ? document.getElementById('dungeonChapter').value
         : document.getElementById('dungeonEpisode').value;
       if (!id) {
-        out.textContent = `Pick a ${kind} first.`;
+        out.textContent = `请先选择要解锁的章节或关卡。`;
         return;
       }
       document.getElementById('command').value = `dungeon unlock ${kind} ${id}`;
@@ -235,20 +349,20 @@
     async function openHeroUpgrade() {
       try {
         const uid = document.getElementById('uid').value.trim();
-        if (!/^\d+$/.test(uid)) throw new Error('Enter a player uid first.');
+        if (!/^\d+$/.test(uid)) throw new Error('请先输入玩家 UID。');
         const token = document.getElementById('token').value;
         const res = await fetch('/api/heroes?' + new URLSearchParams({ token, player_uid: uid }), { cache: 'no-store' });
         const data = await res.json();
         if (!res.ok) throw new Error(data.error || `hero list failed: ${res.status}`);
         heroCatalog.heroes = data.heroes || [];
-        if (heroCatalog.heroes.length === 0) throw new Error('This player has no owned heroes.');
+        if (heroCatalog.heroes.length === 0) throw new Error('该玩家尚未拥有角色。');
         document.getElementById('heroUpgradeHero').innerHTML = heroCatalog.heroes
           .map(hero => `<option value="${hero.id}">${hero.id} - ${escapeHtml(hero.name)}</option>`)
           .join('');
         updateHeroUpgradeTargets();
         document.getElementById('heroUpgradeDialog').showModal();
       } catch (err) {
-        out.textContent = `Unable to load owned heroes: ${err.message}`;
+        out.textContent = `无法读取角色列表。${err.message}`;
       }
     }
     function closeHeroUpgrade() {
@@ -262,10 +376,10 @@
       const hero = selectedUpgradeHero();
       if (!hero) return;
       document.getElementById('heroUpgradeCurrent').textContent =
-        `Current: R${hero.rank} Lv${hero.level} · Resonance ${hero.resonance}`;
+        `当前洞悉 ${hero.rank} · 等级 ${hero.level} · 共鸣 ${hero.resonance}`;
       const ranks = hero.ranks.filter(rank => rank.rank >= hero.rank);
       document.getElementById('heroUpgradeRank').innerHTML = ranks
-        .map((rank, index) => `<option value="${rank.rank}"${index === ranks.length - 1 ? ' selected' : ''}>R${rank.rank}</option>`)
+        .map((rank, index) => `<option value="${rank.rank}"${index === ranks.length - 1 ? ' selected' : ''}>洞悉 ${rank.rank}</option>`)
         .join('');
       document.getElementById('heroUpgradeResonance').innerHTML = Array.from(
         { length: hero.maxResonance - hero.resonance + 1 },
@@ -276,14 +390,14 @@
       const stones = hero.destinyStones || [];
       destiny.hidden = stones.length === 0;
       document.getElementById('heroUpgradeDestinyStone').innerHTML = [
-        '<option value="0">Do not include Destiny</option>',
-        ...stones.map(stone => `<option value="${stone.id}">${stone.id} - ${escapeHtml(stone.name)}${stone.unlocked ? ' (unlocked)' : ''}</option>`)
+        '<option value="0">不含狂想材料</option>',
+        ...stones.map(stone => `<option value="${stone.id}">${stone.id} - ${escapeHtml(stone.name)}${stone.unlocked ? '（已解锁）' : ''}</option>`)
       ].join('');
       const firstDestinyRank = Math.max(hero.destinyRank, 1);
       document.getElementById('heroUpgradeDestinyRank').innerHTML = Array.from(
         { length: Math.max(0, hero.maxDestinyRank - firstDestinyRank + 1) },
         (_, index) => firstDestinyRank + index
-      ).map(rank => `<option value="${rank}"${rank === hero.maxDestinyRank ? ' selected' : ''}>Rank ${rank}</option>`)
+      ).map(rank => `<option value="${rank}"${rank === hero.maxDestinyRank ? ' selected' : ''}>等阶 ${rank}</option>`)
         .join('');
       updateHeroDestinyTarget();
       updateHeroUpgradeLevels();
@@ -320,28 +434,42 @@
         Number(document.getElementById('heroUpgradeDestinyStone').value) === 0;
     }
     function selectedMaterial() {
-      const id = Number(document.getElementById('material').value || 0);
-      return catalog.items.find(x => x.id === id);
-    }
-    async function grantSelected() {
-      try {
-        const item = selectedMaterial();
-        if (!item) {
-          out.textContent = 'Pick an item from the dropdown first.';
-          return;
-        }
-        const amount = Math.max(1, Number(document.getElementById('amount').value || 1));
-        document.getElementById('command').value = `material ${item.type} ${item.id} ${amount}`;
-        await run();
-      } catch (err) {
-        out.textContent = `Grant failed before request: ${err.message}`;
-      }
+      const id = Number(field('material').value);
+      return catalog.items.find(x => x.id === id && String(x.type) === field('kind').value);
     }
     function updateCommandPreview() {
       const item = selectedMaterial();
-      if (!item) return;
-      const amount = Math.max(1, Number(document.getElementById('amount').value || 1));
-      document.getElementById('command').value = `material ${item.type} ${item.id} ${amount}`;
+      const amount = field('amount');
+      const unique = item && [5, 7, 13, 14, 18].includes(item.type);
+      if (unique) amount.value = '1';
+      amount.disabled = Boolean(unique);
+      const valid = item && !item.expired && amount.checkValidity();
+      const command = field('command');
+      if (preview && command.value === preview) command.value = '';
+      preview = valid ? 'material ' + item.type + ' ' + item.id + ' ' + amount.valueAsNumber : '';
+      if (preview) command.value = preview;
+      field('grant').disabled = !valid || granting;
+      const hints = [];
+      if (item) {
+        hints.push(displayName(item));
+        if (item.expiresAt) hints.push((item.expired ? '已过期，无法发放 ' : '到期时间 ') + item.expiresAt);
+        if (item.hidden) hints.push('游戏配置为隐藏，背包可能不显示');
+        if (!amount.checkValidity()) hints.push('请输入正整数数量');
+      }
+      field('materialHint').textContent = hints.join(' · ');
+    }
+    async function grantSelected() {
+      if (granting) return;
+      updateCommandPreview();
+      if (!preview) return;
+      granting = true;
+      field('grant').disabled = true;
+      try {
+        await run();
+      } finally {
+        granting = false;
+        updateCommandPreview();
+      }
     }
     function escapeHtml(value) {
       return String(value)
@@ -359,17 +487,40 @@
       });
       const uid = document.getElementById('uid').value.trim();
       if (uid) params.set('player_uid', uid);
-      const res = await fetch('/muip/gm?' + params);
-      out.textContent = JSON.stringify(await res.json(), null, 2);
-      refreshStatus();
+      if (!params.get('command').trim()) return;
+      try {
+        const res = await fetch('/muip/gm?' + params, { cache: 'no-store' });
+        const result = await res.json();
+        out.textContent = JSON.stringify(result, null, 2);
+        if (res.ok && !result.retcode && /^material 5 /.test(params.get('command')) && field('kind').value === '5') {
+          await loadMaterials();
+        }
+        refreshStatus();
+      } catch (err) {
+        out.textContent = '未能确认执行结果，请先核对背包。' + err.message;
+      }
     }
-    document.getElementById('kind').addEventListener('change', () => {
-      document.getElementById('materialSearch').value = '';
+    function changeKind(search = '') {
+      field('materialSearch').value = search;
+      field('amount').value = '1';
       loadMaterials();
+    }
+    field('shortcuts').addEventListener('change', event => {
+      if (!event.target.value) return;
+      const [kind, search] = event.target.value.split('/');
+      event.target.value = '';
+      field('kind').value = kind;
+      changeKind(search);
     });
-    document.getElementById('materialSearch').addEventListener('input', () => {
-      clearTimeout(window.materialTimer);
-      window.materialTimer = setTimeout(loadMaterials, 150);
+    field('kind').addEventListener('change', () => changeKind());
+    field('materialMore').addEventListener('click', () => loadMaterials(true));
+    field('retry').addEventListener('click', () => catalog.types.length ? loadMaterials() : loadTypes());
+    field('uid').addEventListener('input', () => {
+      if (field('kind').value === '5') loadMaterials();
+    });
+    field('materialSearch').addEventListener('input', () => {
+      resetMaterials();
+      searchTimer = setTimeout(loadMaterials, 150);
     });
     document.getElementById('material').addEventListener('change', updateCommandPreview);
     document.getElementById('amount').addEventListener('input', updateCommandPreview);

@@ -19,6 +19,11 @@ pub(super) fn supports_conversion(behavior: &ParsedBehavior) -> bool {
     matches!(behavior.args.as_slice(), [limit, output_buff_id] if *limit > 0 && *output_buff_id > 0)
 }
 
+pub(super) fn supports_catapult(behavior: &ParsedBehavior) -> bool {
+    matches!(behavior.args.as_slice(), [reserved, duration, initial, buff_id, instances, hops]
+        if *reserved > 0 && *duration > 0 && *initial > 0 && *buff_id > 0 && *instances > 0 && *hops >= 0)
+}
+
 impl BehaviorHandler for Handler {
     fn emit_ops(
         mut context: BehaviorOpContext<'_>,
@@ -206,7 +211,7 @@ fn catapult_ops(
 ) -> Option<Vec<RuleOp>> {
     let [
         reserved_children,
-        duration,
+        _duration,
         initial_instances,
         buff_id,
         hop_instances,
@@ -215,13 +220,7 @@ fn catapult_ops(
     else {
         return None;
     };
-    if *reserved_children <= 0
-        || *duration <= 0
-        || *initial_instances <= 0
-        || *buff_id <= 0
-        || *hop_instances <= 0
-        || *hop_count < 0
-    {
+    if !supports_catapult(behavior) {
         return None;
     }
     let origin = super::command_origin(behavior)?;

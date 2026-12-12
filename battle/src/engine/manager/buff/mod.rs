@@ -240,6 +240,7 @@ struct ActiveBuff {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct TrackedEntity {
+    equipment_crit_rate: i32,
     uid: i64,
     model_id: i32,
     team_type: i32,
@@ -253,6 +254,7 @@ pub(crate) struct GrantInputs {
     pub source_max_hp: Option<i32>,
     pub resist_roll: Option<ResistRoll>,
     pub snapshot_strength: Option<i32>,
+    pub remaining_duration: Option<i32>,
     pub duration_status_mask: u32,
     pub duration_delta: i32,
 }
@@ -430,6 +432,16 @@ impl BuffManager {
             .iter()
             .filter(|((uid, buff_id), _)| {
                 *uid == owner_uid && type_ids.contains(&self.catalog().buff_type_id(*buff_id))
+            })
+            .map(|(_, amount)| *amount)
+            .sum()
+    }
+
+    pub fn added_type_count_for_team(&self, team: i32, type_ids: &[i32]) -> i32 {
+        self.added_by_team
+            .iter()
+            .filter(|((side, buff_id), _)| {
+                *side == team && type_ids.contains(&self.catalog().buff_type_id(*buff_id))
             })
             .map(|(_, amount)| *amount)
             .sum()

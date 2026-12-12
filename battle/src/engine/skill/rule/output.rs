@@ -62,6 +62,10 @@ pub struct EffectMarker {
 #[allow(clippy::large_enum_variant)]
 pub enum BattleCommand {
     Buff(BuffCommand),
+    GrantWithReducedResistance {
+        grant: crate::engine::manager::buff::BuffGrant,
+        ignore_permille: i32,
+    },
     BuffBatch(Vec<BuffCommand>),
     Hp(HpCommand),
     HpBatch(Vec<HpCommand>),
@@ -92,6 +96,11 @@ pub enum BattleCommand {
     Entity(EntityCommand),
     MonsterChange(MonsterChangeCommand),
     EntitySkill(EntitySkillCommand),
+    Bullet(crate::engine::skill::behavior::bullet::Command),
+    ConfigureSynchronizationEffect {
+        target_uid: i64,
+        effect: crate::engine::manager::ex_point::SynchronizationEffect,
+    },
     Card(CardCommand),
     BuffPrecast(BuffPrecastCommand),
     HedoneDevicePower(HedoneDevicePowerCommand),

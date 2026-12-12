@@ -53,6 +53,12 @@ fn scan_skill(
         pending.path
     ));
     enqueue_choice_skills(db, &pending, skills);
+    for conversion in catalog.inactive_buff_conversions(pending.id) {
+        report.note(format!(
+            "InactiveLegacyBuffConversion path={} > skill {} > slot {} effect={} raw=60029#{} reason=source_absent_from_buff_and_bufftype active_slot=3",
+            pending.path, skill_label, conversion.slot, conversion.effect_id, conversion.raw_args.join("#")
+        ));
+    }
     for issue in catalog.issues(pending.id) {
         report.error(format!(
             "{:?} path={} > skill {} effect={} slot={} opcode={:?} type={:?} raw={:?}",
@@ -219,6 +225,19 @@ fn enqueue_behavior_references(
     report: &mut Report,
 ) {
     if let Some(definition) = behavior::registry::find(behavior) {
+        // RemoveBuffToAddBuff returns before looking up its destination when
+        // the source is absent. Some older portrait tables still list slots
+        // that are no longer present in the matching buff table.
+        if behavior.spec.key.opcode == 60029
+            && let [source, replacement] = behavior.args.as_slice()
+            && db.skill_buff.get(*source).is_none()
+            && db.skill_bufftype.get(*source).is_none()
+        {
+            report.warning(format!(
+                "UnreachableBuffConversion path={path} source={source} replacement={replacement}"
+            ));
+            return;
+        }
         let references = (definition.references)(behavior);
         for id in references.skills {
             enqueue(skills, id, path.to_owned());
@@ -749,10 +768,6 @@ pub(super) fn configured_skill_ids(raw: &str, db: &config::GameDB) -> Vec<i32> {
         .into_iter()
         .filter(|id| db.skill.get(*id).is_some())
         .collect()
-}
-
-pub(super) fn configured_skill_family_ids(raw: &str, db: &config::GameDB) -> Vec<i32> {
-    configured_skill_ids(raw.split(',').next().unwrap_or_default(), db)
 }
 
 fn localized<'a>(db: &'a config::GameDB, value: &'a str) -> &'a str {

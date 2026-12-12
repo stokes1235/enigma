@@ -7,6 +7,10 @@ use crate::engine::{
     },
 };
 
+pub fn in_rouge2(_: i32, _: &str, args: &[String]) -> Option<ParsedConditionKind> {
+    args.is_empty().then_some(ParsedConditionKind::InRouge2)
+}
+
 pub fn enter_fight(_: i32, _: &str, _: &[String]) -> Option<ParsedConditionKind> {
     Some(ParsedConditionKind::Lifecycle(LifecycleMode::EnterFight))
 }

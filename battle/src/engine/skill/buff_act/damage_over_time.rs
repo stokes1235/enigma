@@ -116,7 +116,7 @@ impl DamageOverTimeKind {
     fn from_subscriber(subscriber: &BuffActSubscriber) -> Option<Self> {
         match registry::kind(subscriber.key.definition.opcode, &subscriber.act_type)? {
             BuffActKind::Burn => Some(Self::Burn),
-            BuffActKind::Dot => Some(Self::Dot),
+            BuffActKind::Dot | BuffActKind::DotStable => Some(Self::Dot),
             BuffActKind::Poison => Some(Self::Poison),
             BuffActKind::Radiance => Some(Self::Radiance),
             _ => None,
@@ -352,7 +352,9 @@ fn damage_rule_op_with_duration(
     let mut formula = DamageFormulaInput::genesis(
         amount,
         1_000,
-        if is_poison {
+        if super::subscriber_is_kind(subscriber, BuffActKind::DotStable) {
+            1000
+        } else if is_poison {
             stats.genesis_multiplier(managers, source_uid, subscriber.owner_uid)
         } else {
             crate::engine::damage::modifiers::periodic_genesis_multiplier(

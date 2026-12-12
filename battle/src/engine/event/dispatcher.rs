@@ -558,6 +558,9 @@ fn retain_observing_subscribers(
                 || event.target_uid() == Some(subscriber.owner_uid)
         })
     });
+    if matches!(event, BattleEvent::StressResolved { .. }) {
+        crate::engine::mechanic::stress::retain_unique(&mut subscribers.skills, catalog);
+    }
     if let Some(action) = event.skill_action_event() {
         // The Counter bond is carried by every teammate and grants a team-wide stack.
         let mut counter_bonds = std::collections::HashSet::new();
@@ -632,7 +635,9 @@ fn retain_observing_subscribers(
             .buff_acts
             .retain(|subscriber| subscriber.owner_uid == trigger.owner_uid);
     }
-    if let BattleEvent::EntityTransformed { target_uid } = event {
+    if let BattleEvent::EntityTransformed { target_uid }
+    | BattleEvent::EntityMoved { target_uid, .. } = event
+    {
         subscribers
             .skills
             .retain(|subscriber| subscriber.owner_uid == *target_uid);

@@ -59,10 +59,12 @@ use self::{
 #[derive(Debug, Clone, Default)]
 pub struct BattleManagers {
     pub(crate) rouge: crate::rouge::RougeRuntime,
+    pub(crate) in_rouge2: bool,
     catalog_data: Option<crate::catalog::BattleCatalog>,
     fight_version: i32,
     terminal_outcome: Option<crate::engine::round::outcome::BattleOutcome>,
     pub attribute: AttributeManager,
+    pub(crate) bullet: crate::engine::skill::behavior::bullet::Usage,
     pub battle_rule: battle_rule::BattleRuleManager,
     pub(crate) buff: BuffManager,
     pub card: CardManager,
@@ -167,14 +169,15 @@ pub(crate) fn persistent_attribute_delta(
         + buff_act::raspberry::attribute_delta(buffs, uid, attr_id)
 }
 
-pub(crate) fn snapshotted_attribute_delta(
+pub(crate) fn derived_flat_delta(
+    attributes: &attribute::AttributeManager,
     buffs: &BuffManager,
     hp: &HpManager,
     uid: i64,
     attr_id: crate::engine::entity::attr::AttrId,
 ) -> i32 {
-    buffs
-        .active_features(hp)
+    let features = buffs.active_features(hp);
+    let snapshots = features
         .iter()
         .filter(|feature| feature.owner_uid == uid)
         .map(|feature| {
@@ -182,7 +185,17 @@ pub(crate) fn snapshotted_attribute_delta(
                 feature, attr_id, buffs,
             )
         })
-        .sum()
+        .sum::<i32>();
+    // AttrFromEntity produces attack points, not a second multiplier on base attack.
+    if attr_id == crate::engine::entity::attr::AttrId::Attack {
+        snapshots.saturating_add(
+            crate::engine::skill::buff_act::attr_from_entity::active_feature_delta(
+                &features, uid, attr_id, attributes, buffs, hp,
+            ),
+        )
+    } else {
+        snapshots
+    }
 }
 
 pub(crate) struct HpExecution {
@@ -280,6 +293,25 @@ impl BattleManagers {
         Ok(self.commit_buff(plan))
     }
 
+    pub(crate) fn grant_with_reduced_resistance(
+        &mut self,
+        grant: buff::BuffGrant,
+        ignore_permille: i32,
+        determinism: &mut crate::engine::runtime::determinism::RoundDeterminism,
+    ) -> Result<BuffChanges, BuffCommandError> {
+        let full = self.buff.buff_resistance(grant.target_uid, grant.buff_id);
+        let chance = crate::engine::damage::scale_permille(full, 1000 - ignore_permille.clamp(0, 1000));
+        let roll = buff::ResistRoll {
+            target_uid: grant.target_uid,
+            buff_id: grant.buff_id,
+            resisted: chance >= 1000 || (chance > 0 && determinism.roll_crit(
+                grant.buff_id, grant.source_uid, grant.target_uid, chance,
+            )),
+        };
+        let plan = self.plan_buff_with(BuffCommand::Grant(grant), Some(roll))?;
+        Ok(self.commit_buff(plan))
+    }
+
     // A grant the target partly resists rolls its resistance like a crit.
     pub(crate) fn execute_buff_rolled(
         &mut self,
@@ -350,6 +382,7 @@ impl BattleManagers {
                 grant.target_uid
             }),
             BuffCommand::GrantStateful(grant)
+            | BuffCommand::GrantTransferred { grant, .. }
             | BuffCommand::GrantChild(grant)
             | BuffCommand::GrantArray { grant, .. }
             | BuffCommand::GrantInternalChild(grant) => Some(if grant.source_uid != 0 {
@@ -383,9 +416,7 @@ impl BattleManagers {
                 source_attack,
                 source_max_hp,
                 resist_roll,
-                snapshot_strength: None,
-                duration_status_mask: 0,
-                duration_delta: 0,
+                ..Default::default()
             },
         )?;
         let fanout_attacks = plan
@@ -436,8 +467,12 @@ impl BattleManagers {
                 ))
             })
             .sum::<i128>();
-        let flat = i128::from(snapshotted_attribute_delta(
-            &self.buff, &self.hp, uid, attack,
+        let flat = i128::from(derived_flat_delta(
+            &self.attribute,
+            &self.buff,
+            &self.hp,
+            uid,
+            attack,
         ));
         let rate = 1000i128
             + i128::from(self.attribute.get(uid, attack))
@@ -1151,29 +1186,41 @@ impl BattleManagers {
 
     pub(crate) fn execute_eureka(
         &mut self,
-        command: EurekaCommand,
+        mut command: EurekaCommand,
     ) -> Result<eureka::EurekaChanges, eureka::EurekaCommandError> {
-        let EurekaCommand::ChangeByProgress {
-            mut change,
-            progress,
-        } = command
-        else {
-            return self.eureka.execute_command(command);
-        };
-        let repeats = self.advance_rule_progress(
-            progress.owner_uid,
-            0,
-            progress.key,
-            progress.threshold,
-            progress.amount,
-        );
-        if repeats == 0 {
+        if let EurekaCommand::Change(change) | EurekaCommand::ChangeByProgress { change, .. } =
+            &command
+            && change.delta < 0
+            && change.power_id == eureka::EUREKA_RESOURCE_ID
+            && self.buff.has_buff_act_kind(
+                change.target_uid,
+                crate::engine::skill::buff_act::registry::BuffActKind::PowerCantDecr,
+            )
+        {
             return Ok(eureka::EurekaChanges::Unchanged {
                 origin: change.origin,
             });
         }
-        change.delta = change.delta.saturating_mul(repeats);
-        self.eureka.execute_command(EurekaCommand::Change(change))
+        if let EurekaCommand::ChangeByProgress { mut change, progress } = command {
+            let repeats = self.advance_rule_progress(
+                progress.owner_uid,
+                0,
+                progress.key,
+                progress.threshold,
+                progress.amount,
+            );
+            if repeats == 0 {
+                return Ok(eureka::EurekaChanges::Unchanged {
+                    origin: change.origin,
+                });
+            }
+            change.delta = change.delta.saturating_mul(repeats);
+            command = EurekaCommand::Change(change);
+        }
+        if let EurekaCommand::Change(change) = &mut command {
+            crate::engine::mechanic::stress::redirect(self, change);
+        }
+        self.eureka.execute_command(command)
     }
 
     pub(crate) fn execute_entity(
@@ -1213,7 +1260,7 @@ impl BattleManagers {
         }
         if !matches!(
             changes.operation,
-            entity::EntityOperation::ChangeCareer { .. }
+            entity::EntityOperation::ChangeCareer { .. } | entity::EntityOperation::Reposition(_)
         ) {
             self.register_entity(&changes.entity);
         }
@@ -1644,6 +1691,7 @@ impl BattleManagers {
     pub(crate) fn begin_reaction_round(&mut self) {
         self.round_rule_fires.clear();
         self.ex_point.clear_round_ultimate_spend();
+        self.ex_point.clear_round_moxie_gained();
         self.buff_act_fires.clear();
         self.buff.begin_round();
         // The upcoming round can deal damage before its first queued card.
@@ -1722,6 +1770,9 @@ impl BattleManagers {
         let mut managers = Self {
             catalog_data: Some(catalog),
             fight_version: fight.version.unwrap_or_default(),
+            in_rouge2: fight.custom_data.iter().any(|entry| {
+                entry.r#type == Some(sonettobuf::custom_data::CustomDataType::Rouge2 as i32)
+            }),
             ..Self::default()
         };
         managers.attribute.seed_with_catalog(catalog, fight);
@@ -1741,6 +1792,7 @@ impl BattleManagers {
         managers.card.seed(fight);
         managers.conduit = ConduitManager::configured(catalog, fight);
         managers.entity = entity::EntityManager::configured(catalog, fight);
+        managers.contract.restore(&managers.buff, &managers.entity);
         managers.fight_progress.seed(fight);
         managers.fight_task = fight_task::FightTaskManager::seed(catalog, fight)?;
         managers.wave = wave::WaveManager::seed_with_catalog(catalog, fight);

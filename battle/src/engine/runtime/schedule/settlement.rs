@@ -373,11 +373,19 @@ fn run_round_end_transition(
             settled_buffs,
         )?,
     );
-    let direction_expiries = crate::engine::skill::behavior::noire::direction_round_end_ops(managers, pool);
-    if !direction_expiries.is_empty() {
-        append(&mut result, drain::run_command_group(
-            managers, pool, catalog, determinism, context, direction_expiries,
-        )?);
+    let noire_expiries = crate::engine::skill::behavior::noire::round_end_ops(managers, pool);
+    if !noire_expiries.is_empty() {
+        append(
+            &mut result,
+            drain::run_command_group(
+                managers,
+                pool,
+                catalog,
+                determinism,
+                context,
+                noire_expiries,
+            )?,
+        );
     }
     append(
         &mut result,

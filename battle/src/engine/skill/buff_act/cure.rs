@@ -78,6 +78,62 @@ pub fn rule_ops(
     Some(ops)
 }
 
+pub fn after_hit_ops(
+    managers: &BattleManagers,
+    subscriber: &BuffActSubscriber,
+    event: &BattleEvent,
+) -> Option<Vec<RuleOp>> {
+    use crate::engine::manager::buff::{BuffConsume, BuffSelector, DepletedBuff};
+
+    let BattleEvent::Hit(hit) = event else {
+        return None;
+    };
+    let &[mode, attr, rate] = subscriber.args.as_slice() else {
+        return None;
+    };
+    let owner = subscriber.owner_uid;
+    if hit.target_uid != owner || !subscriber.owner_alive {
+        return Some(Vec::new());
+    }
+    let source = if subscriber.source_uid == 0 {
+        owner
+    } else {
+        subscriber.source_uid
+    };
+    let basis = managers.origin_attribute(
+        if mode == 1 { owner } else { source },
+        AttrId::from_raw(attr)?,
+    );
+    let base = crate::engine::damage::attribute_scaled_damage(basis, rate, 1);
+    let amount = crate::engine::damage::handler::modified_heal(base, source, owner, managers, &[]);
+    let origin = super::command_origin(subscriber)?;
+    let mut ops = Vec::new();
+    if amount > 0 {
+        ops.push(RuleOp::Command(BattleCommand::Hp(HpCommand::Heal(
+            HpHeal {
+                origin,
+                source_uid: source,
+                target_uid: owner,
+                amount,
+                config_effect: subscriber.key.definition.opcode,
+                kind: HpHealKind::Normal,
+            },
+        ))));
+    }
+    if managers.catalog().buff_has_effect_count(subscriber.buff_id) {
+        ops.push(RuleOp::Command(BattleCommand::Buff(
+            BuffCommand::ConsumeCount(BuffConsume {
+                origin,
+                target_uid: owner,
+                selector: BuffSelector::Uid(subscriber.buff_uid),
+                amount: 1,
+                depleted: DepletedBuff::Remove,
+            }),
+        )));
+    }
+    Some(ops)
+}
+
 pub(crate) fn heal_command(
     managers: &BattleManagers,
     subscriber: &BuffActSubscriber,

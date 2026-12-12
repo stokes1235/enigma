@@ -204,7 +204,12 @@ impl BuffDefinition {
             features: resolved_features,
             has_features: !features.trim().is_empty(),
             act_common_params: initial_act_common_params(game, features),
-            take_stage: buff_type.map(|row| row.take_stage).unwrap_or_default(),
+            // Pickles' adjacent-ally bonus has a duration but no tick in 3.9.
+            // It expires alongside the two-turn party damage buff on the same card.
+            take_stage: match buff_type.map(|row| row.take_stage) {
+                Some(0) if row.type_id == 30630116 => 103,
+                stage => stage.unwrap_or_default(),
+            },
             take_act: buff_type
                 .map(|row| row.take_act.clone())
                 .unwrap_or_default(),

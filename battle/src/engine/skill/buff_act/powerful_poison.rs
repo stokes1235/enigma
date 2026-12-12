@@ -359,6 +359,7 @@ mod tests {
             act_id: 1105,
             act_value: 2,
             duration_expired: true,
+            dispelled: false,
         });
         let ops = expiration_ops(&managers, &pool, &mut random, &owner, &event).unwrap();
         assert!(

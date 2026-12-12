@@ -184,7 +184,11 @@ pub(in crate::engine::runtime) fn emit_ops(
                 invocation.plan.skill_id,
             );
             execution.context.active_skill_rank =
-                managers.catalog().skill_rank(invocation.plan.skill_id);
+                crate::engine::skill::action::effective_skill_rank(
+                    managers,
+                    invocation.plan.source_uid,
+                    invocation.plan.skill_id,
+                );
             // "SkillType" conditions read the skill's target kind: 1-target (1) or mass (2).
             execution.context.active_skill_type = execution.context.damage_target_count_kind;
             execution.context.active_skill_effect_tag = catalog.effect_tag(effect_skill_id);
@@ -265,10 +269,11 @@ pub(in crate::engine::runtime) fn emit_ops(
         )
         && execution.configured_targets.is_none()
     {
-        let request = TargetRequest {
-            code: execution.context.logic_target,
-            raw: Vec::new(),
-        };
+        let mut request = catalog.logic_target_request(effect_skill_id);
+        if request.code != execution.context.logic_target {
+            request.code = execution.context.logic_target;
+            request.raw.clear();
+        }
         let routes_configured_damage = effect
             .slots
             .iter()
@@ -453,6 +458,13 @@ pub(in crate::engine::runtime) fn emit_ops(
     // effects; other additional-damage activations follow those effects.
     if active_phase == Some(SkillPhase::Immediate) && !execution.opening_effects_emitted {
         execution.opening_effects_emitted = true;
+        let bonus=behavior::rate::extra_action_genesis_bonus(
+            invocation.plan.source_uid,
+            behavior::rate::RateRuntime { effects: catalog, managers, pool, context: execution.context },
+        );
+        if bonus != 0 {
+            execution.modifiers.attack_attributes.push((crate::engine::entity::attr::AttrId::GenesisDmgBonus,bonus));
+        }
         for activation in plan::LinkedDamagePlan::activations(&invocation, managers, execution) {
             if has_row_damage && activation.pays_extra_action_cost {
                 outputs.extend(emit_additional_damage_activation(
@@ -688,7 +700,12 @@ pub(in crate::engine::runtime) fn emit_ops(
         } else {
             None
         };
-        let per_target_conditions = behavior_target_order.is_some();
+        // For an effect returned to the counted target (0 -> 999), e.g.
+        // Jessica converting spores, each enemy contributes only its own layers.
+        let count_layers_per_target = slot.target_from_condition
+            && slot.condition_target.code == 0
+            && conditions.iter().any(|condition| condition.opcode == 61208);
+        let per_target_conditions = behavior_target_order.is_some() || count_layers_per_target;
         let fire_count = if per_target_conditions {
             1
         } else {
@@ -710,6 +727,19 @@ pub(in crate::engine::runtime) fn emit_ops(
             });
             resource_count.unwrap_or_else(|| {
                 let mut context = execution.context;
+                // The defender acts before the round changes. The attacker's
+                // 45104 interval checks the newly opened round (e.g. 3, 6, 9).
+                if matches!(
+                    trigger,
+                    SkillOpTrigger::Setup {
+                        stage: crate::engine::skill::rule::SetupStage::RoundTransitionStart,
+                        ..
+                    }
+                ) && condition_key.is_some_and(|key| key.opcode == 45104)
+                    && pool.source_is_attacker(invocation.plan.source_uid)
+                {
+                    context.current_round = context.current_round.saturating_add(1);
+                }
                 if let Some(random) =
                     crate::engine::skill::condition::query::find(&conditions, &|condition| {
                         matches!(condition.kind, ParsedConditionKind::Random { .. })
@@ -882,6 +912,22 @@ pub(in crate::engine::runtime) fn emit_ops(
             if !has_row_damage && target_uid != 0 {
                 execution.primary_target_uid.get_or_insert(target_uid);
             }
+            let fire_count = if count_layers_per_target {
+                let count = conditions_fire_count(
+                    &conditions,
+                    invocation.plan.source_uid,
+                    &[target_uid],
+                    Some(managers),
+                    pool,
+                    execution.context,
+                );
+                if count <= 0 {
+                    continue;
+                }
+                count
+            } else {
+                fire_count
+            };
             let (emissions, transfer_count) = match definition.fire_count_mode {
                 behavior::registry::FireCountMode::Repeat => (fire_count, 1),
                 behavior::registry::FireCountMode::Transfer => (1, fire_count),
@@ -1436,6 +1482,43 @@ pub(in crate::engine::runtime) fn emit_ops(
         );
     }
     if active_phase == Some(crate::engine::skill::action::SkillPhase::AfterHit) {
+        let heal = std::mem::take(&mut execution.leech_heal);
+        let source_uid = invocation.plan.source_uid;
+        if heal > 0 && managers.hp.current(source_uid) > 0 {
+            use crate::engine::{
+                manager::hp::{HpCommand, HpHeal, HpHealKind},
+                skill::{
+                    buff_act::registry::BuffActKind,
+                    rule::{CommandOrigin, DefinitionKey, RuleDomain},
+                },
+            };
+            let efficacy = 1000_i32
+                .saturating_sub(
+                    managers
+                        .buff
+                        .buff_act_scalar(source_uid, BuffActKind::InjuryAbsorb),
+                )
+                .max(0);
+            let amount = crate::engine::damage::scale_permille(heal, efficacy);
+            if amount > 0 {
+                outputs.push(SkillEmissionOp {
+                    op: RuleOp::Command(BattleCommand::Hp(HpCommand::Heal(HpHeal {
+                        origin: CommandOrigin {
+                            domain: RuleDomain::Behavior,
+                            key: DefinitionKey::new(20010, "Bloodlust"),
+                        },
+                        source_uid,
+                        target_uid: source_uid,
+                        amount,
+                        config_effect: 20010,
+                        kind: HpHealKind::Bloodlust,
+                    }))),
+                    owner: behavior::registry::OutputOwner::Skill,
+                    consequence: ConsequencePolicy::Default,
+                    frame_owner: None,
+                });
+            }
+        }
         for (origin, buff_id) in std::mem::take(&mut execution.temporary_damage_buffs) {
             outputs.push(SkillEmissionOp {
                 op: RuleOp::Command(BattleCommand::Buff(BuffCommand::Deactivate(BuffRemove {
@@ -1475,7 +1558,11 @@ pub(in crate::engine::runtime) fn emit_ops(
                             invocation.plan.skill_id,
                         ),
                         is_attack: catalog.is_attack(effect_skill_id),
-                        rank: managers.catalog().skill_rank(invocation.plan.skill_id),
+                        rank: crate::engine::skill::action::effective_skill_rank(
+                            managers,
+                            invocation.plan.source_uid,
+                            invocation.plan.skill_id,
+                        ),
                         skill_type: execution.context.damage_target_count_kind,
                         effect_tag: catalog.effect_tag(effect_skill_id),
                         additional_moxie: execution.context.additional_moxie,
@@ -1497,6 +1584,7 @@ pub(in crate::engine::runtime) fn emit_ops(
                         team_injury_count_round: execution.team_injury_count_round,
                         card_enchants: invocation.card_enchants.clone(),
                         buff_addition_targets: execution.buff_addition_targets.clone(),
+                        removed_self_buff_types: Vec::new(),
                         card_index: invocation.card_index,
                     },
                 ),

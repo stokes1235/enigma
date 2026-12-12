@@ -50,6 +50,7 @@ use currency::*;
 use item::item_rewards;
 use item::*;
 use item_effect::{target_item_rewards, use_equipment_level_item};
+pub use power::is_item_expired;
 use power::*;
 
 #[derive(Clone, Copy, Debug)]
@@ -109,15 +110,25 @@ impl InventoryManager {
                 changes.items.push(item.into());
             }
         }
-        for item_id in power_item_ids {
-            if let Some(item) = items::get_power_item(db, self.player_id, item_id as u32).await? {
-                changes.power_items.push(item.into());
-            }
+        // Timed items are keyed by UID on the client. Several live batches
+        // can share an item ID and have independent quantities and deadlines.
+        if !power_item_ids.is_empty() {
+            changes.power_items = items::get_all_power_items(db, self.player_id)
+                .await?
+                .into_iter()
+                .filter(|item| {
+                    i32::try_from(item.item_id).is_ok_and(|id| power_item_ids.contains(&id))
+                })
+                .map(Into::into)
+                .collect();
         }
-        for item_id in insight_item_ids {
-            if let Some(item) = items::get_insight_item(db, self.player_id, item_id as u32).await? {
-                changes.insight_items.push(item.into());
-            }
+        if !insight_item_ids.is_empty() {
+            changes.insight_items = items::get_insight_batches(db, self.player_id, true)
+                .await?
+                .into_iter()
+                .filter(|item| insight_item_ids.contains(&item.item_id))
+                .map(Into::into)
+                .collect();
         }
         Ok(changes)
     }

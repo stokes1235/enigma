@@ -577,6 +577,9 @@ fn clearing_card_energy_updates_the_owned_hand() {
     cards.clear_energy();
 
     assert!(cards.hand().iter().all(|card| card.energy == Some(0)));
+    assert_eq!(cards.previous_unplayed_energy_max(), 3);
+    cards.clear_energy();
+    assert_eq!(cards.previous_unplayed_energy_max(), 0);
 }
 
 #[test]

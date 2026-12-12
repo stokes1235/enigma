@@ -155,6 +155,8 @@ pub struct ActionEvent {
     pub team_injury_count_round: i32,
     pub card_enchants: Vec<i32>,
     pub buff_addition_targets: Vec<(i64, i32, i32)>,
+    /// Buff types removed from the caster by this skill, including capacity evictions.
+    pub removed_self_buff_types: Vec<i32>,
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -209,6 +211,34 @@ pub struct SkillInvocation {
     pub action_hand_settlement: Option<CommandOrigin>,
     pub card_enchants: Vec<i32>,
     pub recorded_skill: Option<SkillRequest>,
+}
+
+// Rank observers see Mercuria's tuning and Vila's ultimate substitution.
+// The action still uses the original skill row, card and moxie cost.
+pub fn effective_skill_rank(
+    managers: &crate::engine::manager::BattleManagers,
+    source_uid: i64,
+    skill_id: i32,
+) -> i32 {
+    use crate::engine::skill::buff_act::registry::BuffActKind;
+
+    let catalog = managers.catalog();
+    let rank = catalog.skill_rank(skill_id);
+    if (1..=3).contains(&rank) {
+        let delta = managers
+            .buff
+            .buff_act_scalar(source_uid, BuffActKind::SkillLevelJudgeAdd);
+        rank.saturating_add(delta).clamp(1, 3)
+    } else if rank == 0
+        && catalog.skill_is_big(skill_id)
+        && managers
+            .buff
+            .has_buff_act_kind(source_uid, BuffActKind::UseBigSkillLike3Rank)
+    {
+        3
+    } else {
+        rank
+    }
 }
 
 impl From<SkillRequest> for SkillInvocation {

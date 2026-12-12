@@ -69,6 +69,7 @@ pub fn applies_to_incoming_damage(
     damage_type: EntityDamageType,
 ) -> bool {
     match super::feature_kind(feature) {
+        Some(super::registry::BuffActKind::AttrReal) => damage_type == EntityDamageType::Reality,
         Some(super::registry::BuffActKind::AttrOnlyCalDamageBeAttacked) => true,
         Some(super::registry::BuffActKind::AttrOnlyCalDamageBeAttackedType) => {
             matches!(feature.values.as_slice(), [_, raw_damage_type, ..]

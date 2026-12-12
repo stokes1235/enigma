@@ -261,7 +261,7 @@ async fn run_command(
         "players" | "list" | "listplayers" | "list_players" => return Ok(list_players(state)),
         "help" | "?" => {
             return Ok(GmResponse::ok(
-                "commands: help, status, players, bgm unlock all, guide complete all, hero upgrade materials <hero id> <1-180> <resonance 1-15> [destiny rank] [destiny stone id], dungeon unlock <stage|chapter> <id>, material <type> <id> <amount>, give <item|currency|hero|skin|equip|power|insight> <id> <amount>",
+                "commands: help, status, players, bgm unlock all, guide complete all, hero upgrade materials <hero id> <1-180> <resonance 1-15> [destiny rank] [destiny stone id], dungeon unlock <stage|chapter> <id>, material <type> <id> <amount>, give <item|currency|exp|hero|skin|cloth|clothExp|equip|power|building|package|specialBlock|antique|insight> <id> <amount>",
             ));
         }
         _ => anyhow::bail!("unknown command '{}'", first),
@@ -338,15 +338,7 @@ async fn grant_hero_upgrade_materials(
                 amount,
             })
             .collect(),
-        changed_item_ids: Vec::new(),
-        changed_power_item_ids: Vec::new(),
-        changed_insight_item_ids: Vec::new(),
-        changed_currency_ids: Vec::new(),
-        changed_hero_ids: Vec::new(),
-        changed_skin_ids: Vec::new(),
-        changed_equip_ids: Vec::new(),
-        cloth_updates: Vec::new(),
-        player_info_changed: false,
+        ..Default::default()
     };
     data.merge_rewards(applied);
     data.deduplicate();
@@ -480,16 +472,7 @@ async fn unlock_dungeon(
     let mut material_totals = BTreeMap::<i32, BTreeMap<(u32, u32), i32>>::new();
     let mut reward_data = GrantData {
         user_id: player_id,
-        rewards: Vec::new(),
-        changed_item_ids: Vec::new(),
-        changed_power_item_ids: Vec::new(),
-        changed_insight_item_ids: Vec::new(),
-        changed_currency_ids: Vec::new(),
-        changed_hero_ids: Vec::new(),
-        changed_skin_ids: Vec::new(),
-        changed_equip_ids: Vec::new(),
-        cloth_updates: Vec::new(),
-        player_info_changed: false,
+        ..Default::default()
     };
     for episode in &mut episodes {
         for (kind, id, amount) in std::mem::take(&mut episode.material_changes) {
@@ -643,7 +626,7 @@ async fn unlock_dungeon(
 async fn grant(state: &'static AppState, player_id: i64, args: &[&str]) -> Result<GmResponse> {
     if args.len() != 3 {
         anyhow::bail!(
-            "usage: material <type> <id> <amount> or give <item|currency|hero|skin|equip|power|package|insight> <id> <amount>"
+            "usage: material <type> <id> <amount> or give <item|currency|exp|hero|skin|cloth|clothExp|equip|power|building|package|specialBlock|antique|insight> <id> <amount>"
         );
     }
 
@@ -659,19 +642,19 @@ async fn grant(state: &'static AppState, player_id: i64, args: &[&str]) -> Resul
             id,
             amount,
         }],
-        changed_item_ids: Vec::new(),
-        changed_power_item_ids: Vec::new(),
-        changed_insight_item_ids: Vec::new(),
-        changed_currency_ids: Vec::new(),
-        changed_hero_ids: Vec::new(),
-        changed_skin_ids: Vec::new(),
-        changed_equip_ids: Vec::new(),
-        cloth_updates: Vec::new(),
-        player_info_changed: false,
+        ..Default::default()
     };
 
     match kind {
         MaterialKind::Item => {
+            if let Some(item) = state.tables.item.get(id)
+                && crate::logic::inventory::is_item_expired(
+                    &item.expire_time,
+                    common::time::ServerTime::now_ms(),
+                )
+            {
+                anyhow::bail!("物品 {id} 已于 {} 过期，背包不会显示", item.expire_time);
+            }
             let model = UserItemModel::new(player_id, (*state.db).clone());
             data.changed_item_ids = model.create_items(vec![(id as u32, amount)]).await?;
         }
@@ -718,6 +701,13 @@ async fn grant(state: &'static AppState, player_id: i64, args: &[&str]) -> Resul
                 data.changed_skin_ids.push(id);
             }
         }
+        MaterialKind::PlayerCloth
+        | MaterialKind::PlayerClothExp
+        | MaterialKind::Building
+        | MaterialKind::SpecialBlock
+        | MaterialKind::Antique => {
+            data.merge_rewards(grant_collectible(state, player_id, kind, id, amount).await?);
+        }
         MaterialKind::Equipment => {
             data.changed_equip_ids =
                 equipment::add_equipments(state.db, player_id, &[(id, amount)]).await?;
@@ -742,6 +732,67 @@ async fn grant(state: &'static AppState, player_id: i64, args: &[&str]) -> Resul
         format!("granted {amount} of {}#{id} to {player_id}", kind.id()),
         data,
     ))
+}
+
+async fn grant_collectible(
+    state: &AppState,
+    player_id: i64,
+    kind: MaterialKind,
+    id: i32,
+    amount: i32,
+) -> Result<reward::AppliedRewards> {
+    let mut rewards = reward::RewardSet::default();
+    let in_catalog = || collectible_rows(kind).iter().any(|row| row.id == id);
+    let (quantity_query, limit, destination) = match kind {
+        MaterialKind::Building => (
+            "SELECT COUNT(*) FROM user_buildings WHERE user_id = ? AND define_id = ?",
+            state.tables.room_building.get(id).map(|row| row.num_limit),
+            &mut rewards.room_buildings,
+        ),
+        MaterialKind::PlayerCloth => (
+            "SELECT 1 FROM user_cloths WHERE user_id = ? AND cloth_id = ?",
+            in_catalog().then_some(1),
+            &mut rewards.player_cloths,
+        ),
+        MaterialKind::PlayerClothExp => (
+            "SELECT exp FROM user_cloths WHERE user_id = ? AND cloth_id = ?",
+            in_catalog().then_some(i32::MAX),
+            &mut rewards.player_cloth_exp,
+        ),
+        MaterialKind::SpecialBlock => (
+            "SELECT 1 FROM user_special_blocks WHERE user_id = ? AND block_id = ?",
+            in_catalog().then_some(1),
+            &mut rewards.special_blocks,
+        ),
+        MaterialKind::Antique => (
+            "SELECT 1 FROM user_antiques WHERE user_id = ? AND antique_id = ?",
+            state.tables.antique.get(id).map(|_| 1),
+            &mut rewards.antiques,
+        ),
+        _ => anyhow::bail!("unsupported collectible {}", kind.label()),
+    };
+    let limit = limit.ok_or_else(|| anyhow::anyhow!("unknown {} {id}", kind.label()))?;
+
+    // Check ownership and apply the grant in the same transaction. Unique
+    // unlocks otherwise silently succeed on conflict and emit a false gain.
+    let mut tx = state.db.begin().await?;
+    let owned = sqlx::query_scalar::<_, i64>(quantity_query)
+        .bind(player_id)
+        .bind(id)
+        .fetch_optional(&mut *tx)
+        .await?
+        .unwrap_or_default();
+    anyhow::ensure!(
+        owned <= i64::from(limit) - i64::from(amount),
+        "{} {id} has a limit of {limit}, already owned {owned}",
+        kind.label()
+    );
+    destination.push((id, amount));
+    let applied = reward::RewardManager::new(player_id)
+        .apply_in_transaction(&mut tx, state.db, rewards)
+        .await?;
+    tx.commit().await?;
+    Ok(applied)
 }
 
 async fn send_material_push(
@@ -783,27 +834,25 @@ async fn send_snapshot_pushes(state: &'static AppState, data: &GrantData) -> Res
         }
     }
 
-    let mut changed_power_items = Vec::new();
-    for item_id in &data.changed_power_item_ids {
-        if let Some(item) = items::get_power_item(state.db, data.user_id, *item_id as u32).await? {
-            changed_power_items.push(item.into());
-        }
-    }
-
-    let mut changed_insight_items = Vec::new();
-    for item_id in &data.changed_insight_item_ids {
-        if let Some(item) = items::get_insight_item(state.db, data.user_id, *item_id as u32).await?
-        {
-            changed_insight_items.push(item.into());
-        }
-    }
+    let batches = crate::logic::inventory::InventoryManager::new(data.user_id)
+        .item_snapshots(
+            state.db,
+            Vec::new(),
+            data.changed_power_item_ids.clone(),
+            data.changed_insight_item_ids.clone(),
+        )
+        .await?;
 
     send_item_push(
         state,
         data.user_id,
         changed_items,
-        changed_power_items,
-        changed_insight_items,
+        batches.power_items,
+        batches
+            .insight_items
+            .into_iter()
+            .filter(|item| item.quantity.unwrap_or_default() > 0)
+            .collect(),
     )
     .await?;
 
@@ -933,6 +982,39 @@ async fn send_snapshot_pushes(state: &'static AppState, data: &GrantData) -> Res
         )
         .await?;
     }
+    if !data.building_infos.is_empty() {
+        send_push(
+            state,
+            data.user_id,
+            CmdId::BuildingGainPushCmd,
+            sonettobuf::BuildingGainPush {
+                building_infos: data.building_infos.clone(),
+            },
+        )
+        .await?;
+    }
+    if !data.special_blocks.is_empty() {
+        send_push(
+            state,
+            data.user_id,
+            CmdId::GainSpecialBlockPushCmd,
+            sonettobuf::GainSpecialBlockPush {
+                special_blocks: data.special_blocks.clone(),
+            },
+        )
+        .await?;
+    }
+    if !data.antiques.is_empty() {
+        send_push(
+            state,
+            data.user_id,
+            CmdId::AntiqueUpdatePushCmd,
+            sonettobuf::AntiqueUpdatePush {
+                antiques: data.antiques.clone(),
+            },
+        )
+        .await?;
+    }
 
     Ok(())
 }
@@ -984,7 +1066,7 @@ async fn send_push<M: Message>(
         .map_err(|err| anyhow::anyhow!("failed to send MUIP push: {err}"))
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct GrantData {
     user_id: i64,
@@ -997,6 +1079,12 @@ struct GrantData {
     changed_skin_ids: Vec<i32>,
     changed_equip_ids: Vec<i64>,
     cloth_updates: Vec<PlayerCloth>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    building_infos: Vec<sonettobuf::BuildingInfo>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    special_blocks: Vec<i32>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    antiques: Vec<sonettobuf::AntiqueInfo>,
     player_info_changed: bool,
 }
 
@@ -1015,6 +1103,19 @@ impl GrantData {
             .extend(rewards.skin_gains.into_iter().map(|skin| skin.skin_id));
         self.changed_equip_ids.extend(rewards.equip_uids);
         self.cloth_updates.extend(rewards.cloth_updates);
+        self.building_infos.extend(
+            rewards
+                .room_buildings
+                .into_iter()
+                .map(sonettobuf::BuildingInfo::from),
+        );
+        self.special_blocks.extend(
+            rewards
+                .special_blocks
+                .into_iter()
+                .map(|block| block.block_id),
+        );
+        self.antiques.extend(rewards.antiques);
     }
 
     fn deduplicate(&mut self) {
@@ -1032,6 +1133,10 @@ impl GrantData {
         self.changed_skin_ids.dedup();
         self.changed_equip_ids.sort_unstable();
         self.changed_equip_ids.dedup();
+        self.special_blocks.sort_unstable();
+        self.special_blocks.dedup();
+        self.antiques.sort_unstable_by_key(|row| row.antique_id);
+        self.antiques.dedup_by_key(|row| row.antique_id);
         let mut cloth_ids = HashSet::new();
         self.cloth_updates.reverse();
         self.cloth_updates
@@ -1059,14 +1164,21 @@ pub struct CatalogEntry {
     r#type: i32,
     id: i32,
     name: String,
+    name_zh: String,
     raw_name: String,
+    language_key: String,
     rare: i32,
+    expires_at: String,
+    expired: bool,
+    hidden: bool,
 }
 
 #[derive(Debug, Serialize)]
 struct CatalogResponse {
     types: Vec<CatalogType>,
     items: Vec<CatalogEntry>,
+    total: usize,
+    offset: usize,
 }
 
 #[derive(Debug, Serialize)]
@@ -1200,7 +1312,7 @@ async fn build_hero_upgrade_catalog(
                     let stone = tables.character_destiny_stone_cost(stone_id)?;
                     Some(HeroUpgradeDestinyStone {
                         id: stone_id,
-                        name: resolve_name(tables, &stone.name),
+                        name: bilingual_name(tables, &stone.name, &stone.name),
                         unlocked: hero.destiny_stone_unlocks.contains(&stone_id),
                     })
                 })
@@ -1221,7 +1333,7 @@ async fn build_hero_upgrade_catalog(
             .unwrap_or_default();
         heroes.push(HeroUpgradeEntry {
             id: hero_id,
-            name: resolve_name(tables, raw_name),
+            name: bilingual_name(tables, &character.name, raw_name),
             rank,
             level: (hero.record.level - current_offset).max(1),
             resonance: hero.record.talent,
@@ -1243,11 +1355,11 @@ async fn material_catalog(state: &AppState, query: MaterialQuery) -> Result<Cata
         return Ok(CatalogResponse {
             types: catalog_types(),
             items: Vec::new(),
+            total: 0,
+            offset: 0,
         });
     };
 
-    let q = query.q.unwrap_or_default().to_ascii_lowercase();
-    let limit = query.limit.unwrap_or(200).min(1000);
     let owned_skins = if kind == MaterialKind::Skin && query.unowned_only.unwrap_or(false) {
         match query.player_uid {
             Some(player_id) => Some(
@@ -1262,22 +1374,45 @@ async fn material_catalog(state: &AppState, query: MaterialQuery) -> Result<Cata
     } else {
         None
     };
-    let mut materials = entries_for_kind(state.tables, kind, owned_skins.as_ref());
+    let materials = entries_for_kind(state.tables, kind, owned_skins.as_ref());
+    Ok(catalog_page(materials, &query))
+}
 
+fn catalog_page(mut materials: Vec<CatalogEntry>, query: &MaterialQuery) -> CatalogResponse {
+    let q = query.q.as_deref().unwrap_or("").trim().to_lowercase();
     if !q.is_empty() {
         materials.retain(|entry| {
             entry.id.to_string().contains(&q)
-                || entry.name.to_ascii_lowercase().contains(&q)
-                || entry.raw_name.to_ascii_lowercase().contains(&q)
+                || [
+                    &entry.name,
+                    &entry.name_zh,
+                    &entry.raw_name,
+                    &entry.language_key,
+                ]
+                .iter()
+                .any(|text| text.to_lowercase().contains(&q))
         });
     }
 
-    materials.truncate(limit);
-
-    Ok(CatalogResponse {
+    // A stable order is important for separately requested pages, even for hash-backed tables.
+    let exact_id = q.parse::<i32>().ok();
+    materials.sort_by_key(|entry| {
+        (
+            Some(entry.id) != exact_id,
+            entry.expired,
+            entry.hidden,
+            entry.id,
+        )
+    });
+    let total = materials.len();
+    let offset = query.offset.unwrap_or_default().min(total);
+    let limit = query.limit.unwrap_or(200).min(1000);
+    CatalogResponse {
         types: catalog_types(),
-        items: materials,
-    })
+        items: materials.into_iter().skip(offset).take(limit).collect(),
+        total,
+        offset,
+    }
 }
 
 fn catalog_types() -> Vec<CatalogType> {
@@ -1287,17 +1422,80 @@ fn catalog_types() -> Vec<CatalogType> {
         MaterialKind::PlayerExp,
         MaterialKind::Hero,
         MaterialKind::Skin,
+        MaterialKind::PlayerCloth,
+        MaterialKind::PlayerClothExp,
         MaterialKind::Equipment,
         MaterialKind::PowerItem,
+        MaterialKind::Building,
         MaterialKind::BlockPackage,
+        MaterialKind::SpecialBlock,
+        MaterialKind::Antique,
         MaterialKind::InsightItem,
     ]
     .into_iter()
+    .filter(|kind| match kind {
+        MaterialKind::PlayerCloth | MaterialKind::PlayerClothExp | MaterialKind::SpecialBlock => {
+            !collectible_rows(*kind).is_empty()
+        }
+        _ => true,
+    })
     .map(|kind| CatalogType {
         r#type: kind.id(),
         name: kind.label(),
     })
     .collect()
+}
+
+// The 3.9 client has separate catalogs for the available player clothes and
+// special blocks. Neither is loaded by GameDB. The cloth_level table also
+// includes IDs that do not appear in the list of unlockable clothes.
+#[derive(serde::Deserialize)]
+struct CollectibleRow {
+    id: i32,
+    name: String,
+    #[serde(default)]
+    rare: i32,
+}
+
+fn collectible_table_directory() -> std::path::PathBuf {
+    #[cfg(not(test))]
+    {
+        common::excel_data_directory().clone()
+    }
+    #[cfg(test)]
+    {
+        std::env::var_os("ENIGMA_BATTLE_DATA_DIR")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| {
+                std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../data/excel2json")
+            })
+    }
+}
+
+fn collectible_rows(kind: MaterialKind) -> &'static [CollectibleRow] {
+    use std::sync::OnceLock;
+
+    static CLOTHS: OnceLock<Vec<CollectibleRow>> = OnceLock::new();
+    static BLOCKS: OnceLock<Vec<CollectibleRow>> = OnceLock::new();
+    let (cache, table) = match kind {
+        MaterialKind::PlayerCloth | MaterialKind::PlayerClothExp => (&CLOTHS, "cloth"),
+        MaterialKind::SpecialBlock => (&BLOCKS, "special_block"),
+        _ => return &[],
+    };
+    cache.get_or_init(|| {
+        let path = collectible_table_directory().join(format!("{table}.json"));
+        let load = || -> Result<Vec<CollectibleRow>> {
+            let file = std::fs::File::open(&path)?;
+            let (name, rows): (String, Vec<CollectibleRow>) =
+                serde_json::from_reader(std::io::BufReader::new(file))?;
+            anyhow::ensure!(name == table, "expected {table}, got {name}");
+            Ok(rows)
+        };
+        load().unwrap_or_else(|err| {
+            warn!("Cannot load MUIP catalog {}: {err}", path.display());
+            Vec::new()
+        })
+    })
 }
 
 fn entries_for_kind(
@@ -1306,6 +1504,22 @@ fn entries_for_kind(
     owned_skins: Option<&HashSet<i32>>,
 ) -> Vec<CatalogEntry> {
     match kind {
+        MaterialKind::PlayerCloth | MaterialKind::PlayerClothExp | MaterialKind::SpecialBlock => {
+            collectible_rows(kind)
+                .iter()
+                .map(|row| catalog_entry(tables, kind, row.id, &row.name, row.rare))
+                .collect()
+        }
+        MaterialKind::Building => tables
+            .room_building
+            .iter()
+            .map(|row| catalog_entry(tables, kind, row.id, &row.name, row.rare))
+            .collect(),
+        MaterialKind::Antique => tables
+            .antique
+            .iter()
+            .map(|row| catalog_entry(tables, kind, row.id, &row.name, 0))
+            .collect(),
         MaterialKind::Item => tables
             .item
             .iter()
@@ -1388,13 +1602,54 @@ fn catalog_entry(
     raw_name: &str,
     rare: i32,
 ) -> CatalogEntry {
-    let name = resolve_name(tables, raw_name);
+    // For names with a separate English field, preserve that alias and the localization key.
+    let key = match kind {
+        MaterialKind::Hero => tables.character.get(id).map(|row| row.name.as_str()),
+        MaterialKind::Skin => tables.skin.get(id).map(|row| row.name.as_str()),
+        MaterialKind::Equipment => tables.equip.get(id).map(|row| row.name.as_str()),
+        _ => None,
+    }
+    .unwrap_or(raw_name);
+    let item = (kind == MaterialKind::Item)
+        .then(|| tables.item.get(id))
+        .flatten();
+    let expires_at = item.map_or("", |row| row.expire_time.as_str());
     CatalogEntry {
         r#type: kind.id(),
         id,
-        name,
+        name: resolve_name(tables, raw_name),
+        name_zh: chinese_name(key),
         raw_name: raw_name.to_string(),
+        language_key: key.to_string(),
         rare,
+        expires_at: expires_at.to_string(),
+        expired: crate::logic::inventory::is_item_expired(
+            expires_at,
+            common::time::ServerTime::now_ms(),
+        ),
+        hidden: item.is_some_and(|row| row.is_show == 0),
+    }
+}
+
+fn chinese_name(key: &str) -> String {
+    // The standard server package only contains language_en. Embed just the GM name subset.
+    static NAMES: std::sync::LazyLock<std::collections::HashMap<&str, String>> =
+        std::sync::LazyLock::new(|| {
+            serde_json::from_str(include_str!("../res/muip_names_zh.json"))
+                .expect("invalid MUIP name index")
+        });
+    clean_name(NAMES.get(key).map(String::as_str).unwrap_or_default())
+}
+
+fn bilingual_name(tables: &config::GameDB, key: &str, raw_name: &str) -> String {
+    let zh = chinese_name(key);
+    let en = resolve_name(tables, raw_name);
+    if zh.is_empty() {
+        en
+    } else if en.is_empty() || en == zh || en.starts_with("language_") {
+        zh
+    } else {
+        format!("{zh} · {en}")
     }
 }
 
@@ -1427,9 +1682,14 @@ enum MaterialKind {
     PlayerExp = 3,
     Hero = 4,
     Skin = 5,
+    PlayerCloth = 7,
+    PlayerClothExp = 8,
     Equipment = 9,
     PowerItem = 10,
+    Building = 11,
     BlockPackage = 13,
+    SpecialBlock = 14,
+    Antique = 18,
     InsightItem = 24,
 }
 
@@ -1445,9 +1705,14 @@ impl MaterialKind {
             "exp" | "playerexp" => Some(Self::PlayerExp),
             "hero" | "heroes" => Some(Self::Hero),
             "skin" | "skins" => Some(Self::Skin),
+            "cloth" | "playercloth" => Some(Self::PlayerCloth),
+            "clothexp" | "playerclothexp" => Some(Self::PlayerClothExp),
             "equip" | "equipment" | "psychube" | "psychubes" => Some(Self::Equipment),
             "power" | "poweritem" => Some(Self::PowerItem),
+            "building" | "roombuilding" => Some(Self::Building),
             "blockpackage" | "package" => Some(Self::BlockPackage),
+            "specialblock" => Some(Self::SpecialBlock),
+            "antique" | "antiques" => Some(Self::Antique),
             "insight" | "insightitem" => Some(Self::InsightItem),
             _ => None,
         }
@@ -1460,9 +1725,14 @@ impl MaterialKind {
             raw if raw == Self::PlayerExp as i32 => Some(Self::PlayerExp),
             raw if raw == Self::Hero as i32 => Some(Self::Hero),
             raw if raw == Self::Skin as i32 => Some(Self::Skin),
+            raw if raw == Self::PlayerCloth as i32 => Some(Self::PlayerCloth),
+            raw if raw == Self::PlayerClothExp as i32 => Some(Self::PlayerClothExp),
             raw if raw == Self::Equipment as i32 => Some(Self::Equipment),
             raw if raw == Self::PowerItem as i32 => Some(Self::PowerItem),
+            raw if raw == Self::Building as i32 => Some(Self::Building),
             raw if raw == Self::BlockPackage as i32 => Some(Self::BlockPackage),
+            raw if raw == Self::SpecialBlock as i32 => Some(Self::SpecialBlock),
+            raw if raw == Self::Antique as i32 => Some(Self::Antique),
             raw if raw == Self::InsightItem as i32 => Some(Self::InsightItem),
             _ => None,
         }
@@ -1479,9 +1749,14 @@ impl MaterialKind {
             Self::PlayerExp => "playerExp",
             Self::Hero => "hero",
             Self::Skin => "heroSkin",
+            Self::PlayerCloth => "playerCloth",
+            Self::PlayerClothExp => "playerClothExp",
             Self::Equipment => "equipment",
             Self::PowerItem => "powerItem",
+            Self::Building => "building",
             Self::BlockPackage => "blockPackage",
+            Self::SpecialBlock => "specialBlock",
+            Self::Antique => "antique",
             Self::InsightItem => "insightItem",
         }
     }
@@ -1504,6 +1779,150 @@ mod tests {
     use crate::net::app::AppState;
     use database::models::game::heros::UserHeroModel;
     use std::collections::HashSet;
+
+    #[test]
+    fn collectible_catalog_lists_player_clothes_buildings_special_blocks_and_antiques() {
+        config::init(super::collectible_table_directory().to_str().unwrap()).unwrap();
+        let tables = config::configs::get();
+        let types = super::catalog_types();
+        for (number, alias, sample) in [
+            (7, "cloth", 7),
+            (8, "clothExp", 6),
+            (11, "building", 13901),
+            (14, "specialBlock", 91003),
+            (18, "antique", 3851001),
+        ] {
+            let kind = MaterialKind::from_raw(number).unwrap();
+            assert_eq!(MaterialKind::parse(alias), Some(kind));
+            assert!(types.iter().any(|entry| entry.r#type == number));
+            let entries = entries_for_kind(tables, kind, None);
+            let entry = entries.iter().find(|entry| entry.id == sample).unwrap();
+            assert_eq!(entry.r#type, number);
+            assert!(!entry.name.is_empty() && !entry.name.starts_with("language_"));
+            assert!(!entry.name_zh.is_empty());
+            if matches!(number, 7 | 8) {
+                // cloth_level also contains IDs 3, 4, 5 and 10.
+                assert!(!entries.iter().any(|row| row.id == 3));
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn collectible_grants_persist_push_actual_records_and_reject_invalid_requests() {
+        use crate::net::outbound::CommandPacket;
+        use database::db::game::{antiques, block_packages, buildings, cloths};
+        use sonettobuf::{
+            AntiqueUpdatePush, BuildingGainPush, ClothUpdatePush, CmdId, GainSpecialBlockPush,
+            MaterialChangePush, prost::Message,
+        };
+        use tokio::sync::mpsc;
+
+        fn receive<M: Message + Default>(
+            rx: &mut mpsc::Receiver<CommandPacket>,
+            expected: CmdId,
+        ) -> M {
+            let CommandPacket::Push { cmd_id, body, .. } = rx.try_recv().unwrap() else {
+                panic!("expected a push");
+            };
+            assert_eq!(cmd_id, expected);
+            M::decode(body.as_slice()).unwrap()
+        }
+
+        config::init(super::collectible_table_directory().to_str().unwrap()).unwrap();
+        let db = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        database::run_migrations(&db).await.unwrap();
+        sqlx::query(
+            "INSERT INTO users (id, username, created_at, updated_at)
+             VALUES (41, 'gm-collections', 0, 0)",
+        )
+        .execute(&db)
+        .await
+        .unwrap();
+        let state = Box::leak(Box::new(AppState::new(db, config::configs::get())));
+        let (sender, mut rx) = mpsc::channel(32);
+        state.register_session(41, sender);
+
+        for (command, kind, id, amount) in [
+            ("give cloth 7 1", 7, 7, 1),
+            ("material 8 7 37", 8, 7, 37),
+            ("give building 5001 2", 11, 5001, 2),
+            ("material 14 91002 1", 14, 91002, 1),
+            ("give antique 3851001 1", 18, 3851001, 1),
+        ] {
+            let response = super::run_command(state, 41, command).await.unwrap();
+            assert_eq!(response.retcode, 0);
+            let push: MaterialChangePush = receive(&mut rx, CmdId::MaterialChangePushCmd);
+            assert_eq!(push.data_list.len(), 1);
+            let change = &push.data_list[0];
+            assert_eq!(change.materil_type, Some(kind));
+            assert_eq!(change.materil_id, Some(id));
+            assert_eq!(change.quantity, Some(amount));
+            match kind {
+                7 | 8 => {
+                    let push: ClothUpdatePush = receive(&mut rx, CmdId::ClothUpdatePushCmd);
+                    let owned = cloths::get_all(state.db, 41).await.unwrap();
+                    assert_eq!(owned.len(), 1);
+                    assert_eq!(owned[0].cloth_id, Some(7));
+                    assert_eq!(owned[0].exp, Some(if kind == 7 { 0 } else { 37 }));
+                    assert_eq!(push.update_infos.unwrap().clothes, owned);
+                }
+                11 => {
+                    let push: BuildingGainPush = receive(&mut rx, CmdId::BuildingGainPushCmd);
+                    let owned = buildings::get_user_buildings(state.db, 41).await.unwrap();
+                    assert_eq!(owned.len(), 2);
+                    assert_eq!(push.building_infos.len(), 2);
+                    assert_ne!(owned[0].uid, owned[1].uid);
+                    for (building, info) in owned.iter().zip(push.building_infos) {
+                        assert_eq!(info.uid, Some(building.uid));
+                        assert_eq!(info.define_id, Some(5001));
+                    }
+                }
+                14 => {
+                    let push: GainSpecialBlockPush =
+                        receive(&mut rx, CmdId::GainSpecialBlockPushCmd);
+                    let owned = block_packages::get_special_blocks(state.db, 41)
+                        .await
+                        .unwrap();
+                    assert_eq!(owned.len(), 1);
+                    assert_eq!(owned[0].block_id, 91002);
+                    assert_eq!(push.special_blocks, vec![91002]);
+                }
+                18 => {
+                    let push: AntiqueUpdatePush = receive(&mut rx, CmdId::AntiqueUpdatePushCmd);
+                    let owned = antiques::get_user_antiques(state.db, 41).await.unwrap();
+                    assert_eq!(owned.len(), 1);
+                    assert_eq!(owned[0].antique_id, 3851001);
+                    assert_eq!(push.antiques[0].antique_id, Some(3851001));
+                }
+                _ => unreachable!(),
+            }
+        }
+        for command in [
+            "give cloth 3 1",
+            "give cloth 7 1",
+            "give clothExp 7 2147483647",
+            "give building 5001 1",
+            "give building 13901 2",
+            "give specialBlock 91002 1",
+            "give specialBlock 91003 2",
+            "give antique 3851001 1",
+            "give antique 7777777 1",
+        ] {
+            assert!(
+                super::run_command(state, 41, command).await.is_err(),
+                "{command}"
+            );
+        }
+        assert!(rx.try_recv().is_err());
+        let clothes = cloths::get_all(state.db, 41).await.unwrap();
+        let buildings = buildings::get_user_buildings(state.db, 41).await.unwrap();
+        assert_eq!(clothes[0].exp, Some(37));
+        assert_eq!(buildings.len(), 2);
+    }
 
     #[test]
     fn dungeon_catalog_lists_story_and_resource_episodes() {
@@ -1553,6 +1972,113 @@ mod tests {
                 .iter()
                 .any(|episode_id| *episode_id == 40106)
         );
+    }
+
+    #[test]
+    fn catalog_paginates_all_items_and_preserves_localized_search() {
+        let data_dir = format!("{}/../data/excel2json", env!("CARGO_MANIFEST_DIR"));
+        let _ = config::init(&data_dir);
+        let tables = config::configs::get();
+        let page = |kind, text: &str, offset| {
+            super::catalog_page(
+                entries_for_kind(tables, kind, None),
+                &super::MaterialQuery {
+                    q: Some(text.to_string()),
+                    limit: Some(200),
+                    offset: Some(offset),
+                    ..Default::default()
+                },
+            )
+        };
+        let expected: HashSet<_> = tables.item.iter().map(|row| row.id).collect();
+        let mut seen = HashSet::new();
+        while seen.len() < expected.len() {
+            let response = page(MaterialKind::Item, "", seen.len());
+            assert_eq!(response.total, expected.len());
+            assert_eq!(response.offset, seen.len());
+            assert!(!response.items.is_empty());
+            for item in response.items {
+                assert!(seen.insert(item.id));
+            }
+        }
+        assert_eq!(seen, expected);
+        assert!(page(MaterialKind::Item, "", usize::MAX).items.is_empty());
+        for (kind, id, zh, en) in [
+            (
+                MaterialKind::Item,
+                133156,
+                "赫多涅的造像",
+                "Artifice of Hedone",
+            ),
+            (
+                MaterialKind::Item,
+                133157,
+                "纳西索斯的造像",
+                "artifice OF narcissus",
+            ),
+            (MaterialKind::Item, 111102, "锐利尖针", " Sharp Needle "),
+            (MaterialKind::Currency, 3901, "一叶欢呼", "Confetti Strip"),
+            (MaterialKind::Hero, 3157, "纳西索斯", "Narcissus"),
+            (
+                MaterialKind::Equipment,
+                1576,
+                "拢于心潮间",
+                "Tides Held Within",
+            ),
+        ] {
+            let result = page(kind, &id.to_string(), 0);
+            let first = &result.items[0];
+            assert_eq!(first.id, id);
+            assert_eq!(first.name_zh, zh);
+            for term in [zh, en, first.language_key.as_str()] {
+                assert!(
+                    page(kind, term, 0).items.iter().any(|row| row.id == id),
+                    "missing {term} for {id}"
+                );
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn gm_grants_current_items_and_currencies_and_rejects_expired_items() {
+        let data_dir = format!("{}/../data/excel2json", env!("CARGO_MANIFEST_DIR"));
+        let _ = config::init(&data_dir);
+        let pool = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
+        database::run_migrations(&pool).await.unwrap();
+        sqlx::query(
+            "INSERT INTO users (id, username, created_at, updated_at)
+             VALUES (39, 'gm-materials', 0, 0)",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let items = super::UserItemModel::new(39, pool.clone());
+        let currencies = super::UserCurrencyModel::new(39, pool.clone());
+        let state = Box::leak(Box::new(AppState::new(pool, config::configs::get())));
+        for id in [
+            111102, 111103, 111104, 111009, 620104, 620105, 133156, 133157, 793901,
+        ] {
+            super::grant(state, 39, &["1", &id.to_string(), "3"])
+                .await
+                .unwrap();
+            assert_eq!(items.get_item(id).await.unwrap().unwrap().quantity, 3);
+        }
+        for id in 3901..=3905 {
+            super::grant(state, 39, &["2", &id.to_string(), "5"])
+                .await
+                .unwrap();
+            assert_eq!(
+                currencies.get_currency(id).await.unwrap().unwrap().quantity,
+                5
+            );
+        }
+        let expired = entries_for_kind(state.tables, MaterialKind::Item, None)
+            .into_iter()
+            .find(|item| item.expired)
+            .unwrap();
+        let args = ["1", &expired.id.to_string(), "1"];
+        assert!(super::grant(state, 39, &args).await.is_err());
+        assert!(items.get_item(expired.id as u32).await.unwrap().is_none());
     }
 
     #[test]

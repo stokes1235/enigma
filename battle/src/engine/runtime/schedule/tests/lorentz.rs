@@ -55,6 +55,169 @@ fn battle() -> Fight {
     }
 }
 
+fn standalone_glow_team(
+    hero: i32,
+    portrait: i32,
+) -> (BattleManagers, TargetPool, SkillEffectCatalog) {
+    let game = crate::test_support::game_data();
+    let stone = hero * 100 + 1;
+    let fight = Fight {
+        version: Some(7),
+        attacker: Some(FightTeam {
+            entitys: vec![FightEntityInfo {
+                ex_skill_level: Some(portrait),
+                destiny_stone: Some(stone),
+                destiny_rank: Some(4),
+                passive_skill: Passive::ranked(game, hero, 4, portrait, None, Some((stone, 4)))
+                    .into_iter()
+                    .map(|passive| passive.skill_id)
+                    .collect(),
+                ..combatant(10, hero, 1, 1)
+            }],
+            ..Default::default()
+        }),
+        defender: Some(FightTeam {
+            entitys: vec![combatant(-1, 1001, 2, 1)],
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let pool = TargetPool::from_fight(&fight);
+    let mut catalog = SkillEffectCatalog::from_fight(game, &fight);
+    catalog.extend_roots(game, [], [4150001, 31340001]);
+    let mut managers = BattleManagers::seeded(&fight);
+    run_start(
+        managers.catalog(),
+        &mut managers,
+        &pool,
+        &catalog,
+        &mut RoundDeterminism::with_seed(42),
+        TargetContext {
+            current_round: 1,
+            ..Default::default()
+        },
+        CardSetup {
+            hand: vec![],
+            draw_pile: vec![],
+            deck_num: 0,
+        },
+        0,
+    )
+    .unwrap();
+    assert_eq!(
+        managers
+            .gauge
+            .get(lingering_glow::key(1))
+            .and_then(|g| g.max),
+        Some(750)
+    );
+    (managers, pool, catalog)
+}
+
+#[test]
+fn standalone_glow_spathodea_doubles_only_burn() {
+    let (mut managers, pool, catalog) = standalone_glow_team(3073, 0);
+    let key = lingering_glow::key(1);
+    assert!(managers.buff.has_buff_id(10, 30730201));
+    for (buff_id, expected) in [(4150001, 20_000), (31340001, 10_000)] {
+        let before = managers.gauge.raw_value(key).unwrap();
+        drain::run(
+            &mut managers,
+            &pool,
+            &catalog,
+            &mut RoundDeterminism::with_seed(42),
+            TargetContext::default(),
+            [RuleOp::Command(BattleCommand::Buff(BuffCommand::Grant(
+                BuffGrant {
+                    origin: CommandOrigin {
+                        domain: RuleDomain::Behavior,
+                        key: DefinitionKey::new(1, "AddBuff"),
+                    },
+                    source_uid: 10,
+                    target_uid: -1,
+                    buff_id,
+                    amount: Some(2),
+                    occurrences: 1,
+                    child_uid_reservations: 0,
+                },
+            )))],
+        )
+        .unwrap();
+        assert_eq!(
+            managers.gauge.raw_value(key),
+            Some(before + expected),
+            "buff {buff_id}"
+        );
+    }
+}
+
+#[test]
+fn standalone_glow_isolde_stores_and_refunds_the_selected_portrait_rate() {
+    use crate::engine::manager::gauge::{GaugeCommand, GaugeOperation};
+    for (portrait, buff_id, rate, intermezzo) in
+        [(0, 30810301, 50, 30810341), (3, 30810403, 100, 30810401)]
+    {
+        let (mut managers, pool, catalog) = standalone_glow_team(3081, portrait);
+        let key = lingering_glow::key(1);
+        let mut rng = RoundDeterminism::with_seed(42);
+        managers
+            .execute_gauge(GaugeCommand::new(
+                CommandOrigin {
+                    domain: RuleDomain::Behavior,
+                    key: DefinitionKey::new(60254, "AddHeatScaleFromBuff"),
+                },
+                key,
+                GaugeOperation::ChangeValue { delta: 100 },
+            ))
+            .unwrap();
+        let before = managers.gauge.raw_value(key).unwrap();
+        let stored = |state: &BattleManagers| {
+            state
+                .buff
+                .active_for(10)
+                .filter(|buff| buff.buff_id == Some(buff_id))
+                .flat_map(|buff| &buff.act_info)
+                .find(|info| info.act_id == Some(1062))
+                .and_then(|info| info.param.first().copied())
+        };
+        let initial = stored(&managers).unwrap_or_default();
+        run_round_start_split(
+            &mut managers,
+            &pool,
+            &catalog,
+            &mut rng,
+            TargetContext {
+                current_round: 2,
+                ..Default::default()
+            },
+            0,
+        )
+        .unwrap();
+        let remaining = managers.gauge.raw_value(key).unwrap();
+        assert_eq!(remaining, before / 2);
+        let refund = initial + (before - remaining) * rate / 1000;
+        assert_eq!(stored(&managers), Some(refund), "portrait {portrait}");
+        let mut skill = SkillInvocation::from(SkillRequest {
+            source_uid: 10,
+            skill_id: intermezzo,
+        });
+        skill.mode = SkillExecutionMode::Active;
+        skill.target = SkillTarget::Explicit(-1);
+        drain::run_action(
+            &mut managers,
+            &pool,
+            &catalog,
+            &mut rng,
+            TargetContext::default(),
+            [],
+            skill,
+        )
+        .unwrap();
+        assert_eq!(stored(&managers), Some(0));
+        assert!(managers.gauge.raw_value(key).unwrap() >= remaining + refund);
+    }
+}
+
 #[test]
 fn lorentz_without_beryl_enables_glow_gains_from_burn_and_grants_nonzero_round_buffs() {
     let fight = battle();

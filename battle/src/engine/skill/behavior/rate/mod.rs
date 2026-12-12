@@ -3,6 +3,7 @@ use crate::engine::{
     manager::{
         BattleManagers,
         conduit::ConduitCommand,
+        eureka::{EUREKA_RESOURCE_ID, EurekaChange, EurekaCommand},
         ex_point::{ExPointChange, ExPointCommand, LowestExPointChange},
     },
     runtime::determinism::RoundDeterminism,
@@ -191,9 +192,52 @@ impl BehaviorHandler for Handler {
             }
             return Some(Vec::new());
         }
-        if behavior.spec.kind == BehaviorKind::SkillRateUp2 {
+        if behavior.spec.kind == BehaviorKind::ConsumePowerSkillRateUp {
+            let [cost, rate] = behavior.args.as_slice() else {
+                return None;
+            };
+            let uid = context.source_uid;
+            if context.managers.eureka.get(uid, EUREKA_RESOURCE_ID).current < *cost {
+                return Some(Vec::new());
+            }
+            context.modifiers.rates.push(SkillRateModifier::fixed(
+                0,
+                behavior.spec.key.opcode,
+                *rate,
+                true,
+            ));
+            context.modifiers.excess_crit_conversion_rate = context
+                .modifiers
+                .excess_crit_conversion_rate
+                .saturating_add(1000);
+            return Some(vec![RuleOp::Command(BattleCommand::Eureka(
+                EurekaCommand::Change(EurekaChange {
+                    origin: super::command_origin(behavior)?,
+                    source_uid: uid,
+                    target_uid: uid,
+                    power_id: EUREKA_RESOURCE_ID,
+                    delta: -*cost,
+                    effect_type: sonettobuf::effect_type_enum::EffectType::Powerchange as i32,
+                }),
+            ))]);
+        }
+        if matches!(
+            behavior.spec.kind,
+            BehaviorKind::SkillRateUp2 | BehaviorKind::SkillRateUpBuffType
+        ) {
             let target_uid = context.target.runtime_target_uid;
-            let delta = status_skill_rate(&context.managers.buff, target_uid, behavior);
+            let delta = if behavior.spec.kind == BehaviorKind::SkillRateUpBuffType {
+                let [rate, limit, statuses @ ..] = behavior.args.as_slice() else {
+                    return None;
+                };
+                let count = context
+                    .managers
+                    .buff
+                    .visible_buff_status_type_count(target_uid, statuses);
+                count.min(*limit).saturating_mul(*rate)
+            } else {
+                status_skill_rate(&context.managers.buff, target_uid, behavior)
+            };
             if context.active_skill_id != 0 && target_uid != 0 && delta != 0 {
                 context.modifiers.rates.push(SkillRateModifier::fixed(
                     target_uid,
@@ -853,6 +897,63 @@ fn team_injury_count_key(
         })
 }
 
+/// A one-use 522 buff gated only by SkillExtraType modifies this action.
+/// Materializing it after the hit would miss the first packet of genesis
+/// damage and leave it available for an unrelated spell.
+pub(crate) fn extra_action_genesis_bonus(source_uid: i64, runtime: RateRuntime<'_>) -> i32 {
+    let RateRuntime {
+        managers,
+        pool,
+        context,
+        effects,
+    } = runtime;
+    if context.extra_skill_kind == 0 {
+        return 0;
+    }
+    let Some(owner) = pool.entity(source_uid) else {
+        return 0;
+    };
+    managers
+        .entity
+        .passive_override(source_uid)
+        .unwrap_or(&owner.passive_skills)
+        .iter()
+        .filter_map(|id| effects.get(*id))
+        .flat_map(|effect| &effect.slots)
+        .filter_map(|slot| {
+            let [condition] = slot.conditions.as_slice() else {
+                return None;
+            };
+            let [buff_id] = slot.behavior.args.as_slice() else {
+                return None;
+            };
+            if condition.opcode != 403201
+                || slot.behavior.spec.kind != BehaviorKind::AddBuff
+                || slot.target.code != crate::engine::skill::target::request::SOURCE_TARGET_CODE
+                || !managers.catalog().buff_has_effect_count(*buff_id)
+                || conditions_fire_count(
+                    &slot.conditions,
+                    source_uid,
+                    &[source_uid],
+                    Some(managers),
+                    pool,
+                    context,
+                ) == 0
+            {
+                return None;
+            }
+            managers
+                .buff
+                .definition_features(*buff_id)
+                .into_iter()
+                .find_map(|feature| match feature.values.as_slice() {
+                    [522, rate] => Some(*rate),
+                    _ => None,
+                })
+        })
+        .sum()
+}
+
 pub fn emit_passive_attack_attributes(
     modifiers: &mut crate::engine::skill::action::SkillModifiers,
     source_uid: i64,
@@ -1193,6 +1294,21 @@ pub(super) fn supports_self_buff_type_rate(behavior: &ParsedBehavior) -> bool {
 
 pub(super) fn supports_target_count_rate(behavior: &ParsedBehavior) -> bool {
     matches!(behavior.args.as_slice(), [rate] if *rate > 0)
+}
+
+pub(super) fn supports_fixed_crystal_rate(behavior: &ParsedBehavior) -> bool {
+    matches!(behavior.args.as_slice(), [all, focus, kind]
+        if *all >= 0 && *focus >= 0
+            && crate::engine::manager::emanation::EmanationKind::from_id(*kind).is_some())
+}
+
+pub(super) fn supports_power_rate(behavior: &ParsedBehavior) -> bool {
+    matches!(behavior.args.as_slice(), [cost, rate] if *cost > 0 && *rate > 0)
+}
+
+pub(super) fn supports_distinct_status_rate(behavior: &ParsedBehavior) -> bool {
+    matches!(behavior.args.as_slice(), [rate, limit, statuses @ ..]
+        if *rate > 0 && *limit > 0 && !statuses.is_empty() && statuses.iter().all(|id| *id > 0))
 }
 
 pub(super) fn supports_status_skill_rate(behavior: &ParsedBehavior) -> bool {

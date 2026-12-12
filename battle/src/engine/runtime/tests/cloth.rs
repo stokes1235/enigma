@@ -774,6 +774,106 @@ fn rhiannon_extra_round_casts_the_configured_facet_skill_and_deals_damage() {
 }
 
 #[test]
+fn anjo_nala_contract_grants_and_revokes_both_hp_and_attack_shares() {
+    use crate::engine::{
+        entity::attr::AttrId,
+        manager::{
+            buff::{BuffCommand, BuffRemove, BuffRemoveSelector},
+            contract::ContractCommand,
+        },
+        skill::{
+            rule::{
+                CommandOrigin, DefinitionKey, RuleDomain,
+                output::{BattleCommand, RuleOp},
+            },
+            target::{TargetContext, TargetPool},
+        },
+    };
+    crate::test_support::init_config();
+    for (portrait, buff_id, percent) in [(0, 31000171, 4), (4, 31000172, 8)] {
+        let entity = |uid, hp, attack, career| {
+            let attr = sonettobuf::HeroAttribute {
+                hp: Some(hp),
+                attack: Some(attack),
+                ..Default::default()
+            };
+            FightEntityInfo {
+                uid: Some(uid),
+                team_type: Some(1),
+                career: Some(career),
+                ex_skill_level: Some(portrait),
+                attr: Some(attr),
+                base_attr: Some(attr),
+                current_hp: Some(hp),
+                ..Default::default()
+            }
+        };
+        let fight = Fight {
+            version: Some(7),
+            attacker: Some(FightTeam {
+                entitys: vec![entity(10, 10_000, 1_000, 4), entity(20, 5_000, 2_000, 5)],
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let pool = TargetPool::from_fight(&fight);
+        let mut runtime = runtime(fight);
+        let origin = CommandOrigin {
+            domain: RuleDomain::Behavior,
+            key: DefinitionKey::new(60092, "NotifyHeroContract"),
+        };
+        runtime
+            .managers
+            .contract
+            .execute(ContractCommand::Offer {
+                origin,
+                owner_uid: 10,
+                candidates: vec![20],
+            })
+            .unwrap();
+        runtime
+            .use_cloth_skill(UseClothSkillRequest {
+                skill_id: Some(0),
+                from_id: Some(10),
+                to_id: Some(20),
+                r#type: Some(ClothSkillType::Contract as i32),
+            })
+            .unwrap();
+        let managers = &mut runtime.managers;
+        assert!(managers.buff.has_active_buff_id(20, buff_id));
+        assert_eq!(
+            managers.origin_attribute(10, AttrId::Attack),
+            1_000 + 20 * percent
+        );
+        assert_eq!(
+            managers.origin_attribute(20, AttrId::Attack),
+            2_000 + 10 * percent
+        );
+        assert_eq!(managers.hp.max(10), 10_000 + 50 * percent);
+        assert_eq!(managers.hp.max(20), 5_000 + 100 * percent);
+        crate::engine::runtime::drain::run(
+            managers,
+            &pool,
+            &runtime.catalog,
+            &mut runtime.determinism,
+            TargetContext::default(),
+            [RuleOp::Command(BattleCommand::Buff(BuffCommand::Remove(
+                BuffRemove {
+                    origin,
+                    target_uid: 20,
+                    selector: BuffRemoveSelector::ExactId(buff_id),
+                },
+            )))],
+        )
+        .unwrap();
+        assert_eq!(managers.hp.max(10), 10_000);
+        assert_eq!(managers.hp.max(20), 5_000);
+        assert_eq!(managers.origin_attribute(10, AttrId::Attack), 1_000);
+        assert_eq!(managers.origin_attribute(20, AttrId::Attack), 2_000);
+    }
+}
+
+#[test]
 fn contract_selection_uses_the_offered_uid_and_fight_const_buff_pair() {
     crate::test_support::init_config();
     let fight = Fight {

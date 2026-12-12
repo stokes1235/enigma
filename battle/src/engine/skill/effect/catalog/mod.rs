@@ -23,7 +23,7 @@ pub struct SkillEffectCatalog {
     >,
     aliases: HashMap<i32, i32>,
     effect_tags: HashMap<i32, i32>,
-    logic_targets: HashMap<i32, i32>,
+    logic_targets: HashMap<i32, TargetRequest>,
     damage_rates: HashMap<i32, i32>,
     skill_types: HashMap<i32, i32>,
     skill_effect_types: HashMap<i32, i32>,
@@ -35,6 +35,7 @@ pub struct SkillEffectCatalog {
     reachable_buffs: HashSet<i32>,
     assassination_stack_grants: std::collections::BTreeMap<(i32, i32), Vec<(i32, DefinitionKey)>>,
     issues: HashMap<i32, Vec<RuleIssue>>,
+    inactive_buff_conversions: Vec<ParsedBehavior>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -108,7 +109,13 @@ impl SkillEffectCatalog {
     }
 
     pub fn insert_logic_target(&mut self, effect_id: i32, logic_target: i32) {
-        self.logic_targets.insert(effect_id, logic_target);
+        self.logic_targets.insert(
+            effect_id,
+            TargetRequest {
+                code: logic_target,
+                raw: Vec::new(),
+            },
+        );
     }
 
     pub fn insert_damage_rate(&mut self, effect_id: i32, damage_rate: i32) {
@@ -334,7 +341,15 @@ impl SkillEffectCatalog {
         let effect_id = self.aliases.get(&skill_id).copied().unwrap_or(skill_id);
         self.logic_targets
             .get(&effect_id)
-            .copied()
+            .map(|target| target.code)
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn logic_target_request(&self, skill_id: i32) -> TargetRequest {
+        let effect_id = self.aliases.get(&skill_id).copied().unwrap_or(skill_id);
+        self.logic_targets
+            .get(&effect_id)
+            .cloned()
             .unwrap_or_default()
     }
 
@@ -527,6 +542,15 @@ impl SkillEffectCatalog {
             }
         }
         Ok(lanes)
+    }
+
+    /// Original conversion slots omitted because their source no longer exists
+    /// in this data package. Keep their IDs and arguments available to audits.
+    pub fn inactive_buff_conversions(&self, skill_id: i32) -> impl Iterator<Item = &ParsedBehavior> {
+        let effect_id = self.aliases.get(&skill_id).copied().unwrap_or(skill_id);
+        self.inactive_buff_conversions
+            .iter()
+            .filter(move |behavior| behavior.effect_id == effect_id)
     }
 
     pub fn issues(&self, skill_id: i32) -> &[RuleIssue] {

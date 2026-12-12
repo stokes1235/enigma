@@ -176,6 +176,32 @@ pub fn configured_conduit_skill_ids_for_rank(
     .map_err(|error| format!("{error:?}"))
 }
 
+/// Resolve the same portrait, insight and facet choices used by an owned fighter.
+/// Device skills, gear variants and optional talents have their own scan roots.
+pub fn configured_hero_skills(
+    game: &config::GameDB,
+    hero: &entity::HeroBuildInput,
+    psychube: Option<(i32, i32)>,
+) -> (
+    Vec<i32>,
+    Vec<i32>,
+    i32,
+    Vec<crate::engine::entity::passive::PassiveSkill>,
+) {
+    use crate::engine::entity::{destiny::Destiny, passive::Passive, skill::Skill};
+    let destiny = Destiny::exchanges(game, hero.destiny_stone, hero.destiny_rank);
+    let (first, second, ultimate) = Skill::loadout(game, hero, destiny.as_ref());
+    let passives = Passive::ranked(
+        game,
+        hero.hero_id,
+        hero.rank,
+        hero.ex_skill_level,
+        psychube,
+        Some((hero.destiny_stone, hero.destiny_rank)),
+    );
+    (first, second, ultimate, passives)
+}
+
 pub fn configured_trial_skill_ids(trial_id: i32) -> Result<Vec<i32>, String> {
     let (entity, _) = crate::engine::entity::builder::EntityBuilder::configured_trial(
         crate::catalog::BattleCatalog::global(),

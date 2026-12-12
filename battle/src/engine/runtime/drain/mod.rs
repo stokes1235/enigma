@@ -26,7 +26,7 @@ use crate::engine::{
             output::{BattleCommand, RuleOp},
         },
         subscriber::SubscriberError,
-        target::{TargetContext, TargetPool, TargetRequest, TargetResolver, targets_enemy},
+        target::{TargetContext, TargetPool, TargetResolver, targets_enemy},
     },
 };
 

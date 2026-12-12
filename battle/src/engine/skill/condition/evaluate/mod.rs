@@ -162,6 +162,19 @@ fn highest_target_buff_count(managers: &BattleManagers, targets: &[i64], buff_id
         .unwrap_or_default()
 }
 
+fn team_bullet_types(managers: &BattleManagers, pool: &TargetPool, source_uid: i64) -> i32 {
+    let allies = pool
+        .main_allies(source_uid)
+        .iter()
+        .filter(|ally| managers.hp.current(ally.uid) > 0)
+        .map(|ally| ally.uid)
+        .collect::<Vec<_>>();
+    managers.buff.buff_act_type_count(
+        &allies,
+        crate::engine::skill::buff_act::registry::BuffActKind::Bullet,
+    )
+}
+
 fn condition_repeat_count(
     condition: &ParsedCondition,
     source_uid: i64,
@@ -200,6 +213,30 @@ fn condition_repeat_count(
                     .unwrap_or(1)
             })
             .max(),
+        ParsedConditionKind::FallenAlliesOnEntry => {
+            let managers = managers?;
+            let team = managers.entity.team_type(source_uid)?;
+            let fallen = managers.entity.defeated_combatant_count(team, &managers.hp) as i32;
+            Some((fallen - managers.buff.buff_id_amount(source_uid, 30151)).max(0))
+        }
+        ParsedConditionKind::PerAllyPosition { ahead } => {
+            let position = pool.entity(source_uid)?.position;
+            Some(
+                pool.main_allies(source_uid)
+                    .iter()
+                    .filter(|ally| {
+                        ally.position > 0
+                            && ally.uid != source_uid
+                            && (if *ahead {
+                                ally.position < position
+                            } else {
+                                ally.position > position
+                            })
+                            && managers.is_some_and(|m| m.hp.current(ally.uid) > 0)
+                    })
+                    .count() as i32,
+            )
+        }
         ParsedConditionKind::PerTargetCareerCount { careers, threshold } => Some(
             per_target_career_count(source_uid, careers, *threshold, pool),
         ),
@@ -266,6 +303,9 @@ fn condition_repeat_count(
             crate::engine::skill::buff_act::red_or_blue_count::points_twice(
                 managers, source_uid, *selector,
             ) / (2 * (*divisor).max(1))
+        }),
+        ParsedConditionKind::PerTeamBullet { divisor, max_count } => managers.map(|managers| {
+            (team_bullet_types(managers, pool, source_uid) / *divisor).clamp(0, *max_count)
         }),
         ParsedConditionKind::PerBullet { divisor, max_count } => managers.map(|managers| {
             (managers.buff.buff_act_type_count(
@@ -419,12 +459,25 @@ fn condition_repeat_count(
                 })
                 .unwrap_or_default(),
         ),
-        ParsedConditionKind::AccBuffTypeAddedCount { .. } => Some(
+        ParsedConditionKind::AccBuffTypeAddedCount { .. }
+        | ParsedConditionKind::AccEnemyBuffTypeAddedCount { .. } => Some(
             managers
-                .map(|managers| super::buff::added_type_count_repeats(condition, managers, context))
+                .map(|managers| {
+                    super::buff::added_type_count_repeats(condition, source_uid, managers, context)
+                })
                 .unwrap_or_default(),
         ),
         ParsedConditionKind::BurnOverflow => Some(context.buff_overflow_amount),
+        ParsedConditionKind::PerMove { direction, cap } => Some(
+            super::movement::distance(*direction, context.moved_positions)
+                .unwrap_or_default()
+                .min(*cap),
+        ),
+        ParsedConditionKind::CardEffectTagCount(group) => Some(
+            managers
+                .map(|m| group.count(source_uid, m, false))
+                .unwrap_or_default(),
+        ),
         _ => None,
     }
 }
@@ -472,6 +525,7 @@ fn condition_kind_matches(
     context: TargetContext,
 ) -> bool {
     match kind {
+        ParsedConditionKind::InRouge2 => managers.is_some_and(|managers| managers.in_rouge2),
         ParsedConditionKind::Any(groups) => groups.iter().any(|group| {
             conditions_match(
                 group,
@@ -507,6 +561,25 @@ fn condition_kind_matches(
                 && (context.current_round - *start_round) % *period == 0
         }
         ParsedConditionKind::ActionOrder(order) => context.action_order == *order,
+        ParsedConditionKind::FormationPosition(index) => managers.is_some_and(|managers| {
+            condition_targets
+                .iter()
+                .any(|&uid| managers.entity.combat_position(uid) == Some(*index))
+        }),
+        ParsedConditionKind::Moved {
+            direction,
+            distance,
+            at_least,
+        } => super::movement::distance(*direction, context.moved_positions).is_some_and(|actual| {
+            if *at_least {
+                actual >= *distance
+            } else {
+                actual == *distance
+            }
+        }),
+        ParsedConditionKind::PerMove { direction, .. } => {
+            super::movement::distance(*direction, context.moved_positions).is_some()
+        }
         ParsedConditionKind::ActionOrderRange { start, count } => {
             *count > 0
                 && context.action_order >= *start
@@ -661,6 +734,14 @@ fn condition_kind_matches(
                         >= *threshold
                 })
         }),
+        ParsedConditionKind::BuffGroupAtLeast {
+            group_id,
+            threshold,
+        } => managers.is_some_and(|managers| {
+            condition_targets
+                .iter()
+                .any(|uid| managers.buff.buff_group_amount(*uid, *group_id) >= *threshold)
+        }),
         ParsedConditionKind::BuffGroup(group_ids) => managers.is_some_and(|managers| {
             condition_targets
                 .iter()
@@ -671,6 +752,8 @@ fn condition_kind_matches(
                 .iter()
                 .any(|uid| managers.buff.buff_group_amount(*uid, *group_id) > 0)
         }),
+        ParsedConditionKind::PerTeamBullet { divisor, .. } => managers
+            .is_some_and(|managers| team_bullet_types(managers, pool, source_uid) >= *divisor),
         ParsedConditionKind::PerBullet { divisor, .. } => managers.is_some_and(|managers| {
             managers.buff.buff_act_type_count(
                 condition_targets,
@@ -824,7 +907,11 @@ fn condition_kind_matches(
         ParsedConditionKind::BuffRemoved(buff_ids) => {
             context.removed_buff_target_uid != 0
                 && condition_targets.contains(&context.removed_buff_target_uid)
-                && buff_ids.contains(&context.removed_buff_id)
+                && (buff_ids.contains(&context.removed_buff_id)
+                    || managers.is_some_and(|managers| {
+                        let type_id = managers.catalog().buff_type_id(context.removed_buff_id);
+                        type_id > 0 && buff_ids.contains(&type_id)
+                    }))
         }
         ParsedConditionKind::BuffExpired(buff_ids) => {
             context.removed_buff_duration_expired
@@ -834,8 +921,55 @@ fn condition_kind_matches(
         ParsedConditionKind::AccBuffAddedCount { .. } => managers.is_some_and(|managers| {
             super::buff::added_count_repeats(condition, source_uid, managers, context) > 0
         }),
-        ParsedConditionKind::AccBuffTypeAddedCount { .. } => managers.is_some_and(|managers| {
-            super::buff::added_type_count_repeats(condition, managers, context) > 0
+        ParsedConditionKind::AccBuffTypeAddedCount { .. }
+        | ParsedConditionKind::AccEnemyBuffTypeAddedCount { .. } => {
+            managers.is_some_and(|managers| {
+                super::buff::added_type_count_repeats(condition, source_uid, managers, context) > 0
+            })
+        }
+        ParsedConditionKind::FallenAlliesOnEntry => {
+            (context.runtime_target_uid == 0 || context.runtime_target_uid == source_uid)
+                && managers.is_some_and(|m| m.hp.current(source_uid) > 0)
+        }
+        ParsedConditionKind::PerAllyPosition { .. } => pool.entity(source_uid).is_some(),
+        ParsedConditionKind::EnemyStatusDispelled(statuses) => {
+            context.removed_buff_target_uid != 0
+                && pool.source_is_attacker(context.removed_buff_target_uid)
+                    != pool.source_is_attacker(source_uid)
+                && statuses.contains(&context.dispelled_status_id)
+        }
+        ParsedConditionKind::CounterpartGender(gender) => {
+            let Some(managers) = managers else {
+                return false;
+            };
+            let game = managers.catalog().game_data();
+            let matches = |uid: i64| {
+                let Some(entity) = pool.entity(uid) else {
+                    return false;
+                };
+                let id = entity.model_id;
+                game.character.get(id).map(|row| row.gender).or_else(|| {
+                    game.monster
+                        .get(id)
+                        .and_then(|monster| game.monster_skill_template.get(monster.skill_template))
+                        .map(|template| template.gender)
+                }) == Some(*gender)
+            };
+            if condition.opcode == 9209 {
+                matches(context.hit_source_uid)
+            } else {
+                condition_targets.iter().copied().any(matches)
+            }
+        }
+        ParsedConditionKind::RelativeHealth { higher } => managers.is_some_and(|m| {
+            let max = m.hp.max(source_uid);
+            max > 0
+                && condition_targets.iter().any(|uid| {
+                    let other = m.hp.max(*uid);
+                    let lhs = i64::from(m.hp.current(source_uid)) * i64::from(other);
+                    let rhs = i64::from(m.hp.current(*uid)) * i64::from(max);
+                    other > 0 && if *higher { lhs > rhs } else { lhs < rhs }
+                })
         }),
         ParsedConditionKind::HpPermille { compare, threshold } => {
             let Some(managers) = managers else {
@@ -902,6 +1036,18 @@ fn condition_kind_matches(
         ParsedConditionKind::CardAnchor(order) => managers.is_some_and(|managers| {
             card_anchor_matches(source_uid, context.active_card_index, *order, managers)
         }),
+        ParsedConditionKind::MaxCardEffectTag(group) => {
+            managers.is_some_and(|m| group.count(source_uid, m, true) > 0)
+        }
+        ParsedConditionKind::CardEffectTagCount(group) => {
+            managers.is_some_and(|m| group.count(source_uid, m, false) > 0)
+        }
+        ParsedConditionKind::RiderAction(buff_type) => managers.is_some_and(|m| {
+            context.active_skill_source_uid != 0
+                && m.buff
+                    .buff_type_amount(context.active_skill_source_uid, *buff_type)
+                    > 0
+        }),
         ParsedConditionKind::HandSkillPresence(skill_ids) => managers.is_some_and(|managers| {
             managers.card.hand().iter().any(|card| {
                 card.skill_id
@@ -930,6 +1076,11 @@ fn condition_kind_matches(
                 .iter()
                 .any(|uid| compare_value(managers.ex_point.get(*uid), *compare, *threshold))
         }
+        ParsedConditionKind::RoundMoxieGainedAtLeast(threshold) => managers.is_some_and(|managers| {
+            condition_targets.iter().any(|uid| {
+                managers.ex_point.moxie_gained_this_round(*uid) >= *threshold
+            })
+        }),
         ParsedConditionKind::ExPointFull => managers.is_some_and(|managers| {
             condition_targets
                 .iter()
@@ -1047,7 +1198,8 @@ fn condition_kind_matches(
                 .iter()
                 .any(|uid| managers.conduit.selected_group(*uid) == Some(*group))
         }),
-        ParsedConditionKind::PowerIncrChange { .. }
+        ParsedConditionKind::ProcessStressOnce(_)
+        | ParsedConditionKind::PowerIncrChange { .. }
         | ParsedConditionKind::PerConduitCurrentCost { .. }
         | ParsedConditionKind::CurrentEntityPowerDecrease
         | ParsedConditionKind::PowerUseAddBuff { .. } => false,
@@ -1190,6 +1342,16 @@ fn condition_kind_matches(
             *compare,
             *threshold,
         ),
+        ParsedConditionKind::TeamDamageTypeAtLeast {
+            damage_type,
+            threshold,
+        } => {
+            pool.main_allies(source_uid)
+                .iter()
+                .filter(|ally| ally.damage_type == *damage_type)
+                .count()
+                >= *threshold as usize
+        }
         ParsedConditionKind::OtherAllyDamageTypeCount {
             damage_type,
             max_count,
@@ -1215,6 +1377,24 @@ fn condition_kind_matches(
                 && context.extra_skill_kind == 0
                 && active_skill_has_real_source(pool, context)
                 && (*slot == 0 || context.active_skill_slot == *slot)
+        }
+        ParsedConditionKind::ActiveAllyAttackAgainstGroup(group) => {
+            let target = if context.causing_skill_target_uid != 0 {
+                context.causing_skill_target_uid
+            } else {
+                context.runtime_target_uid
+            };
+            context.active_skill_is_attack
+                && condition_kind_matches(
+                    condition,
+                    &ParsedConditionKind::ActiveAllyUseSkill { slot: 0 },
+                    source_uid,
+                    condition_targets,
+                    managers,
+                    pool,
+                    context,
+                )
+                && managers.is_some_and(|m| m.buff.buff_group_amount(target, *group) > 0)
         }
         ParsedConditionKind::ActiveAllyUseSkill { slot } => {
             context.direct_skill_body
@@ -1313,9 +1493,17 @@ fn condition_kind_matches(
             .entity(source_uid)
             .is_some_and(|source| source.damage_type == *damage_type),
         ParsedConditionKind::AttackerDamageType(damage_type) => pool
-            .entity(context.hit_source_uid)
+            .entity(if condition.opcode == 21201 {
+                source_uid
+            } else {
+                context.hit_source_uid
+            })
             .is_some_and(|attacker| attacker.damage_type == *damage_type),
         ParsedConditionKind::AttackCrit => context.action_crit_count > 0,
+        ParsedConditionKind::AttackAllCrit => context.action_all_targets_crit,
+        ParsedConditionKind::SingleAttackCrit => {
+            context.damage_target_count_kind == 1 && context.action_crit_count > 0
+        }
         ParsedConditionKind::BeforeCrit => context.action_crit_count > 0,
         ParsedConditionKind::TargetGuardBroken => context.action_guard_break_count > 0,
         ParsedConditionKind::GuardBroken => {

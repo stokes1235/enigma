@@ -1,6 +1,86 @@
 use super::*;
 
 #[test]
+fn shamane_spends_complete_pairs_and_grants_each_ally_the_matching_reward() {
+    use crate::engine::runtime::determinism::{RoundDeterminism, SkillTargetChoice};
+    use crate::engine::skill::{
+        action::SkillModifiers,
+        target::{TargetContext, TargetPool},
+    };
+    let db = crate::test_support::game_data();
+    let catalog = crate::engine::skill::effect::SkillEffectCatalog::from_roots(db, [303072012], []);
+    let behavior = &catalog.get(303072012).unwrap().slots[0].behavior;
+    let fight = Fight {
+        attacker: Some(FightTeam {
+            entitys: [10, 11]
+                .into_iter()
+                .map(|uid| FightEntityInfo {
+                    uid: Some(uid),
+                    current_hp: Some(100),
+                    ex_point: Some(0),
+                    ex_point_max: Some(5),
+                    ..Default::default()
+                })
+                .collect(),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let mut managers = BattleManagers::seeded(&fight);
+    managers
+        .buff
+        .add(&managers.hp, 10, 10, 303072010, 5)
+        .unwrap();
+    let pool = TargetPool::from_fight(&fight);
+    let mut determinism = RoundDeterminism::default();
+    determinism.enqueue_skill_target_choices([11, 10].map(|uid| SkillTargetChoice {
+        skill_id: 303072012,
+        source_uid: 10,
+        target_code: 106,
+        targets: vec![uid],
+        additional_targets: vec![],
+        crit_targets: vec![],
+        additional_crit_targets: vec![],
+    }));
+    let run = |managers: &BattleManagers, determinism: &mut RoundDeterminism| {
+        crate::engine::skill::behavior::rule_ops(
+            BehaviorOpContext {
+                source_uid: 10,
+                source_team: 1,
+                target_uid: 10,
+                active_skill_id: 303072012,
+                transfer_count: 1,
+                event: None,
+                managers,
+                pool: &pool,
+                determinism,
+                modifiers: &mut SkillModifiers::default(),
+                target: &mut TargetContext::default(),
+            },
+            behavior,
+        )
+        .unwrap()
+    };
+    for op in run(&managers, &mut determinism) {
+        match op {
+            RuleOp::Command(BattleCommand::Buff(command)) => {
+                managers.execute_buff(command).unwrap();
+            }
+            RuleOp::Command(BattleCommand::ExPoint(command)) => {
+                managers.execute_ex_point(command).unwrap();
+            }
+            _ => panic!("unexpected payout operation"),
+        }
+    }
+    assert_eq!(managers.buff.buff_id_amount(10, 303072010), 1);
+    for uid in [10, 11] {
+        assert_eq!(managers.ex_point.get(uid), 1);
+        assert_eq!(managers.buff.buff_id_amount(uid, 90091), 5);
+    }
+    assert!(run(&managers, &mut determinism).is_empty());
+}
+
+#[test]
 fn psychube_chance_grants_moxie_only_below_its_configured_threshold() {
     let fight = Fight {
         attacker: Some(FightTeam {
@@ -845,6 +925,89 @@ fn emitter_energy_uses_the_enabled_inspiration_gauge() {
         [RuleOp::Command(BattleCommand::Gauge(GaugeCommand {
             key: command_key,
             operation: GaugeOperation::ChangeValue { delta: 6 },
+            source_uid: 10,
+            ..
+        }))] if *command_key == key
+    ));
+}
+
+#[test]
+fn regulus_reuses_only_the_highest_unplayed_inspiration() {
+    crate::test_support::init_config();
+    let fight = Fight {
+        attacker: Some(FightTeam {
+            entitys: vec![FightEntityInfo {
+                uid: Some(10),
+                team_type: Some(1),
+                current_hp: Some(1),
+                buffs: vec![sonettobuf::BuffInfo {
+                    buff_id: Some(228105),
+                    uid: Some(1),
+                    from_uid: Some(10),
+                    duration: Some(-1),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }],
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let mut managers = BattleManagers::seeded(&fight);
+    let key =
+        crate::engine::mechanic::impromptu::inspiration_key(crate::engine::manager::emitter::UID);
+    managers
+        .execute_gauge(GaugeCommand::new(
+            crate::engine::skill::rule::CommandOrigin {
+                domain: crate::engine::skill::rule::RuleDomain::Lifecycle,
+                key: crate::engine::skill::rule::DefinitionKey::new(0, "Test"),
+            },
+            key,
+            GaugeOperation::Enable { max: None },
+        ))
+        .unwrap();
+    let pool = crate::engine::skill::target::TargetPool::from_fight(&fight);
+    let mut determinism = crate::engine::runtime::determinism::RoundDeterminism::default();
+    let mut modifiers = crate::engine::skill::action::SkillModifiers::default();
+    let mut target = crate::engine::skill::target::TargetContext::default();
+    managers.card = crate::engine::manager::card::CardManager::new(
+        [7, 3, 2]
+            .into_iter()
+            .map(|energy| sonettobuf::CardInfo {
+                uid: Some(10),
+                skill_id: Some(30250111),
+                energy: Some(energy),
+                ..Default::default()
+            })
+            .collect(),
+    );
+    managers.card.play_card(0, None, None, None).unwrap();
+    managers.card.clear_energy();
+    let behavior = ParsedBehavior::new(60217, "CardRoundHighestEnergyToEmitter", vec![]);
+
+    let ops = rule_ops(
+        BehaviorOpContext {
+            source_uid: 10,
+            source_team: 1,
+            target_uid: crate::engine::manager::emitter::UID,
+            active_skill_id: 0,
+            transfer_count: 1,
+            event: None,
+            managers: &managers,
+            pool: &pool,
+            determinism: &mut determinism,
+            modifiers: &mut modifiers,
+            target: &mut target,
+        },
+        &behavior,
+    )
+    .unwrap();
+
+    assert!(matches!(
+        ops.as_slice(),
+        [RuleOp::Command(BattleCommand::Gauge(GaugeCommand {
+            key: command_key,
+            operation: GaugeOperation::ChangeValue { delta: 3 },
             source_uid: 10,
             ..
         }))] if *command_key == key

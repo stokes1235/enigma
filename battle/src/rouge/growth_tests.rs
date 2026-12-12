@@ -1110,6 +1110,7 @@ fn bullet_loss_consumes_actual_stacks_once_and_queues_only_up_to_quota() {
         act_id: 0,
         act_value: 0,
         duration_expired: false,
+        dispelled: false,
     });
     super::growth::observe_bullet_change(&mut h.managers, &h.pool, &duplicate, &mut h.random);
     assert_eq!(

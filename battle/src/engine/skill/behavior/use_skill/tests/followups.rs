@@ -630,7 +630,7 @@ fn group_three_resolves_the_configured_ultimate() {
     };
     let pool = TargetPool::from_fight(&fight);
 
-    assert_eq!(skill_from_group_and_star(&pool, 10, 3, 1), Some(114100531));
+    assert_eq!(loadout_skill(&pool, 10, 3, 1), Some(114100531));
     assert!(supports_group_and_star_skill(&ParsedBehavior::new(
         50010,
         "DirectUseGroupAndStarSkill",

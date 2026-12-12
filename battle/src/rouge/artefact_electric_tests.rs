@@ -109,6 +109,7 @@ fn committed_losses_preserve_remainders_per_actor_and_restoration_does_not_recur
         act_id: 0,
         act_value: 0,
         duration_expired: false,
+        dispelled: false,
     });
     assert!(observe(&mut managers, &pool, &duplicate, 1, &mut rng).is_empty());
     run(&mut managers, &mut rng, vec![consume(10, 2)]);
@@ -287,6 +288,7 @@ fn omega_counts_only_real_post_cap_gain_and_deduplicates_notifications() {
         act_id: 0,
         act_value: 0,
         duration_expired: false,
+        dispelled: false,
     });
     assert!(observe(&mut managers, &pool, &duplicate, 1, &mut rng).is_empty());
     assert_eq!(

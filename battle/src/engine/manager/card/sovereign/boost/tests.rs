@@ -24,6 +24,7 @@ fn initial_boost_keeps_identity() {
                 target_uid: 10,
                 skill_id: 31472131,
                 hero_id: 3147,
+                initial_shift: 0,
                 max_position: 9,
                 team_type: 1,
             }))

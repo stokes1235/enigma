@@ -67,22 +67,42 @@ pub fn added_count_repeats(
 
 pub fn added_type_count_repeats(
     condition: &ParsedCondition,
+    source_uid: i64,
     managers: &BattleManagers,
     context: crate::engine::skill::target::TargetContext,
 ) -> i32 {
-    let ParsedConditionKind::AccBuffTypeAddedCount {
-        type_ids,
-        threshold,
-    } = &condition.kind
-    else {
-        return 0;
-    };
-    if context.added_buff_amount <= 0 || !type_ids.contains(&context.added_buff_type_id) {
+    if context.added_buff_amount <= 0 {
         return 0;
     }
-    let total = managers
-        .buff
-        .added_type_count_for_owner(context.added_buff_target_uid, type_ids);
+    let target = context.added_buff_target_uid;
+    let (threshold, total) = match &condition.kind {
+        ParsedConditionKind::AccBuffTypeAddedCount {
+            type_ids,
+            threshold,
+        } if type_ids.contains(&context.added_buff_type_id) && target == source_uid => (
+            threshold,
+            managers.buff.added_type_count_for_owner(target, type_ids),
+        ),
+        ParsedConditionKind::AccEnemyBuffTypeAddedCount {
+            type_ids,
+            threshold,
+        } if type_ids.contains(&context.added_buff_type_id) => {
+            let (Some(owner_team), Some(team)) = (
+                managers.buff.team_type(source_uid),
+                managers.buff.team_type(target),
+            ) else {
+                return 0;
+            };
+            if team == owner_team {
+                return 0;
+            }
+            (
+                threshold,
+                managers.buff.added_type_count_for_team(team, type_ids),
+            )
+        }
+        _ => return 0,
+    };
     let threshold = (*threshold).max(1);
     let previous = (total - context.added_buff_amount).max(0);
     total / threshold - previous / threshold
@@ -92,12 +112,47 @@ pub fn buff_group(_: i32, _: &str, raw_args: &[String]) -> Option<ParsedConditio
     Some(ParsedConditionKind::BuffGroup(parse_buff_ids(raw_args)?))
 }
 
+pub fn ally_attack_against_group(_: i32, _: &str, args: &[String]) -> Option<ParsedConditionKind> {
+    let [group] = args else { return None };
+    let group = group.parse().ok()?;
+    (group > 0).then_some(ParsedConditionKind::ActiveAllyAttackAgainstGroup(group))
+}
+
+pub fn buff_group_at_least(_: i32, _: &str, args: &[String]) -> Option<ParsedConditionKind> {
+    let [group, minimum] = args else { return None };
+    let group_id = group.parse().ok()?;
+    let threshold = minimum.parse().ok()?;
+    (group_id > 0 && threshold > 0).then_some(ParsedConditionKind::BuffGroupAtLeast {
+        group_id,
+        threshold,
+    })
+}
+
 pub fn per_buff_group_count(_: i32, _: &str, raw_args: &[String]) -> Option<ParsedConditionKind> {
     let [group_id] = raw_args else {
         return None;
     };
     let group_id = group_id.parse().ok()?;
     (group_id > 0).then_some(ParsedConditionKind::PerBuffGroupCount { group_id })
+}
+
+pub fn per_team_bullet(_: i32, _: &str, raw_args: &[String]) -> Option<ParsedConditionKind> {
+    let [0, divisor, max_count] = parse_fixed(raw_args)? else {
+        return None;
+    };
+    (divisor > 0 && max_count > 0)
+        .then_some(ParsedConditionKind::PerTeamBullet { divisor, max_count })
+}
+
+pub fn buff_type_compare(_: i32, _: &str, raw_args: &[String]) -> Option<ParsedConditionKind> {
+    let [type_id, 1, threshold] = parse_fixed(raw_args)? else {
+        return None;
+    };
+    (type_id > 0 && threshold > 0).then_some(ParsedConditionKind::BuffTypeCount {
+        type_ids: vec![type_id],
+        compare: ConditionCompare::GreaterThanOrEqual,
+        threshold,
+    })
 }
 
 pub fn per_bullet(_: i32, _: &str, raw_args: &[String]) -> Option<ParsedConditionKind> {
@@ -168,6 +223,24 @@ pub fn any_status_present(_: i32, _: &str, raw_args: &[String]) -> Option<Parsed
 
 pub fn first_status_present(_: i32, _: &str, raw_args: &[String]) -> Option<ParsedConditionKind> {
     status_count(parse_buff_ids(raw_args.get(..1)?)?, 1)
+}
+
+pub fn dispelled_statuses(_: i32, _: &str, args: &[String]) -> Option<ParsedConditionKind> {
+    let statuses = parse_buff_ids(args)?;
+    (!statuses.is_empty() && statuses.iter().all(|id| *id > 0))
+        .then_some(ParsedConditionKind::EnemyStatusDispelled(statuses))
+}
+
+pub fn statuses_absent(_: i32, _: &str, args: &[String]) -> Option<ParsedConditionKind> {
+    let status_ids = parse_buff_ids(args)?;
+    if status_ids.is_empty() {
+        return None;
+    }
+    Some(ParsedConditionKind::BuffStatusCount {
+        status_ids,
+        compare: ConditionCompare::Equal,
+        threshold: 0,
+    })
 }
 
 pub fn first_status_absent(_: i32, _: &str, raw_args: &[String]) -> Option<ParsedConditionKind> {
@@ -266,6 +339,14 @@ pub fn owner_added_type_count(_: i32, _: &str, raw_args: &[String]) -> Option<Pa
     Some(ParsedConditionKind::AccBuffTypeAddedCount {
         type_ids: parse_buff_ids(raw_args.get(..1)?)?,
         threshold: raw_args.get(1)?.parse().ok()?,
+    })
+}
+
+pub fn enemy_added_type_count(_: i32, _: &str, raw_args: &[String]) -> Option<ParsedConditionKind> {
+    let [buff_type, threshold] = parse_fixed(raw_args)?;
+    (buff_type > 0 && threshold > 0).then_some(ParsedConditionKind::AccEnemyBuffTypeAddedCount {
+        type_ids: vec![buff_type],
+        threshold,
     })
 }
 
@@ -568,7 +649,10 @@ pub fn master_halo(_: i32, _: &str, raw_args: &[String]) -> Option<ParsedConditi
         .then_some(ParsedConditionKind::MasterHalo)
 }
 
-pub fn buff_present(_: i32, _: &str, raw_args: &[String]) -> Option<ParsedConditionKind> {
+pub fn buff_present(opcode: i32, _: &str, raw_args: &[String]) -> Option<ParsedConditionKind> {
+    if opcode == 19212 && matches!(raw_args, [id] if id == "31060002") {
+        return Some(ParsedConditionKind::RiderAction(31060002));
+    }
     buff_presence(raw_args, BuffConditionMode::Present)
 }
 

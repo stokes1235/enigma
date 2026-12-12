@@ -32,6 +32,7 @@ enum TargetRule {
     AllyPosition(i32),
     AdjacentAllies,
     AdjacentAlly(i32),
+    SelectedAndFollowingAllies(usize),
     RelativeAllies { before: bool, include_source: bool },
     AlliesWithBattleTag,
     AlliesWithMonsterLabel(i32),
@@ -85,6 +86,24 @@ pub(crate) fn uses_rng(target_code: i32) -> bool {
 }
 
 impl TargetResolver {
+    pub(crate) fn focus_shift_target(
+        pool: &TargetPool,
+        source_uid: i64,
+        excluded: i64,
+    ) -> Option<i64> {
+        pool.enemies(source_uid, true)
+            .iter()
+            .filter(|enemy| enemy.uid != excluded && enemy.current_hp > 0)
+            .min_by_key(|enemy| {
+                (
+                    !pool.is_boss_model(enemy.model_id),
+                    i64::from(enemy.current_hp) * 1_000_000 / i64::from(enemy.max_hp.max(1)),
+                    enemy.position,
+                )
+            })
+            .map(|enemy| enemy.uid)
+    }
+
     pub(crate) fn preferred_enemy(
         source: i64,
         marker: i32,
@@ -272,6 +291,18 @@ impl TargetResolver {
             ),
             TargetRule::LowestHpPercentageAlly => lowest_hp_percentage(pool.allies(source_uid)),
             TargetRule::HighestAttackAlly => highest_attack(pool.allies(source_uid), managers),
+            TargetRule::LowestExPointAlly if !request.raw.is_empty() => pool
+                .main_allies(source_uid)
+                .iter()
+                .filter(|ally| ally.uid != source_uid && ally.has_career(request.raw[0]))
+                .filter(|ally| managers.is_none_or(|state| state.hp.current(ally.uid) > 0))
+                .min_by_key(|ally| {
+                    let moxie =
+                        managers.map_or(ally.ex_point, |state| state.ex_point.get(ally.uid));
+                    (moxie, ally.position, ally.uid)
+                })
+                .map(|ally| vec![ally.uid])
+                .unwrap_or_default(),
             TargetRule::LowestExPointAlly => lowest_ex_point(pool.allies(source_uid), source_uid),
             TargetRule::HighestExPointAlly => {
                 highest_ex_point(pool.main_allies(source_uid), source_uid, managers)
@@ -308,6 +339,26 @@ impl TargetResolver {
                 .filter(|entity| entity.has_career(career))
                 .map(|entity| entity.uid)
                 .collect(),
+            TargetRule::SelectedAndFollowingAllies(count) => {
+                let allies = pool.main_allies(source_uid);
+                let Some(selected) = allies
+                    .iter()
+                    .find(|ally| ally.uid == context.runtime_target_uid)
+                else {
+                    return Vec::new();
+                };
+                let mut targets = allies
+                    .iter()
+                    .filter(|ally| ally.position >= selected.position)
+                    .filter(|ally| managers.is_none_or(|state| state.hp.current(ally.uid) > 0))
+                    .collect::<Vec<_>>();
+                targets.sort_by_key(|ally| ally.position);
+                targets
+                    .into_iter()
+                    .take(count)
+                    .map(|ally| ally.uid)
+                    .collect()
+            }
             TargetRule::Runtime => runtime_target(context),
             TargetRule::SelectedTarget => selected_target(pool, source_uid, context),
             TargetRule::SynchronizationTarget => runtime_target(context),
@@ -346,10 +397,17 @@ impl TargetResolver {
                 at_position(pool.enemies(source_uid, false), position)
             }
             TargetRule::RandomEnemy => random_enemy(pool.enemies(source_uid, false), context),
-            TargetRule::EnemyWithSourceModelLabel => enemy_with_source_model_label(
-                pool.enemies(source_uid, false),
-                pool.entity(source_uid),
-            ),
+            TargetRule::EnemyWithSourceModelLabel => {
+                let source = pool.entity(source_uid);
+                let marked = enemy_with_source_model_label(pool.enemies(source_uid, false), source);
+                if marked.is_empty() && source.is_some_and(|hero| hero.model_id == 3132) {
+                    Self::focus_shift_target(pool, source_uid, 0)
+                        .into_iter()
+                        .collect()
+                } else {
+                    marked
+                }
+            }
             TargetRule::AlliesWithConfiguredBuff => match request.raw.as_slice() {
                 &[buff_id] if buff_id > 0 => pool.main_allies(source_uid).iter()
                     .filter(|ally| managers.map_or_else(|| ally.has_buff_id(buff_id), |state| state.buff.has_active_buff_id(ally.uid, buff_id)))
@@ -648,6 +706,7 @@ pub fn targets_enemy(code: i32) -> Option<bool> {
         | TargetRule::AllyPosition(_)
         | TargetRule::AdjacentAllies
         | TargetRule::AdjacentAlly(_)
+        | TargetRule::SelectedAndFollowingAllies(_)
         | TargetRule::RelativeAllies { .. }
         | TargetRule::AlliesWithBattleTag
         | TargetRule::AlliesWithMonsterLabel(_)
@@ -763,6 +822,7 @@ fn target_rule(code: i32) -> Option<TargetRule> {
         230 => TargetRule::PriorityEnemyWithMonsterLabel(3097),
         234 => TargetRule::AssistBoss,
         236 => TargetRule::RandomEnemy,
+        237..=239 => TargetRule::SelectedAndFollowingAllies((code - 235) as usize),
         245 => TargetRule::EnemyWithSourceModelLabel,
         247 => TargetRule::PriorityEnemyWithBuffType,
         249 => TargetRule::AlliesWithStatus,
@@ -1127,6 +1187,9 @@ fn single_and_random_enemy(entities: &[TargetEntity], context: TargetContext) ->
         .iter()
         .skip_while(|entity| entity.uid != selected.uid)
         .skip(1)
+        // Only the configured two-target skill needs a second victim when
+        // the selected one is last. A primary-only lookup can still redirect.
+        .chain(entities.first().filter(|_| context.logic_target == 201))
         .find(|entity| entity.uid != selected.uid)
     {
         output.push(next.uid);

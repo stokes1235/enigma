@@ -3,6 +3,155 @@ use crate::engine::entity::passive::Passive;
 use crate::engine::skill::condition::ParsedConditionKind;
 
 #[test]
+fn lilya_insight_three_only_doubles_the_psychubes_base_crit() {
+    use crate::engine::entity::{
+        attr::AttrId,
+        builder::EntityBuilder,
+        input::{EquipmentBuildInput, HeroBuildInput},
+    };
+    let game = crate::test_support::game_data();
+    for (rank, equip_id, extra) in [(3, 1507, 0), (4, 1502, 0), (4, 1507, 160)] {
+        let hero = EntityBuilder::new(
+            HeroBuildInput {
+                uid: 10,
+                hero_id: 3004,
+                level: if rank == 4 { 180 } else { 120 },
+                rank,
+                ..Default::default()
+            },
+            1,
+            1,
+            false,
+        )
+        .with_equips(vec![EquipmentBuildInput {
+            uid: 100,
+            equip_id,
+            level: 60,
+            refine_level: 1,
+            ..Default::default()
+        }])
+        .build()
+        .unwrap();
+        let fight = Fight {
+            version: Some(7),
+            attacker: Some(FightTeam {
+                entitys: vec![hero],
+                ..Default::default()
+            }),
+            defender: Some(FightTeam {
+                entitys: vec![FightEntityInfo {
+                    uid: Some(-1),
+                    team_type: Some(2),
+                    position: Some(1),
+                    current_hp: Some(100_000),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let pool = TargetPool::from_fight(&fight);
+        let mut managers = BattleManagers::seeded(&fight);
+        let catalog = SkillEffectCatalog::from_fight(game, &fight);
+        run_start(
+            managers.catalog(),
+            &mut managers,
+            &pool,
+            &catalog,
+            &mut RoundDeterminism::with_seed(42),
+            TargetContext::default(),
+            CardSetup {
+                hand: vec![],
+                draw_pile: vec![],
+                deck_num: 0,
+            },
+            0,
+        )
+        .unwrap();
+        // Insight II grants its own 10% crit even without a crit psychube.
+        assert_eq!(managers.buff.has_buff_id(10, 30042), rank == 4);
+        assert_eq!(
+            managers.buff.attribute_delta(10, AttrId::CriticalRate),
+            100 + extra,
+            "rank {rank}, psychube {equip_id}"
+        );
+    }
+}
+
+#[test]
+fn standalone_facets_fire_on_their_first_available_rank() {
+    use crate::engine::entity::{builder::EntityBuilder, input::HeroBuildInput};
+    init_config();
+    for (stone, unlock, buff_id) in [
+        (300402, 1, 303004020),
+        (300901, 2, 30091118),
+        (305601, 1, 30560111),
+        (308701, 2, 30870302),
+        (309401, 3, 30940000),
+    ] {
+        for rank in [unlock - 1, unlock] {
+            let hero = EntityBuilder::new(
+                HeroBuildInput {
+                    uid: 10,
+                    hero_id: stone / 100,
+                    level: 180,
+                    rank: 4,
+                    destiny_stone: stone,
+                    destiny_rank: rank,
+                    ..Default::default()
+                },
+                1,
+                1,
+                false,
+            )
+            .build()
+            .unwrap();
+            let fight = Fight {
+                version: Some(7),
+                attacker: Some(FightTeam {
+                    entitys: vec![hero],
+                    ..Default::default()
+                }),
+                defender: Some(FightTeam {
+                    entitys: vec![FightEntityInfo {
+                        uid: Some(-1),
+                        team_type: Some(2),
+                        position: Some(1),
+                        current_hp: Some(100_000),
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                }),
+                ..Default::default()
+            };
+            let pool = TargetPool::from_fight(&fight);
+            let mut managers = BattleManagers::seeded(&fight);
+            let catalog = SkillEffectCatalog::from_fight(config::configs::get(), &fight);
+            run_start(
+                managers.catalog(),
+                &mut managers,
+                &pool,
+                &catalog,
+                &mut RoundDeterminism::with_seed(42),
+                TargetContext::default(),
+                CardSetup {
+                    hand: vec![],
+                    draw_pile: vec![],
+                    deck_num: 0,
+                },
+                0,
+            )
+            .unwrap();
+            assert_eq!(
+                managers.buff.has_buff_id(10, buff_id),
+                rank == unlock,
+                "facet {stone} rank {rank} buff {buff_id}"
+            );
+        }
+    }
+}
+
+#[test]
 fn dream_psychube_gains_stacks_after_a_real_incantation_applies_burn() {
     use crate::engine::skill::action::{
         SkillExecutionMode, SkillInvocation, SkillRequest, SkillTarget,
@@ -158,6 +307,43 @@ fn inspect(label: &str, skill_id: i32, catalog: &SkillEffectCatalog) {
         for condition in &slot.conditions {
             if unsupported(&condition.kind) {
                 println!("CONDITION|{label}|{skill_id}|{}|{condition:?}", i + 1);
+            }
+        }
+    }
+}
+
+#[test]
+fn four_psychubes_have_complete_routes_at_every_amplification() {
+    init_config();
+    let db = config::configs::get();
+    for id in [1432, 1512, 1529, 1535] {
+        for level in 1..=5 {
+            let passives = Passive::psychube_from(db, id, Some(level));
+            assert!(!passives.is_empty(), "{id} at level {level}");
+            let catalog = SkillEffectCatalog::from_roots(
+                db, passives.iter().map(|p| p.skill_id), [],
+            );
+            let (skills, buffs) = catalog.audit_reachable_ids();
+            for passive in &passives {
+                assert_eq!(passive.source.rank, level);
+                assert!(catalog.get(passive.skill_id).is_some());
+            }
+            for skill in skills {
+                let issues = catalog.issues(skill);
+                assert!(issues.is_empty(), "{id}/{level} skill {skill}: {issues:?}");
+                for slot in &catalog.get(skill).unwrap().slots {
+                    assert!(slot.compiled_route.is_ok(),
+                        "{id}/{level} skill {skill}: {:?}", slot.compiled_route);
+                    assert!(slot.conditions.iter().all(|c| !unsupported(&c.kind)));
+                }
+            }
+            for buff in buffs {
+                let row = db.skill_buff.get(buff).unwrap();
+                for raw in row.features.split('|').filter(|raw| !raw.is_empty()) {
+                    let parsed = buff_act::registry::resolve_feature(Some(db), raw).unwrap();
+                    assert!(parsed.arguments_supported && parsed.kind.is_some(),
+                        "{id}/{level} buff {buff} feature {raw}");
+                }
             }
         }
     }

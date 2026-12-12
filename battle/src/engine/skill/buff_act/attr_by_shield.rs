@@ -15,7 +15,8 @@ pub fn attribute_delta(feature: &ActiveBuffFeature, attr_id: AttrId, hp: &HpMana
     if AttrId::from_raw(*configured_attr) != Some(attr_id) {
         return 0;
     }
-    hp.shield(feature.owner_uid) * rate / 1000
+    (i64::from(hp.shield(feature.owner_uid)) * i64::from(*rate) / 1000)
+        .clamp(0, i64::from(i32::MAX)) as i32
 }
 
 #[cfg(test)]

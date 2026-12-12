@@ -22,6 +22,7 @@ pub fn supports(args: &[i32]) -> bool {
 
 pub fn supports_damage_based(args: &[i32]) -> bool {
     matches!(args, [permille, 0, 0] if *permille > 0)
+        || matches!(args, [permille, 101, cap] if *permille > 0 && *cap > 0)
 }
 
 pub fn rule_ops(
@@ -32,7 +33,7 @@ pub fn rule_ops(
     let BattleEvent::Hit(hit) = event else {
         return None;
     };
-    let [_, permille, raw_attr] = subscriber.args.as_slice() else {
+    let [mode, permille, raw_attr] = subscriber.args.as_slice() else {
         return None;
     };
     if !supports(&subscriber.args)
@@ -45,8 +46,15 @@ pub fn rule_ops(
     {
         return Some(Vec::new());
     }
+    // Mode 2 reads the applier's stat, including Balloon Party's defense
+    // when a different ally holds the balloon.
+    let basis = if *mode == 2 && subscriber.source_uid != 0 {
+        subscriber.source_uid
+    } else {
+        subscriber.owner_uid
+    };
     let amount = calculate(DamageFormulaInput::genesis(
-        managers.origin_attribute(subscriber.owner_uid, AttrId::from_raw(*raw_attr)?),
+        managers.origin_attribute(basis, AttrId::from_raw(*raw_attr)?),
         *permille,
         modifiers::genesis_multiplier(managers, subscriber.owner_uid, hit.source_uid),
     ));
@@ -70,7 +78,7 @@ pub fn damage_based_rule_ops(
     let BattleEvent::Hit(hit) = event else {
         return None;
     };
-    let [permille, 0, 0] = subscriber.args.as_slice() else {
+    let [permille, cap_attr, cap] = subscriber.args.as_slice() else {
         return None;
     };
     if !supports_damage_based(&subscriber.args)
@@ -90,6 +98,11 @@ pub fn damage_based_rule_ops(
         modifiers::genesis_multiplier(managers, subscriber.owner_uid, hit.source_uid),
     ))
     .max(1);
+    let amount = if *cap_attr == AttrId::Hp.id() {
+        amount.min(crate::engine::damage::scale_permille(managers.hp.max(subscriber.owner_uid), *cap))
+    } else {
+        amount
+    };
     reflection_ops(
         managers,
         subscriber,
@@ -424,6 +437,14 @@ mod tests {
                 HpLoss { amount: 1, .. }
             ))))
         ));
-        assert!(!supports_damage_based(&[300, AttrId::Hp.id(), 2_000]));
+        let capped = BuffActSubscriber {
+            args: vec![300, AttrId::Hp.id(), 2_000],
+            buff_id: 30960151,
+            ..subscriber
+        };
+        assert!(matches!(
+            damage_based_rule_ops(&managers, &capped, &hit(20_000)).unwrap().as_slice(),
+            [RuleOp::Command(BattleCommand::Hp(HpCommand::Lose(HpLoss { amount: 4_000, .. })))]
+        ));
     }
 }

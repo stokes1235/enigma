@@ -27,7 +27,7 @@ pub(crate) fn heroes(
         .filter(|hero| hero.is_online == "1")
         .filter(|hero| selected.is_empty() || selected.contains(&hero.id))
         .collect::<Vec<_>>();
-    rows.sort_by_key(|hero| hero.id);
+    rows.sort_by_key(|hero| (std::cmp::Reverse(hero.rare), hero.id));
     let missing = selected
         .iter()
         .copied()
@@ -48,14 +48,16 @@ pub(crate) fn heroes(
                 wire_evidence,
             )?];
             for stone in Destiny::stones(db, hero.id) {
-                variants.push(hero_variant(
-                    db,
-                    battle_catalog,
-                    hero.id,
-                    Some((stone, Destiny::rank_limit(db, stone))),
-                    evidence,
-                    wire_evidence,
-                )?);
+                for rank in 1..=Destiny::rank_limit(db, stone) {
+                    variants.push(hero_variant(
+                        db,
+                        battle_catalog,
+                        hero.id,
+                        Some((stone, rank)),
+                        evidence,
+                        wire_evidence,
+                    )?);
+                }
             }
             let base_skills = variants[0]
                 .scan
@@ -107,8 +109,9 @@ fn hero_variant(
     collect_hero_build_roots(hero_id, None, destiny, db, &mut roots, &mut report)?;
     let label = destiny.map_or_else(
         || "Base".to_owned(),
-        |(stone, _)| {
-            db.character_destiny_stone_cost(stone)
+        |(stone, rank)| {
+            let name = db
+                .character_destiny_stone_cost(stone)
                 .map(|row| {
                     if row.title_name.trim().is_empty() {
                         localized(db, &row.name)
@@ -117,7 +120,8 @@ fn hero_variant(
                     }
                 })
                 .filter(|name| !name.trim().is_empty())
-                .unwrap_or_else(|| format!("Euphoria {stone}"))
+                .unwrap_or_else(|| format!("Euphoria {stone}"));
+            format!("{name} (rank {rank})")
         },
     );
     let scan = scan(db, battle_catalog, roots, report, evidence, wire_evidence);

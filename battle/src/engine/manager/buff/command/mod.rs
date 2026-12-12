@@ -11,7 +11,7 @@ use crate::engine::{
 use super::{
     ActiveBuff, BuffActInfoMarkerResult, BuffAddArgs, BuffDefinition, BuffDeleteReason,
     BuffFanoutResult, BuffManager, BuffMarkerResult, BuffPolicy, BuffReplaceResult, BuffRoute,
-    BuffShieldRemoveResult, BuffStatus, BuffStorage, GrantInputs, ResistRoll, count_or_layer_from,
+    BuffShieldRemoveResult, BuffStatus, BuffStorage, GrantInputs, count_or_layer_from,
     grant_plan::{
         GrantAction, LayerRefreshPlan, PlannedEntryHaloFanout, PlannedFanout, PlannedFanoutRefresh,
     },
@@ -326,12 +326,17 @@ impl BuffDurationAdvance {
 
     pub fn for_event(event: &BattleEvent) -> Vec<Self> {
         if let BattleEvent::SkillAction(action) = event {
-            return crate::engine::skill::buff_act::effect_time::duration_stage_after_skill_phase(
-                action.phase,
-            )
-            .and_then(|take_stage| Self::new(take_stage, vec![action.source_uid], None))
-            .into_iter()
-            .collect();
+            let mut stages =
+                crate::engine::skill::buff_act::effect_time::duration_stage_after_skill_phase(
+                    action.phase,
+                )
+                .and_then(|take_stage| Self::new(take_stage, vec![action.source_uid], None))
+                .into_iter()
+                .collect::<Vec<_>>();
+            if action.phase == crate::engine::skill::action::SkillPhase::HitPassives {
+                stages.extend(Self::new(208, vec![action.source_uid], None));
+            }
+            return stages;
         }
         let (take_stages, owner_uid) = match event {
             BattleEvent::AllyAction(action) => (
@@ -359,6 +364,10 @@ pub enum BuffCommand {
     GrantIndependent(BuffGrant),
     Accumulate(BuffGrant),
     GrantStateful(BuffGrantChild),
+    GrantTransferred {
+        grant: BuffGrantChild,
+        remaining_duration: Option<i32>,
+    },
     GrantSourceRelative(SourceRelativeBuffGrant),
     GrantUsingChildUid(BuffGrant),
     GrantUsingNormalUid(BuffGrant),
@@ -544,20 +553,28 @@ impl BuffPlan {
     }
 
     pub(crate) fn each_change_attr_route(&self) -> Option<(i64, i64, i32)> {
+        use crate::engine::skill::buff_act::registry::BuffActKind;
         let plan = match &self.action {
             BuffPlanAction::Grant(plan) => plan.as_ref(),
             _ => return None,
         };
-        self.added_buff_uid()?;
+        // A stack threshold can replace the original grant (e.g. Charm).
+        // Snapshot the buff that will actually be committed.
+        let plan = plan.transition.as_ref().map_or(plan, |next| &next.grant);
+        if !matches!(plan.action, GrantAction::Add | GrantAction::ReplaceExisting)
+            || plan.uid.is_none()
+        {
+            return None;
+        }
         plan.definition
             .features()
             .iter()
             .any(|feature| {
                 feature.arguments_supported
-                    && feature.kind
-                        == Some(
-                            crate::engine::skill::buff_act::registry::BuffActKind::EachChangeAttr,
-                        )
+                    && matches!(
+                        feature.kind,
+                        Some(BuffActKind::EachChangeAttr | BuffActKind::FixAttrAddFrom)
+                    )
             })
             .then_some((
                 plan.route.source_uid,
@@ -573,7 +590,11 @@ impl BuffPlan {
         let BuffPlanAction::Grant(plan) = &mut self.action else {
             return;
         };
-        plan.attr_snapshots.extend(values);
+        if let Some(transition) = &mut plan.transition {
+            transition.grant.attr_snapshots.extend(values);
+        } else {
+            plan.attr_snapshots.extend(values);
+        }
     }
 
     pub(crate) fn initialize_added_act_info_without_markers(&mut self, values: Vec<BuffActInfo>) {

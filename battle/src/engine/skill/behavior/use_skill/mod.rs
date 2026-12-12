@@ -1,5 +1,4 @@
 use crate::engine::{
-    entity::skill::Skill,
     manager::{
         buff::{BuffCommand, BuffConsume, BuffSelector, DepletedBuff},
         emanation::EmanationKind,
@@ -100,6 +99,12 @@ pub(super) fn supports_direct_no_action_skill(behavior: &ParsedBehavior) -> bool
 pub(super) fn supports_nested_skill(behavior: &ParsedBehavior) -> bool {
     (behavior.raw_args.is_empty() || behavior.raw_args.len() == 1)
         && matches!(behavior.args.as_slice(), [skill_id] if *skill_id > 0)
+}
+
+pub(super) fn supports_direct_not_extra(behavior: &ParsedBehavior) -> bool {
+    supports_nested_skill(behavior)
+        || (matches!(behavior.args.as_slice(), [id, 0] if *id > 0)
+            && (behavior.raw_args.is_empty() || behavior.raw_args.len() == 2))
 }
 
 pub(super) fn supports_direct_skill_card(behavior: &ParsedBehavior) -> bool {
@@ -481,8 +486,22 @@ impl BehaviorHandler for Handler {
                 let [group, star, ..] = behavior.args.as_slice() else {
                     return Some(Vec::new());
                 };
-                let Some(skill_id) =
-                    skill_from_group_and_star(context.pool, context.source_uid, *group, *star)
+                // This operation addresses a character's spell groups. A monster's
+                // AI deck can contain the very skill that triggered this reaction.
+                if *group != 3 {
+                    let source = context.pool.entity(context.source_uid)?;
+                    if context
+                        .pool
+                        .catalog()
+                        .game_data()
+                        .character
+                        .get(source.model_id)
+                        .is_none()
+                    {
+                        return Some(Vec::new());
+                    }
+                }
+                let Some(skill_id) = loadout_skill(context.pool, context.source_uid, *group, *star)
                 else {
                     return Some(Vec::new());
                 };
@@ -975,23 +994,12 @@ fn nested_skill_kind(args: &[i32]) -> i32 {
         .unwrap_or_else(|| ExtraSkillKind::ExtraAction.id())
 }
 
-fn skill_from_group_and_star(
+pub(super) fn loadout_skill(
     pool: &TargetPool,
     source_uid: i64,
     group: i32,
     star: i32,
 ) -> Option<i32> {
-    let source = pool.entity(source_uid)?;
-    let skills = match group {
-        1 => Skill::get_skill_groups_with_destiny(source.model_id, 0, None).0,
-        2 => Skill::get_skill_groups_with_destiny(source.model_id, 0, None).1,
-        3 => return (source.ex_skill > 0).then_some(source.ex_skill),
-        _ => return None,
-    };
-    skills.get(star.saturating_sub(1) as usize).copied()
-}
-
-fn loadout_skill(pool: &TargetPool, source_uid: i64, group: i32, star: i32) -> Option<i32> {
     let source = pool.entity(source_uid)?;
     let skills = match group {
         1 => &source.skill_group1,

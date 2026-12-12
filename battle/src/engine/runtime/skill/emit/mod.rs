@@ -101,7 +101,11 @@ fn action_event(
             invocation.plan.skill_id,
         ),
         is_attack: catalog.is_attack(invocation.plan.skill_id),
-        rank: managers.catalog().skill_rank(invocation.plan.skill_id),
+        rank: crate::engine::skill::action::effective_skill_rank(
+            managers,
+            invocation.plan.source_uid,
+            invocation.plan.skill_id,
+        ),
         skill_type: execution.context.damage_target_count_kind,
         effect_tag: catalog.effect_tag(invocation.plan.skill_id),
         assassinate: execution.context.active_skill_assassinate,

@@ -85,10 +85,16 @@ pub(super) fn amount(
     } else {
         1000
     };
+    let action_bonus = attack_attributes
+        .iter()
+        .filter_map(|(attr, value)| (*attr == AttrId::GenesisDmgBonus).then_some(*value))
+        .sum::<i32>();
     let mut formula = DamageFormulaInput::genesis(
         managers.origin_attribute(basis_uid, attr_id),
         *rate,
-        genesis_multiplier(managers, source_uid, target_uid, runtime),
+        genesis_multiplier(managers, source_uid, target_uid, runtime)
+            .saturating_add(action_bonus)
+            .max(0),
     );
     formula.crit_multiplier = crit_multiplier;
     formula.is_crit = is_crit;
@@ -169,6 +175,107 @@ pub(super) fn team_attribute_amount(
         );
     }
     Some(trace.amount)
+}
+
+pub(super) fn consume_hp_ops(
+    context: &super::BehaviorOpContext<'_>,
+    behavior: &ParsedBehavior,
+    performs_extra_action: bool,
+) -> Option<Vec<super::RuleOp>> {
+    use super::{
+        BattleCommand, EffectType, HpCommand, HpLoss, HurtDamageFromType, HurtInfoData, RuleOp,
+    };
+    use crate::engine::damage::scale_permille;
+
+    if !super::supports_consume_hp_origin_damage(behavior) {
+        return None;
+    }
+    let [threshold, cost, _, rate, _] = behavior.args.as_slice() else {
+        return None;
+    };
+    let Some(action) = context.event.and_then(|event| event.skill_action_event()) else {
+        return Some(Vec::new());
+    };
+    let origin = crate::engine::skill::behavior::command_origin(behavior)?;
+    let source_uid = context.source_uid;
+    let managers = context.managers;
+    let loss = |target_uid, amount, genesis: bool| {
+        RuleOp::Command(BattleCommand::Hp(HpCommand::Lose(HpLoss {
+            origin,
+            source_uid,
+            target_uid,
+            amount,
+            config_effect: behavior.config_effect,
+            hurt: Some(HurtInfoData {
+                from_uid: source_uid,
+                is_crit: false,
+                career_restraint: false,
+                reduce_hp: 0,
+                effect_id: context.active_skill_id,
+                skill_id: action.skill_id,
+                damage_from: HurtDamageFromType::SkillEffect,
+                buff_act_id: 0,
+                buff_uid: 0,
+                hurt_effect_type: if genesis {
+                    EffectType::Origindamage as i32
+                } else {
+                    0
+                },
+                display_amount: genesis.then_some(amount),
+            }),
+        })))
+    };
+    let mut ops = Vec::new();
+    let mut basis = 0i32;
+    // The HP threshold exempts allies from the cost only. Their maximum HP
+    // still contributes to every enemy hit by the triggering attack.
+    for ally in context.pool.main_allies(source_uid) {
+        let hp = managers.hp.get(ally.uid);
+        if hp.current <= 0 {
+            continue;
+        }
+        basis = basis.saturating_add(hp.max);
+        if i64::from(hp.current) * 1000 > i64::from(hp.max) * i64::from(*threshold) {
+            let floor = scale_permille(hp.max, managers.buff.lost_life_floor_permille(ally.uid));
+            let amount = scale_permille(hp.max, *cost).min(hp.current - floor);
+            if amount > 0 {
+                ops.push(loss(ally.uid, amount, false));
+            }
+        }
+    }
+    let runtime = OriginRuntime {
+        managers,
+        pool: context.pool,
+        skill_id: action.skill_id,
+        performs_extra_action,
+    };
+    let targets = if action.attacked_target_uids.is_empty() {
+        &action.target_uids
+    } else {
+        &action.attacked_target_uids
+    };
+    for (index, &uid) in targets.iter().enumerate() {
+        if managers.hp.current(uid) <= 0
+            || targets[..index].contains(&uid)
+            || !context
+                .pool
+                .enemies(source_uid, true)
+                .iter()
+                .any(|enemy| enemy.uid == uid)
+        {
+            continue;
+        }
+        let amount = calculate_with_trace(DamageFormulaInput::genesis(
+            basis,
+            *rate,
+            genesis_multiplier(managers, source_uid, uid, runtime),
+        ))
+        .amount;
+        if amount > 0 {
+            ops.push(loss(uid, amount, true));
+        }
+    }
+    Some(ops)
 }
 
 fn genesis_multiplier(

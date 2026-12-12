@@ -104,6 +104,19 @@ pub fn teammates_up_to_three(_: i32, _: &str, args: &[String]) -> Option<ParsedC
     .then_some(condition)
 }
 
+pub fn team_damage_type_at_least(_: i32, _: &str, args: &[String]) -> Option<ParsedConditionKind> {
+    let [1, raw_type, threshold, 1] = parse_fixed(args)? else {
+        return None;
+    };
+    let damage_type = EntityDamageType::from_wire(raw_type);
+    (damage_type != EntityDamageType::Unknown && threshold > 0).then_some(
+        ParsedConditionKind::TeamDamageTypeAtLeast {
+            damage_type,
+            threshold,
+        },
+    )
+}
+
 pub fn other_ally_damage_type(_: i32, _: &str, args: &[String]) -> Option<ParsedConditionKind> {
     let [raw_damage_type, raw_max_count] = args else {
         return None;

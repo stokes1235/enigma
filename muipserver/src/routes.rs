@@ -151,6 +151,11 @@ async fn materials_handler(
     Query(query): Query<MaterialQuery>,
 ) -> Response {
     match send_gm(&state.gm_addr, GmRequest::Materials { query }).await {
+        Ok(response) if response.retcode != 0 => (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "error": response.message })),
+        )
+            .into_response(),
         Ok(response) => (
             StatusCode::OK,
             Json(response.data.unwrap_or_else(|| serde_json::json!({}))),
@@ -198,7 +203,7 @@ async fn gm_handler(
             return (
                 StatusCode::OK,
                 Json(GmResponse::ok(
-                    "commands: help, status, players, bgm unlock all, guide complete all, hero upgrade materials <hero id> <1-180> <resonance 1-15> [destiny rank] [destiny stone id], dungeon unlock <stage|chapter> <id>, material <type> <id> <amount>, give <item|currency|hero|skin|equip|power|insight> <id> <amount>",
+                    "commands: help, status, players, bgm unlock all, guide complete all, hero upgrade materials <hero id> <1-180> <resonance 1-15> [destiny rank] [destiny stone id], dungeon unlock <stage|chapter> <id>, material <type> <id> <amount>, give <item|currency|exp|hero|skin|cloth|clothExp|equip|power|building|package|specialBlock|antique|insight> <id> <amount>",
                 )),
             )
                 .into_response();

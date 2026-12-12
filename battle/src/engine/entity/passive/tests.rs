@@ -2,6 +2,174 @@ use super::*;
 use crate::test_support::init_config;
 
 #[test]
+fn all_playable_insights_unlock_at_their_configured_rank() {
+    let game = crate::test_support::game_data();
+    for hero in game.character.iter().filter(|hero| hero.is_online == "1") {
+        for row in game
+            .character_rank
+            .iter()
+            .filter(|row| row.hero_id == hero.id)
+        {
+            let passives = Passive::ranked(game, hero.id, row.rank, 0, None, None);
+            let unlocked = game
+                .character_rank_passive_level(hero.id, row.rank)
+                .unwrap_or(0);
+            for insight in game
+                .skill_passive_level
+                .iter()
+                .filter(|p| p.hero_id == hero.id)
+            {
+                for id in std::iter::once(insight.skill_passive)
+                    .chain(super::super::skill::split_ids(&insight.ui_filter_skill))
+                {
+                    assert_eq!(
+                        passives.iter().filter(|p| p.skill_id == id).count(),
+                        usize::from(insight.skill_level <= unlocked),
+                        "hero {} rank {} passive {id}: {passives:?}",
+                        hero.id,
+                        row.rank,
+                    );
+                }
+            }
+            assert!(
+                passives
+                    .iter()
+                    .all(|p| p.source.kind != PassiveSourceKind::Extra),
+                "activity passive leaked into hero {} rank {}",
+                hero.id,
+                row.rank
+            );
+        }
+    }
+}
+
+#[test]
+fn starting_rank_passives_do_not_require_an_insight_or_duplicate_level_zero() {
+    let game = crate::test_support::game_data();
+    for (hero, id) in [(3108, 2240002), (3126, 31260191), (3149, 31490161)] {
+        let passives = Passive::ranked(game, hero, 1, 0, None, None);
+        assert_eq!(
+            passives.iter().map(|p| p.skill_id).collect::<Vec<_>>(),
+            [id]
+        );
+    }
+}
+
+#[test]
+fn every_playable_facet_and_portrait_resolves_unique_passives() {
+    let game = crate::test_support::game_data();
+    for hero in game.character.iter().filter(|hero| hero.is_online == "1") {
+        let mut builds = vec![None];
+        for stone in Destiny::stones(game, hero.id) {
+            builds.extend((1..=Destiny::rank_limit(game, stone)).map(|rank| Some((stone, rank))));
+        }
+        for build in builds {
+            for portrait in 0..=5 {
+                let passives = Passive::loadout(game, hero.id, portrait, None, build);
+                let mut seen = std::collections::HashSet::new();
+                for passive in passives {
+                    let id = passive.skill_id;
+                    assert!(
+                        seen.insert(id),
+                        "duplicate {id}: {} {portrait} {build:?}",
+                        hero.id
+                    );
+                    assert!(
+                        game.skill.get(id).is_some(),
+                        "missing {id}: {} {portrait} {build:?}",
+                        hero.id
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn ordinary_portraits_upgrade_insights_including_their_hidden_skills() {
+    let game = crate::test_support::game_data();
+    for (hero, rank, portrait, expected) in [
+        (3056, 2, 2, 30560144),
+        (3080, 4, 2, 30800162),
+        (3066, 2, 4, 30660193),
+        (3070, 4, 3, 30700172),
+        (3074, 2, 1, 30740144),
+    ] {
+        let passives = Passive::ranked(game, hero, rank, portrait, None, None);
+        assert!(
+            passives.iter().any(|p| p.skill_id == expected),
+            "{hero}: {passives:?}"
+        );
+        let locked = Passive::ranked(game, hero, rank - 1, portrait, None, None);
+        assert!(
+            locked.iter().all(|p| p.skill_id != expected),
+            "{hero}: {locked:?}"
+        );
+    }
+}
+
+#[test]
+fn euphoria_replaces_standalone_effects_without_duplicating_card_triggers() {
+    let game = crate::test_support::game_data();
+    for rank in 1..=4 {
+        let has = |stone, id| {
+            Passive::ranked(game, stone / 100, 4, 0, None, Some((stone, rank)))
+                .iter()
+                .any(|p| p.skill_id == id)
+        };
+        assert_eq!(has(307201, 303072011), rank == 2);
+        assert_eq!(has(307201, 303072012), rank >= 3);
+        assert_eq!(has(305602, 30560202), rank < 4);
+        assert_eq!(has(305602, 30560204), rank == 4);
+        assert!(!has(305602, 30560151));
+        assert!(has(305601, 30560151));
+        assert!(!has(300401, 303004012));
+        assert!(!has(300402, 303004022));
+        assert!(!has(306501, 30650201));
+    }
+}
+
+#[test]
+fn final_facet_portraits_apply_to_owned_and_trial_passives_in_order() {
+    let game = crate::test_support::game_data();
+    for (hero_id, stone, portrait, expected) in [
+        (3053, 305301, 2, &[30530152, 30530151][..]),
+        (3053, 305301, 3, &[30530154, 30530151]),
+        (3053, 305301, 4, &[30530156, 30530157]),
+        (3053, 305301, 5, &[30530158, 30530157]),
+        (3081, 308101, 0, &[30810311, 30810321, 30810251, 30810301]),
+        (3081, 308101, 1, &[30810352, 30810362, 30810371, 30810301]),
+        (3081, 308101, 4, &[30810355, 30810365, 30810371, 30810391]),
+        (3081, 308101, 5, &[30810356, 30810366, 30810371, 30810391]),
+        (3007, 300701, 5, &[30075441, 30070541]),
+        (3025, 302502, 5, &[302541432]),
+    ] {
+        let hero = HeroBuildInput {
+            hero_id,
+            rank: 4,
+            destiny_stone: stone,
+            destiny_rank: 4,
+            ex_skill_level: portrait,
+            ..Default::default()
+        };
+        let exchanges = Destiny::exchanges(game, stone, 4);
+        let build = Passive::for_build(game, &hero, &[], exchanges.as_ref());
+        let trial = Passive::ranked(game, hero_id, 4, portrait, None, Some((stone, 4)));
+        assert_eq!(build, trial);
+        for &id in expected {
+            assert_eq!(
+                build.iter().filter(|p| p.skill_id == id).count(),
+                1,
+                "hero {hero_id} portrait {portrait} passive {id}: {build:?}"
+            );
+        }
+    }
+    let before = Passive::ranked(game, 3053, 4, 4, None, Some((305301, 3)));
+    assert!(before.iter().any(|p| p.skill_id == 30530190));
+    assert!(before.iter().all(|p| p.skill_id != 30530156));
+}
+
+#[test]
 fn euphoria_adds_the_omitted_harmony_and_afterglow_passives() {
     init_config();
     let game = crate::test_support::game_data();

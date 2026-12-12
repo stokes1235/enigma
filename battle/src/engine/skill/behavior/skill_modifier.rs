@@ -173,6 +173,11 @@ fn mixed_rate_ops(
     ))])
 }
 
+pub(super) fn supports_consumed_attribute(behavior: &ParsedBehavior) -> bool {
+    matches!(behavior.args.as_slice(), [id, amount, attr, _]
+        if *id > 0 && *amount >= 0 && crate::engine::entity::attr::AttrId::from_raw(*attr).is_some())
+}
+
 pub(super) fn supports_mixed_rate(behavior: &ParsedBehavior) -> bool {
     matches!(
         behavior.args.as_slice(),

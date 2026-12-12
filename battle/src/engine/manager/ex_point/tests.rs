@@ -213,6 +213,7 @@ fn synchronization_lifecycle_is_owned_by_the_resource_manager() {
             ExPointCommand::RestartSynchronization(ExPointRestartSynchronization {
                 origin,
                 target_uid: 1,
+                additional_actions: 0,
             }),
             true,
             true,

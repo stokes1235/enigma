@@ -47,6 +47,7 @@ fn exempt_spell_keeps_ultimate_classification() {
                 target_uid: 10,
                 skill_id: 31472131,
                 hero_id: 3147,
+                initial_shift: 0,
                 max_position: 9,
                 team_type: 1,
             },

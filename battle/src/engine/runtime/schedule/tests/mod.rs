@@ -20,8 +20,31 @@ use crate::engine::{
 };
 use crate::test_support::init_config;
 
+mod an_an_lee_vila;
+mod vila_songs;
+mod anjo_nala;
+mod arena;
+mod carat_of_a_heart;
+mod tiny_wish;
 mod bkornblume;
+mod bullet;
 mod centurion;
+mod corvus;
+mod druvis;
+mod eternity;
+mod five_star_cards;
+mod formation_skills;
+mod getian;
+mod grey_blue;
+mod hero_modifiers;
+mod jessica_mycelium;
+mod kaalaa;
+mod lake_and_reed;
+mod loggerhead_balloon_eagle;
+mod marcus_experience;
+mod nora;
+mod synchronization;
+mod windsong;
 
 fn buff_gated_generic_temp_card_fixture() -> (Fight, SkillEffectCatalog) {
     let fight = Fight {
@@ -133,6 +156,7 @@ mod liang;
 mod lopera_flutterpage;
 
 mod requested_audit;
+mod psychube_ultimates;
 mod cold_saturday_noire;
 
 mod cheng_heguang;

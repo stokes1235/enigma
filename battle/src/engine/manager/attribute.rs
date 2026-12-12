@@ -221,7 +221,7 @@ impl AttributeManager {
             .unwrap_or_default()
     }
 
-    pub(super) fn primary_with_buffs(
+    pub(crate) fn primary_with_buffs(
         &self,
         uid: i64,
         id: AttrId,
@@ -232,7 +232,7 @@ impl AttributeManager {
         let rate = i64::from(self.get(uid, id))
             + i64::from(super::persistent_attribute_delta(buffs, hp, uid, id));
         let flat = i64::from(buffs.fixed_attribute_delta(uid, id))
-            + i64::from(super::snapshotted_attribute_delta(buffs, hp, uid, id));
+            + i64::from(super::derived_flat_delta(self, buffs, hp, uid, id));
         (base + base * rate / 1000 + flat).clamp(0, i64::from(i32::MAX)) as i32
     }
 

@@ -17,10 +17,12 @@ pub fn rule_ops(subscriber: &BuffActSubscriber, event: &BattleEvent) -> Option<V
     let [amount] = subscriber.args.as_slice() else {
         return None;
     };
-    if !supports(&subscriber.args) {
-        return None;
-    }
-    if !matches!(event, BattleEvent::Kind(EventKind::RoundStartCard)) {
+    let required = match subscriber.key.definition.opcode {
+        508 if *amount > 0 => EventKind::RoundStart,
+        823 if supports(&subscriber.args) => EventKind::RoundStartCard,
+        _ => return None,
+    };
+    if event.kind() != required {
         return Some(Vec::new());
     }
     Some(vec![RuleOp::Command(BattleCommand::ExPoint(

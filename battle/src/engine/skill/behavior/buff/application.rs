@@ -28,12 +28,42 @@ pub(super) fn synchronization_cycle_grant_ops(
         .ex_point
         .synchronization_definition(context.target_uid)?;
     let origin = super::command_origin(behavior)?;
-    Some(vec![
+    let mut ops = Vec::new();
+    let mut additional_actions = 0;
+    if let Some(crate::engine::manager::ex_point::SynchronizationEffect::AdditionalActions {
+        buff_id: guidance,
+        cost,
+        ..
+    }) = context
+        .managers
+        .ex_point
+        .synchronization_effect(context.target_uid)
+    {
+        let layers = context
+            .managers
+            .buff
+            .buff_id_amount(context.target_uid, guidance);
+        additional_actions = layers / cost;
+        if additional_actions > 0 {
+            ops.push(RuleOp::Command(BattleCommand::Buff(BuffCommand::Consume(
+                BuffConsume {
+                    origin,
+                    target_uid: context.target_uid,
+                    selector: BuffSelector::ExactId(guidance),
+                    amount: additional_actions * cost,
+                    depleted: DepletedBuff::Remove,
+                },
+            ))));
+        }
+    }
+    let action_count = definition.action_count + additional_actions;
+    ops.extend([
         RuleOp::Command(BattleCommand::ExPoint(
             crate::engine::manager::ex_point::ExPointCommand::RestartSynchronization(
                 crate::engine::manager::ex_point::ExPointRestartSynchronization {
                     origin,
                     target_uid: context.target_uid,
+                    additional_actions,
                 },
             ),
         )),
@@ -44,11 +74,12 @@ pub(super) fn synchronization_cycle_grant_ops(
                 target_uid: context.target_uid,
                 buff_id,
                 amount: behavior.arg(1),
-                params: Some(format!("{act_id}#{},0,0", definition.action_count)),
+                params: Some(format!("{act_id}#{action_count},0,0")),
                 act_info: None,
             },
         ))),
-    ])
+    ]);
+    Some(ops)
 }
 
 pub(super) fn hero_grant_command(

@@ -115,9 +115,17 @@ fn modifier_rates(source_uid: i64, target_uid: i64, managers: &BattleManagers) -
         .active_features(&managers.hp)
         .into_iter()
         .filter(|feature| {
-            feature.owner_uid == target_uid && is_kind(feature, BuffActKind::CureUpByLostHp)
+            feature.owner_uid == target_uid
+                && (is_kind(feature, BuffActKind::CureUpByLostHp)
+                    || is_kind(feature, BuffActKind::CureCorrect))
         })
         .filter_map(|feature| {
+            if is_kind(&feature, BuffActKind::CureCorrect) {
+                return match feature.values.as_slice() {
+                    [847, 1, rate] => Some(rate.saturating_mul(feature.amount)),
+                    _ => None,
+                };
+            }
             let [_, base, per_bucket, max_buckets, bucket_size, ..] = feature.values.as_slice()
             else {
                 return None;
@@ -193,6 +201,34 @@ pub(super) fn amount(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ezra_healing_received_bonus_belongs_to_the_recipient() {
+        use sonettobuf::{BuffInfo, Fight, FightEntityInfo, FightTeam};
+        crate::test_support::init_config();
+        let managers = BattleManagers::seeded(&Fight {
+            attacker: Some(FightTeam {
+                entitys: vec![FightEntityInfo {
+                    uid: Some(10),
+                    team_type: Some(1),
+                    current_hp: Some(1000),
+                    buffs: vec![BuffInfo {
+                        uid: Some(42),
+                        buff_id: Some(6270502),
+                        from_uid: Some(10),
+                        duration: Some(2),
+                        layer: Some(1),
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }),
+            ..Default::default()
+        });
+        assert_eq!(modified(1000, 11, 10, &managers, &[]), 1200);
+        assert_eq!(modified(1000, 10, 11, &managers, &[]), 1000);
+    }
 
     #[test]
     fn healing_modifiers_settle_before_the_final_multiplier() {

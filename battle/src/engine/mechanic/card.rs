@@ -219,6 +219,7 @@ impl CardMechanic {
         pool: &TargetPool,
     ) -> bool {
         (!card.temp_card.unwrap_or_default() || self.is_device_card(managers, card))
+            && !crate::engine::manager::card::CardManager::is_preserved(card)
             && pool
                 .entity(card.uid.unwrap_or_default())
                 .is_none_or(|entity| {

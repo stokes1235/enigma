@@ -270,6 +270,10 @@ pub mod arguments {
         !behavior.args.is_empty()
     }
 
+    pub fn positive_value(behavior: &ParsedBehavior) -> bool {
+        matches!(behavior.args.as_slice(), [value] if *value > 0)
+    }
+
     pub fn exactly_one(behavior: &ParsedBehavior) -> bool {
         behavior.args.len() == 1
     }
@@ -660,6 +664,7 @@ behavior_definitions! {
     [60296] "UnnamedMoveCard" => super::sovereign_boost::Handler, InitialSovereignBoost, Immediate, destination;
     [20002] "AddExPoint" => super::resource::Handler, AddExPoint, AfterDamage, aggregated_destination, arguments::at_least_one;
     [60113] "AddExPointByChance" => super::resource::Handler, AddExPointByChance, AfterDamage, destination, super::resource::supports_ex_point_chance;
+    [60120] "ConsumeBuffAddExPointAndBuff" => super::resource::Handler, ConsumeBuffAddExPointAndBuff, Immediate, owner_destination, super::resource::supports_consume_buff_add_ex_point;
     [100004] "AddAdrenalineExPoint" => super::resource::Handler, AddAdrenalineExPoint, AfterDamage, destination, super::resource::supports_ex_point_gain;
     [100014] "EzioAddSynchronization" => super::resource::Handler, AddSynchronization, AfterDamage, destination, super::resource::supports_ex_point_gain;
     [10010] "AttrFixExPoint" => super::rate::Handler, AttrFixExPoint, Immediate, modifier, super::rate::supports_attr_fix;
@@ -669,12 +674,14 @@ behavior_definitions! {
     [30002] "AbsorbExPoint" => super::resource::Handler, AbsorbExPoint, Immediate, destination, super::resource::supports_ex_point_absorption;
     [30011] "AbsorbExPoint" => super::resource::Handler, AbsorbExPoint, Immediate, destination, super::resource::supports_ex_point_absorption;
     [20011] "AverageLife" => super::resource::Handler, AverageLife, Immediate, destination, super::resource::supports_average_life;
+    [60077] "ChangePowerStress" => super::resource::Handler, ChangePowerStress, Immediate, destination, super::resource::supports_stress;
     [50017] "ChangePower" => super::resource::Handler, ChangePower, Immediate, destination, @route(ConditionRouteOverride::Trigger { key: DefinitionKey::new(19201, "HasBuffId"), event: EventKind::SkillEffectStarted, phase: Some(SkillPhase::Immediate) }), super::resource::supports_power_change;
     [50037] "ChangePower" => super::resource::Handler, ChangePower, Immediate, destination;
     [60144] "RecoverPower" => super::resource::Handler, RecoverPower, Immediate, destination, super::resource::supports_recover_power;
     [60125] "RecoverPowerAndDelCardsUseSkill" => super::resource::Handler, RecoverPowerAndDelCardsUseSkill, Immediate, destination, super::resource::supports_recover_power_and_cast_cards;
     [60187] "AddPowerByCritCount" => super::resource::Handler, AddPowerByCritCount, Immediate, destination, super::resource::supports_power_by_critical_count;
     [60115] "TotalSkillRankToPower" => super::resource::Handler, TotalSkillRankToPower, Immediate, destination, super::resource::supports_total_skill_rank_power;
+    [60217] "CardRoundHighestEnergyToEmitter" => super::resource::Handler, CardRoundHighestEnergyToEmitter, Immediate, destination, arguments::none;
     [60152] "AddEmitterEnergy" => super::resource::Handler, AddEmitterEnergy, Immediate, destination, super::resource::supports_emitter_energy;
     [60153] "AddTeamEnergy" => super::resource::Handler, AddTeamEnergy, Immediate, setup_parent_destination, super::resource::supports_team_energy;
     [60264] "PerTypeBuffAddEnergyToTeam" => super::resource::Handler, PerTypeBuffAddEnergyToTeam, Immediate, setup_parent_destination, super::resource::supports_per_type_buff_energy;
@@ -692,6 +699,8 @@ behavior_definitions! {
     [60231] "RaspberryAddCount" => super::resource::Handler, RaspberryAddCount, Immediate, destination, super::resource::supports_raspberry_add_count;
     [60233] "RaspberryBigSkill" => super::resource::Handler, RaspberryBigSkill, Immediate, destination, super::resource::supports_raspberry_big_skill;
     [60189] "AddEnergyToCard" => super::card::Handler, AddEnergyToCard, Immediate, destination, super::card::supports_basic_card_energy;
+    [100035] "ProcessStoreClearTempCard" => super::card::Handler, ProcessStoreClearTempCard, AfterDamage, once_destination, arguments::none;
+    [60030] "ConvertAndUseCard" => super::card::Handler, ConvertAndUseCard, AfterDamage, once_destination, super::card::supports_card_conversion;
     [60041] "Enchant" => super::card::Handler, EnchantHand, Immediate, once_destination, super::card::supports_enchant_hand;
     [60285] "RemoveBuffToEnchant" => super::card::Handler, RemoveBuffToEnchant, Immediate, once_destination, super::card::supports_remove_buff_to_enchant;
     [50023] "ChangeToTempCards" => super::card::Handler, ChangeHandToTemporary, Immediate, once_destination, super::card::supports_mark_hand_temporary;
@@ -710,6 +719,7 @@ behavior_definitions! {
     [50036] "ConsumePowerDirectUseSkill" => super::use_skill::Handler, ConsumePowerDirectUseSkill, Immediate, destination, super::use_skill::supports_consume_power_direct_skill;
     [60262] "PerConsumeExPointDirectUseSkill" => super::use_skill::Handler, PerConsumeExPointDirectUseSkill, Immediate, destination, super::use_skill::supports_per_consume_ex_point_direct_use_skill;
     [60188] "ConsumePowerUseSkill" => super::use_skill::Handler, ConsumePowerUseSkill, Immediate, destination, super::use_skill::supports_consume_power_skill;
+    [60109] "ConsumeBuffOtherUseSkill" => super::brimley::Handler, ConsumeBuffOtherUseSkill, AfterDamage, once_destination, super::brimley::supports;
     [60121] "ConsumeBuffUseSkill" => super::use_skill::Handler, ConsumeBuffUseSkill, Immediate, once_destination, super::use_skill::supports_consume_buff_use_skill;
     [60128] "ConsumeBuffUseSkill2" => super::use_skill::Handler, ConsumeBuffUseSkill2, Immediate, once_destination, super::use_skill::supports_consume_buff_use_skill2;
     [60311] "ConsumeBuffUseSkill3" => super::use_skill::Handler, ConsumeBuffUseSkill3, Immediate, once_destination, super::use_skill::supports_consume_buff_use_skill3;
@@ -721,7 +731,7 @@ behavior_definitions! {
     [50039] "DirectUseSkillCard" => super::use_skill::Handler, DirectUseSkillCard, Immediate, plain, super::use_skill::supports_direct_skill_card;
     [50012] "DirectUseSkillNoAct" => super::use_skill::Handler, DirectUseSkillNoAct, Immediate, once_destination, super::use_skill::supports_direct_no_action_skill;
     [50038] "DirectUseSkillNoAct2" => super::use_skill::Handler, DirectUseSkillNoAct2, Immediate, destination, super::use_skill::supports_nested_skill;
-    [60223] "DirectUseSkillNotExtra" => super::use_skill::Handler, DirectUseSkillNotExtra, Immediate, parent_destination, super::use_skill::supports_nested_skill;
+    [60223] "DirectUseSkillNotExtra" => super::use_skill::Handler, DirectUseSkillNotExtra, Immediate, parent_destination, super::use_skill::supports_direct_not_extra;
     [60225] "RandomUseSkill" => super::use_skill::Handler, RandomUseSkill, Immediate, destination, super::use_skill::supports_random_skill;
     [60172] "Drive" => super::use_skill::Handler, Drive, Immediate, destination, super::use_skill::supports_drive;
     [60175] "DirectUseBigSkill" => super::use_skill::Handler, DirectUseBigSkill, Immediate, parent_destination, arguments::none;
@@ -741,6 +751,11 @@ behavior_definitions! {
     [20017] "AddBuffRound2" => super::buff::Handler, AddBuffRound2, AfterDamage, aggregated_destination;
     [20021] "AddBuffRanId" => super::buff::Handler, AddBuffRanId, AfterDamage, destination, super::buff::supports_random_pool;
     [20022] "AddBuffRanTypeId" => super::buff::Handler, AddBuffRanTypeId, AfterDamage, destination, super::buff::supports_random_pool;
+    [20023] "AddBuffRanTypeGroup" => super::buff::Handler, AddBuffRanTypeGroup, AfterDamage, destination, super::buff::supports_random_pool;
+    [60087] "ReboundBefore" => super::bullet::Handler, ReboundBefore, Immediate, destination, super::bullet::supports;
+    [60088] "AddBuffByTeamBulletConsume" => super::bullet::Handler, AddBuffByTeamBulletConsume, Immediate, destination, super::bullet::supports;
+    [60136] "ConsumeDiamondBuffUseSkill" => super::bullet::Handler, ConsumeDiamondBuffUseSkill, Immediate, destination, super::bullet::supports;
+    [60166] "RandomAddBuffByTargetBuffType" => super::buff::Handler, RandomAddBuffByTargetBuffType, Immediate, once_destination, super::buff::supports_random_add_by_target_buff_type;
     [100006] "AddBuffByHeroId" => super::buff::Handler, AddBuffByHeroId, AfterDamage, destination, super::buff::supports_add_buff_by_hero_id;
     [60029] "RemoveBuffToAddBuff" => super::buff::Handler, RemoveBuffToAddBuff, AfterDamage, destination, arguments::exactly_two;
     [60145] "AddBuffDuration" => super::buff::Handler, AddBuffDuration, Immediate, destination, arguments::exactly_two;
@@ -767,7 +782,9 @@ behavior_definitions! {
     [60248] "BuffSpread" => super::buff::Handler, BuffSpread, AfterDamage, destination, arguments::exactly_two;
     [60022] "BuffCountMulti" => super::buff::Handler, BuffCountMulti, AfterDamage, destination, super::buff::supports_count_multiplier;
     [50032] "ReplaceBuff" => super::buff::Handler, ReplaceBuff, Immediate, destination, arguments::exactly_four;
-    [60176] "ReplaceBuff2" => super::buff::Handler, ReplaceBuff2, Immediate, destination;
+    [60176] "ReplaceBuff2" => super::buff::Handler, ReplaceBuff2, Immediate, destination, super::buff::supports_replace_buff2;
+    [60181] "ChangeBuffById" => super::buff::Handler, ChangeBuffById, Immediate, destination, super::buff::supports_change_buff_by_id;
+    [60286] "RemoveShieldValueByAttrAndBuff" => super::shield::RemoveHandler, RemoveShieldValueByAttrAndBuff, Immediate, destination, super::shield::supports_remove;
     [50035] "AddBuffBasedOnEnemyBurnUseCount" => super::buff::Handler, AddBuffBasedOnEnemyBurnUseCount, Immediate, destination, arguments::exactly_two;
     [60059] "AddBurnBySkillAddBurnCount" => super::buff::Handler, AddBuffBySkillBuffAdditions, Immediate, destination, arguments::at_least_one;
     [60068] "AddBuffByBuffLayer" => super::buff::Handler, AddBuffByBuffLayer, Immediate, destination, arguments::exactly_three;
@@ -780,12 +797,19 @@ behavior_definitions! {
     [60191] "BloodPoolValueChange" => super::gauge::Handler, BloodPoolValueChange, AfterDamage, parent_destination, super::gauge::supports_shared_pool_mutation;
     [60210] "ConsumeBloodAddBuff" => super::gauge::Handler, ConsumeBloodAddBuff, Immediate, destination, @route(ConditionRouteOverride::Setup { key: DefinitionKey::new(57104, "NoBuffId"), stage: SetupStage::RoundStart, priority: 3 }), super::gauge::supports_consume_blood_add_buff;
     [60211] "ConsumeBloodAddBuff2" => super::gauge::Handler, ConsumeBloodAddBuff2, Immediate, destination, @route(ConditionRouteOverride::Setup { key: DefinitionKey::new(57104, "NoBuffId"), stage: SetupStage::RoundStart, priority: 3 }), super::gauge::supports_consume_blood_add_buff;
+    [100020] "ConsumeBloodPoolChangeBuff" => super::gauge::Handler, ConsumeBloodPoolChangeBuff, Immediate, destination, super::gauge::supports_blood_pool_spend;
+    [100021] "ConsumeBloodPoolDirectUseSkill" => super::gauge::Handler, ConsumeBloodPoolDirectUseSkill, Immediate, destination, super::gauge::supports_blood_pool_spend;
     [50019] "AddMagicCircle" => super::magic_circle::Handler, AddMagicCircle, Immediate, destination;
     [50021] "RemoveMagicCircleById" => super::magic_circle::Handler, RemoveMagicCircleById, Immediate, destination;
     [60076] "MagicCircleAttr" => super::magic_circle::Handler, MagicCircleAttr, Immediate, destination;
     [60270] "UpdateWangQiMagicCircle" => super::magic_circle::Handler, UpdateWangQiMagicCircle, Immediate, destination;
     [60195] "ElectricTransform" => super::electric::Handler, ElectricTransform, Immediate, destination, super::electric::supports;
     [100000] "EzioProps" => super::synchronization::Handler, EzioProps, Immediate, owner_destination, @route(ConditionRouteOverride::Setup { key: DefinitionKey::new(0, "None"), stage: SetupStage::Unconditional, priority: 0 }), super::synchronization::supports_props;
+    [100009] "EzioReuseDead" => super::synchronization::Handler, EzioReuseDead, Immediate, destination, super::synchronization::supports_death_follow_up;
+    [100008] "EzioOrigin" => super::synchronization::Handler, EzioOrigin, HitPassives, destination, super::synchronization::supports_effect;
+    [100011] "EzioBigSkillWeapon1" => super::synchronization::Handler, EzioBigSkillWeapon1, Immediate, owner_destination, @route(ConditionRouteOverride::Setup { key: DefinitionKey::new(0, "None"), stage: SetupStage::Unconditional, priority: 0 }), super::synchronization::supports_effect;
+    [100013] "EzioBigSkillWeapon3" => super::synchronization::Handler, EzioBigSkillWeapon3, Immediate, owner_destination, super::synchronization::supports_effect;
+    [100010] "EzioAddSynchronizationByDead" => super::synchronization::Handler, EzioAddSynchronizationByDead, Immediate, destination, arguments::positive_value;
     [100001] "EzioBigSkillTyp1" => super::synchronization::Handler, EzioBigSkillType1, AfterHit, destination, super::synchronization::supports_big_skill_rate;
     [100002] "EzioBigSkillTyp2" => super::synchronization::Handler, EzioBigSkillType2, AfterHit, destination, super::synchronization::supports_big_skill_rate;
     [100003] "EzioBigSkillEnd" => super::synchronization::Handler, EzioBigSkillEnd, AfterHit, destination, super::synchronization::supports_big_skill_end;
@@ -803,14 +827,16 @@ behavior_definitions! {
     [40006] "MonsterChange" => super::monster_change::Handler, MonsterChange, Immediate, destination, super::monster_change::supports;
     [40008] "MonsterChangeClearSelfCard" => super::monster_change::Handler, MonsterChangeClearSelfCard, Immediate, destination, super::monster_change::supports;
     [40020] "ImmediatelyMonster" => super::general::ImmediatelyMonsterHandler, ImmediatelyMonster, Immediate, once_destination, arguments::none;
-    [60074] "CatapultBuff" => super::poison::Handler, CatapultBuff, AfterDamage, destination;
-    [60110] "PoisonConvertToTargetBuff" => super::poison::Handler, PoisonConvertToTargetBuff, AfterDamage, destination;
+    [60074] "CatapultBuff" => super::poison::Handler, CatapultBuff, AfterDamage, destination, super::poison::supports_catapult;
+    [60110] "PoisonConvertToTargetBuff" => super::poison::Handler, PoisonConvertToTargetBuff, AfterDamage, destination, super::poison::supports_conversion;
     [60284] "PoisonConvertToPowerfulPoisonBuff" => super::poison::Handler, PoisonConvertToPowerfulPoisonBuff, AfterDamage, destination, super::poison::supports_conversion;
-    [60111] "ConsumePoisonSettleDeadlyPoison" => super::poison::Handler, ConsumePoisonSettleDeadlyPoison, AfterDamage, destination;
+    [60111] "ConsumePoisonSettleDeadlyPoison" => super::poison::Handler, ConsumePoisonSettleDeadlyPoison, AfterDamage, destination, arguments::positive_value;
     [100005] "Assassinate" => super::general::AssassinateHandler, Assassinate, Immediate, destination, arguments::none;
     [60037] "NotifyUpgradeHero" => super::general::Handler, NotifyUpgradeHero, Immediate, destination, super::general::supports_notify_upgrade;
     [60092] "NotifyHeroContract" => super::contract::Handler, NotifyHeroContract, Immediate, destination;
     [60093] "ContractEndClearBuff" => super::contract::EndHandler, ContractEndClearBuff, Immediate, destination;
+    [60229] "EnhanceSkill" => super::corvus::Handler, EnhanceSkill, Immediate, destination, super::corvus::supports_enhance;
+    [60230] "FocusShift" => super::corvus::Handler, FocusShift, Immediate, destination, super::corvus::supports_shift;
     [60198] "ClientEffect" => super::general::Handler, ClientEffect, Immediate, destination, arguments::at_least_one;
     [60304] "UnnamedClientEffect" => super::strengthen::Handler, UnnamedClientEffect, Immediate, destination;
     [60249] "AddMaxRound" => super::general::AddMaxRoundHandler, AddMaxRound, Immediate, destination;
@@ -821,6 +847,10 @@ behavior_definitions! {
     [60268] "ChangeScene" => super::scene::Handler, ChangeScene, Immediate, destination;
     [60058] "CareerRatioFix" => super::career::Handler, CareerRatioFix, Immediate, modifier;
     [50013] "ChangeCareer" => super::career::Handler, ChangeCareer, Immediate, destination;
+    [60061] "MoveFront" => super::movement::Handler, MoveFront, Immediate, once_destination;
+    [60062] "MoveBack" => super::movement::Handler, MoveBack, Immediate, once_destination;
+    [60063] "MoveChangePosition" => super::movement::Handler, MoveChangePosition, Immediate, once_destination;
+    [60090] "IgnoreResistance" => super::movement::Handler, IgnoreResistance, Immediate, once_destination;
     [100036] "SkillChangeAttackCareer" => super::career::Handler, ChangeAttackCareer, Immediate, modifier;
     [60299] "SetCareerRestraint" => super::career::Handler, SetCareerRestraint, Immediate, modifier, arguments::none;
     [40003] "AddAct" => super::action_point::Handler, AddAct, Immediate, round_modifier_only;
@@ -831,7 +861,7 @@ behavior_definitions! {
     [60036] "ConsumeBuffChangeTargets" => super::skill_modifier::Handler, ConsumeBuffChangeTargets, SourceOpening, destination, super::skill_modifier::supports_consume;
     [60034] "ConsumeBuffUpSkillDamageRate" => super::skill_modifier::Handler, ConsumeBuffUpSkillDamageRate, Immediate, destination, super::skill_modifier::supports_consume;
     [60307] "FoundationCounterClear" => super::foundation_counter::Handler, FoundationCounterClear, Immediate, destination;
-    [60035] "ConsumeBuffAttrFix" => super::skill_modifier::Handler, ConsumeBuffAttrFix, Immediate, destination;
+    [60035] "ConsumeBuffAttrFix" => super::skill_modifier::Handler, ConsumeBuffAttrFix, Immediate, destination, super::skill_modifier::supports_consumed_attribute;
     [100019] "ConsumeBuffFixMixedRate" => super::skill_modifier::Handler, ConsumeBuffFixMixedRate, Immediate, destination, super::skill_modifier::supports_mixed_rate;
     [60206] "CreateAdditionalDamageAddBuff" => super::additional_damage::Handler, CreateAdditionalDamageAddBuff, Immediate, destination;
     [60209] "NuoDiKaDamage" => super::nuo_di_ka::Handler, NuoDiKaDamage, Immediate, destination;
@@ -840,6 +870,10 @@ behavior_definitions! {
     [10001] "SkillRateUp" => super::rate::Handler, SkillRateUp, Immediate, modifier, arguments::at_least_one;
     [10002] "SkillRateUp1" => super::rate::Handler, SkillRateUp1, Immediate, modifier, super::rate::supports_status_skill_rate;
     [10003] "SkillRateUp2" => super::rate::Handler, SkillRateUp2, Immediate, modifier, super::rate::supports_status_skill_rate;
+    [10012] "SkillRateUpBuffType" => super::rate::Handler, SkillRateUpBuffType, Immediate, modifier, super::rate::supports_distinct_status_rate;
+    [60235] "AddRateAndBuffByCardRank" => super::argus::Handler, AddRateAndBuffByCardRank, Immediate, destination;
+    [60236] "DirectUseSkillByCardRank" => super::argus::Handler, DirectUseSkillByCardRank, AfterHit, destination;
+    [60028] "ConsumePowerSkillRateUp" => super::rate::Handler, ConsumePowerSkillRateUp, Immediate, destination, super::rate::supports_power_rate;
     [10009] "SkillRateUpExPoint" => super::rate::Handler, SkillRateUpExPoint, Immediate, modifier, arguments::exactly_one;
     [60224] "ExPointCompareFix" => super::rate::Handler, ExPointCompareFix, Immediate, once_destination, super::rate::supports_ex_point_compare;
     [60067] "SkillRateUpCardLevel" => super::rate::Handler, SkillRateUpCardLevel, Immediate, modifier, super::rate::supports_card_rank_skill_rate;
@@ -850,7 +884,7 @@ behavior_definitions! {
     [100030] "TwinsUpByCounter" => super::rate::Handler, ConduitRateByConsumedPower, Immediate, modifier, @route(ConditionRouteOverride::Trigger { key: DefinitionKey::new(203, "None"), event: EventKind::SkillAction, phase: Some(SkillPhase::SourceOpening) }), super::rate::supports_conduit_rate;
     [100031] "TwinsPowerUp" => super::rate::Handler, ConduitPowerUp, Immediate, modifier, @route(ConditionRouteOverride::Trigger { key: DefinitionKey::new(203, "None"), event: EventKind::SkillAction, phase: Some(SkillPhase::SourceOpening) }), super::rate::supports_conduit_power_up;
     [60243] "CrystalAddSkillRate" => super::rate::Handler, CrystalAddSkillRate, Immediate, destination, super::rate::supports_crystal_skill_rate;
-    [60244] "CrystalAddCardRank" => super::rate::Handler, CrystalAddCardRank, Immediate, destination;
+    [60244] "CrystalAddCardRank" => super::rate::Handler, CrystalAddCardRank, Immediate, destination, super::rate::supports_fixed_crystal_rate;
     [60086] "BulletCritRateAlter" => super::rate::Handler, BulletCritRateAlter, Immediate, context_modifier, super::rate::supports_bullet_crit_rate;
     [40001] "CritRateAlter" => super::rate::Handler, CritRateAlter, Immediate, modifier, super::rate::supports_crit_rate_alter;
     [100023] "CritRateAlter2" => super::rate::Handler, CritRateAlter2, Immediate, modifier, super::rate::supports_crit_rate_alter;
@@ -863,10 +897,12 @@ behavior_definitions! {
     [30014] "OriginDamage" => crate::engine::damage::handler::Handler, OriginDamage, Immediate, settled_destination, crate::engine::damage::handler::supports_origin_damage;
     [30015] "OriginDamageCanCrit" => crate::engine::damage::handler::Handler, OriginDamageCanCrit, Immediate, destination, crate::engine::damage::handler::supports_origin_damage;
     [60146] "OriginDamageByTeamAttr" => crate::engine::damage::handler::Handler, OriginDamageByTeamAttr, AfterDamage, plain, crate::engine::damage::handler::supports_team_attr_damage;
-    [60127] "OriginDamageByAttrAndBuffGroupSize" => crate::engine::damage::handler::Handler, OriginDamageByAttrAndBuffGroupSize, AfterDamage, plain;
+    [60119] "ConsumeHpOriginDamage" => crate::engine::damage::handler::Handler, ConsumeHpOriginDamage, Immediate, destination, crate::engine::damage::handler::supports_consume_hp_origin_damage;
+    [60127] "OriginDamageByAttrAndBuffGroupSize" => crate::engine::damage::handler::Handler, OriginDamageByAttrAndBuffGroupSize, AfterDamage, destination, crate::engine::damage::handler::supports_origin_group_damage;
     [60282] "ButterflyDamage" => crate::engine::damage::handler::Handler, ButterflyDamage, AfterDamage, destination, @route(ConditionRouteOverride::Trigger { key: DefinitionKey::new(2081, "None"), event: EventKind::SkillAction, phase: Some(SkillPhase::AfterDamage) }), crate::engine::damage::handler::supports_butterfly_damage;
     [20001] "Heal" => crate::engine::damage::handler::Handler, Heal, AfterDamage, destination, crate::engine::damage::handler::supports_heal;
     [90001] "Heal" => crate::engine::damage::handler::Handler, Heal, AfterDamage, destination, crate::engine::damage::handler::supports_heal;
+    [60162] "EmptyHealCantCrit" => crate::engine::damage::handler::Handler, EmptyHealCantCrit, AfterDamage, once_destination, crate::engine::damage::handler::supports_empty_heal;
     [20016] "HealCantCrit" => crate::engine::damage::handler::Handler, HealCantCrit, AfterDamage, destination, crate::engine::damage::handler::supports_attr_heal;
     [60232] "HealByTwoAttr" => crate::engine::damage::handler::Handler, HealByTwoAttr, AfterDamage, destination, crate::engine::damage::handler::supports_two_attr_heal;
     [60179] "HealOrAddBuffByHp" => super::heal_or_buff::Handler, HealOrAddBuffByHp, AfterDamage, destination, super::heal_or_buff::supports;
@@ -883,13 +919,14 @@ behavior_definitions! {
     [60334] "HedoneAddDevicePower" => super::hedone_device_power::Handler, HedoneAddDevicePower, Immediate, destination;
     [60212] "LostAllLifeByAttr" => crate::engine::damage::handler::Handler, LostAllLifeByAttr, Immediate, destination, crate::engine::damage::handler::supports_lost_all_life_by_attr;
     [60216] "DamageRealLostLife" => crate::engine::damage::handler::Handler, DamageRealLostLife, Immediate, destination, crate::engine::damage::handler::supports_damage_real_lost_life;
-    [60038] "OriginDamageFromInjuryBankBuff" => super::injury_bank::Handler, OriginDamageFromInjuryBankBuff, AfterDamage, destination;
-    [60052] "OriginDamageFromInjuryBankBuff" => super::injury_bank::Handler, OriginDamageFromInjuryBankBuff, AfterDamage, destination;
-    [60039] "RealDamageSelfAndAddBuffToTarget" => super::injury_bank::Handler, RealDamageSelfAndAddBuffToTarget, Immediate, destination;
-    [60040] "ClearInjuryBankBuffOriginDamage" => super::injury_bank::Handler, ClearInjuryBankBuffOriginDamage, AfterDamage, destination;
-    [20009] "Detonate2" => super::detonate::Handler, Detonate2, AfterDamage, destination;
+    [60038] "OriginDamageFromInjuryBankBuff" => super::injury_bank::Handler, OriginDamageFromInjuryBankBuff, AfterDamage, destination, arguments::positive_value;
+    [60052] "OriginDamageFromInjuryBankBuff" => super::injury_bank::Handler, OriginDamageFromInjuryBankBuff, AfterDamage, destination, arguments::positive_value;
+    [60039] "RealDamageSelfAndAddBuffToTarget" => super::injury_bank::Handler, RealDamageSelfAndAddBuffToTarget, Immediate, destination, super::injury_bank::supports_loss;
+    [60040] "ClearInjuryBankBuffOriginDamage" => super::injury_bank::Handler, ClearInjuryBankBuffOriginDamage, AfterDamage, destination, super::injury_bank::supports_clear;
+    [20009] "Detonate2" => super::detonate::Handler, Detonate2, AfterDamage, destination, super::detonate::supports_detonation;
     [60083] "SettleDotAndCostDotDuration" => super::periodic::Handler, SettleDotAndCostDotDuration, AfterDamage, destination, super::periodic::supports;
     [60073] "SettleDotAndCostDotDuration" => super::periodic::Handler, SettleDotAndCostDotDuration, Immediate, destination, super::periodic::supports;
+    [60118] "SupplyShield" => super::shield::Handler, SupplyShield, Immediate, destination;
     [60183] "SupplyShield2" => super::shield::ChildUidHandler, SupplyShield2, Immediate, destination;
     [60259] "SupplyShield2" => super::shield::Handler, SupplyShield2, Immediate, destination;
     [60263] "FocusAllEntityBuff" => super::focus_all_entity_buff::Handler, FocusAllEntityBuff, Immediate, destination, super::focus_all_entity_buff::supports_arguments;

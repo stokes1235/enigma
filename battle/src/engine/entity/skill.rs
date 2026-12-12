@@ -1,94 +1,84 @@
 use sonettobuf::CardInfo;
 use std::collections::HashMap;
 
-use super::input::HeroBuildInput;
+use super::{destiny::Destiny, input::HeroBuildInput};
 
 pub struct Skill;
 
 impl Skill {
     pub fn get(
         hero: &HeroBuildInput,
-        is_sub: bool,
+        _is_sub: bool,
         destiny: Option<&HashMap<i32, i32>>,
     ) -> (Vec<i32>, Vec<i32>) {
-        Self::groups(
+        let game = crate::catalog::BattleCatalog::global().game_data();
+        let (first, second, _) = Self::loadout(game, hero, destiny);
+        (first, second)
+    }
+
+    pub fn get_ex(hero: &HeroBuildInput, destiny: Option<&HashMap<i32, i32>>) -> i32 {
+        Self::loadout(
             crate::catalog::BattleCatalog::global().game_data(),
             hero,
-            is_sub,
             destiny,
         )
+        .2
+    }
+
+    pub(crate) fn trial_loadout(
+        game: &config::GameDB,
+        trial: &config::hero_trial::HeroTrial,
+        rank: i32,
+    ) -> (Vec<i32>, Vec<i32>, i32) {
+        let hero = HeroBuildInput {
+            hero_id: trial.hero_id,
+            rank,
+            ex_skill_level: trial.ex_skill_lv,
+            destiny_stone: trial.facets_id,
+            destiny_rank: trial.facetslevel,
+            ..Default::default()
+        };
+        let destiny = Destiny::exchanges(game, hero.destiny_stone, hero.destiny_rank);
+        Self::loadout(game, &hero, destiny.as_ref())
     }
 
     pub(crate) fn loadout(
         game: &config::GameDB,
         hero: &HeroBuildInput,
-        is_sub: bool,
         destiny: Option<&HashMap<i32, i32>>,
     ) -> (Vec<i32>, Vec<i32>, i32) {
-        let (group1, group2) = Self::groups(game, hero, is_sub, destiny);
-        let ex_skill = Self::ex(game, hero, destiny);
-        (group1, group2, ex_skill)
-    }
-
-    fn groups(
-        game: &config::GameDB,
-        hero: &HeroBuildInput,
-        is_sub: bool,
-        destiny: Option<&HashMap<i32, i32>>,
-    ) -> (Vec<i32>, Vec<i32>) {
-        let (mut sg1, mut sg2) = if is_sub {
-            (
-                Self::get_from_character(game, hero.hero_id, 1),
-                Self::get_from_character(game, hero.hero_id, 2),
-            )
-        } else if let Some(gear) =
-            game.equipped_gear(hero.hero_id, &hero.extra_str, hero.ex_skill_level)
-        {
-            (
-                configured_skill_ids(game, &gear.skill_group1),
-                configured_skill_ids(game, &gear.skill_group2),
-            )
-        } else {
-            let (group1, group2, _) =
-                Self::active_skills(game, hero.hero_id, hero.rank, hero.ex_skill_level);
-            (group1, group2)
-        };
+        let level = hero.ex_skill_level;
+        let (mut first, mut second, mut ultimate) =
+            if let Some(gear) = game.equipped_gear(hero.hero_id, &hero.extra_str, level) {
+                (
+                    configured_skill_ids(game, &gear.skill_group1),
+                    configured_skill_ids(game, &gear.skill_group2),
+                    gear.skill_ex,
+                )
+            } else {
+                Self::active_skills(game, hero.hero_id, hero.rank, level)
+            };
         if let Some(map) = destiny {
-            Self::apply_exchange(&mut sg1, map);
-            Self::apply_exchange(&mut sg2, map);
+            Self::apply_exchange(&mut first, map);
+            Self::apply_exchange(&mut second, map);
+            ultimate = map.get(&ultimate).copied().unwrap_or(ultimate);
+            for row in Destiny::portrait_rows(game, hero.destiny_stone, hero.destiny_rank, level) {
+                if !row.skill_group1.trim().is_empty() {
+                    first = configured_skill_ids(game, &row.skill_group1);
+                }
+                if !row.skill_group2.trim().is_empty() {
+                    second = configured_skill_ids(game, &row.skill_group2);
+                }
+                if row.skill_ex > 0 {
+                    ultimate = row.skill_ex;
+                }
+            }
         }
-        let talents = game.talent_exchanges(hero.hero_id, &hero.extra_str, hero.ex_skill_level);
-        for id in sg1.iter_mut().chain(sg2.iter_mut()) {
+        let talents = game.talent_exchanges(hero.hero_id, &hero.extra_str, level);
+        for id in first.iter_mut().chain(&mut second) {
             *id = talent_exchange(*id, &talents);
         }
-
-        (sg1, sg2)
-    }
-
-    pub fn get_ex(hero: &HeroBuildInput, destiny: Option<&HashMap<i32, i32>>) -> i32 {
-        Self::ex(
-            crate::catalog::BattleCatalog::global().game_data(),
-            hero,
-            destiny,
-        )
-    }
-
-    fn ex(
-        game: &config::GameDB,
-        hero: &HeroBuildInput,
-        destiny: Option<&HashMap<i32, i32>>,
-    ) -> i32 {
-        let ex = game
-            .equipped_gear(hero.hero_id, &hero.extra_str, hero.ex_skill_level)
-            .map(|gear| gear.skill_ex)
-            .unwrap_or_else(|| {
-                Self::active_skills(game, hero.hero_id, hero.rank, hero.ex_skill_level).2
-            });
-        let ex = destiny.and_then(|map| map.get(&ex).copied()).unwrap_or(ex);
-        talent_exchange(
-            ex,
-            &game.talent_exchanges(hero.hero_id, &hero.extra_str, hero.ex_skill_level),
-        )
+        (first, second, talent_exchange(ultimate, &talents))
     }
 
     pub fn get_skill_groups_with_destiny(
@@ -114,14 +104,6 @@ impl Skill {
             0,
             ex_level,
         )
-    }
-
-    fn get_from_character(game: &config::GameDB, hero_id: i32, group: i32) -> Vec<i32> {
-        let Some(character) = game.character.get(hero_id) else {
-            tracing::warn!("Character {} not found", hero_id);
-            return vec![];
-        };
-        parse_skill_group(&character.skill, group)
     }
 
     pub(crate) fn active_skills(

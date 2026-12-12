@@ -1,6 +1,74 @@
 use super::{ParsedConditionKind, parse::parse_i32_args};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SpellGroup {
+    Attack,
+    Debuff,
+    Buff,
+}
+
+impl SpellGroup {
+    fn parse(args: &[String]) -> Option<Self> {
+        let [tags] = args else {
+            return None;
+        };
+        match tags.as_str() {
+            "1,2" => Some(Self::Attack),
+            "3" => Some(Self::Debuff),
+            "4" => Some(Self::Buff),
+            _ => None,
+        }
+    }
+
+    pub fn count(
+        self,
+        source_uid: i64,
+        managers: &crate::engine::manager::BattleManagers,
+        require_max: bool,
+    ) -> i32 {
+        let mut counts = [0_i32; 3];
+        let team = managers.buff.team_type(source_uid);
+        for card in managers.card.hand() {
+            let Some(skill_id) = card.skill_id else {
+                continue;
+            };
+            // Ultimates and precasts still in the hand contribute their tags.
+            if card
+                .uid
+                .is_some_and(|uid| managers.buff.team_type(uid) != team)
+            {
+                continue;
+            }
+            let tag = match managers.catalog().skill_effect_tag(skill_id) {
+                1 | 2 => Self::Attack,
+                3 => Self::Debuff,
+                4 => Self::Buff,
+                _ => continue,
+            };
+            counts[tag as usize] += 1;
+        }
+        let count = counts[self as usize];
+        if require_max {
+            i32::from(count > 0 && counts.iter().all(|&n| n <= count))
+        } else {
+            count
+        }
+    }
+}
+
+pub fn max_effect_tag(_: i32, _: &str, args: &[String]) -> Option<ParsedConditionKind> {
+    Some(ParsedConditionKind::MaxCardEffectTag(SpellGroup::parse(
+        args,
+    )?))
+}
+
+pub fn effect_tag_count(_: i32, _: &str, args: &[String]) -> Option<ParsedConditionKind> {
+    Some(ParsedConditionKind::CardEffectTagCount(SpellGroup::parse(
+        args,
+    )?))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AnchorOrder {
     Earlier,
     Later,
