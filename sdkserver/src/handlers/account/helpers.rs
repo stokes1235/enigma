@@ -127,7 +127,7 @@ pub fn generate_session_id() -> String {
     bytes.iter().map(|b| format!("{:02x}", b)).collect()
 }
 
-/// Mask email for display (e.g., "steve@gmail.com" -> "ste****@gmail.com")
+/// Mask email for display (e.g., "user@example.com" -> "use****@example.com")
 pub fn mask_email(email: &str) -> String {
     if let Some(at_pos) = email.find('@') {
         let (local, domain) = email.split_at(at_pos);

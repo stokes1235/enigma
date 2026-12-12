@@ -1,6 +1,6 @@
 # The Three Doors
 
-The Three Doors exploration implementation originated in `stokes1235/enigma` commit `6b8246109c139795d0192483b8e2fc4fa99bdc9c` and incorporates the subsequent exploration-specific changes from the `The-Three-Doors` branch.
+The Three Doors exploration implementation originated in commit `6b8246109c139795d0192483b8e2fc4fa99bdc9c` and incorporates the subsequent exploration-specific changes from the `The-Three-Doors` branch.
 
 The server stores map state, items and encounter state per player. It handles map entry and resume, movement, chests, archives, runes, pressure plates, rocks, spikes, pipes, light puzzles, bonus scenes, map exits and exploration battles where supported by the ported implementation. Embedded layout data covers maps 101–103, 201–203 and 301–303. The presence of a layout does not imply that every object or puzzle on the map is implemented: unsupported effects and mechanics are rejected rather than treated as completed. Pipe and light interactions, in particular, are currently limited to maps 201 and 301 respectively.
 

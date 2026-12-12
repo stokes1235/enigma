@@ -1,8 +1,9 @@
 3.9-handoff 深眠域、醒梦域更新（2026-12-12）
 
 安装：
-1. 退出游戏和启动器，停止 gameserver。
-2. 用本包 gameserver.exe 替换 Server 中的同名文件。
+1. 退出游戏和启动器，停止三个服务端程序。
+2. 将本包 gameserver.exe、sdkserver.exe、muipserver.exe 一起复制到 Server，覆盖同名文件。
+   如果已安装本次深眠域更新，只为修复旧 SDK 的迁移 137 启动错误，单独替换 sdkserver.exe 后重启即可。
 3. 合并本包 data 文件夹。若 config.toml 的 paths.excel_data 使用自定义目录，
    将 data/excel2json/task_weekwalk_ver2.json 放入该实际目录。
 4. 将 apply-weekwalk-config.cmd、apply-weekwalk-config.ps1、weekwalk-v2-current.toml
@@ -22,7 +23,4 @@
 启动日志版本标记：Build: 3.9-handoff-weekwalk-access-20261212
 本包不附带存档，也不要求哈希校验。
 
-联合邮报术阵排查：
-收到的客户端配置和 Lua 脚本已包含鹭鸶剪、葛天的术阵标签；
-使用这些实际文件重放统计和显示代码，队伍应显示术阵 2/4。
-实机显示差异仍需确认运行时资源及缓存，不能据此宣称客户端问题已修复。
+本版 SDK 包含 3.9 客户端资源检查修正。已安装上一版深眠域更新的用户只需替换 sdkserver.exe。

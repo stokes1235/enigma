@@ -1,17 +1,15 @@
 #!/usr/bin/env bash
 set -euo pipefail
 project_dir="$(cd "$(dirname "$0")/.." && pwd)"
-build_root=/opt/data/private/1999/enigma-v65-remote-build-20261031
-sdk="$build_root/cache/cargo-xwin/xwin"
-clang="$build_root/llvm/bin/clang"
+sdk="${R1999_XWIN_SDK:-${XDG_CACHE_HOME:-$HOME/.cache}/cargo-xwin/xwin}"
+clang="${CLANG:-clang}"
 kernel32="$sdk/sdk/lib/um/x86_64/kernel32.Lib"
-test_dir="$(mktemp -d /tmp/r1999-launcher-test-XXXXXX)"
+test_dir="$(mktemp -d -t r1999-launcher-test-XXXXXX)"
 trap 'rm -rf "$test_dir"' EXIT
 mkdir -p "$test_dir/game" "$test_dir/launcher"
 cd "$project_dir"
-PYTHONPATH=/tmp/r1999-ult-lua-runtime python3 tests/prepare_native.py "$test_dir/game"
-PYTHONPATH=/tmp/r1999-ult-lua-runtime python3 tests/prepare_hook.py "$test_dir/game"
-export LD_LIBRARY_PATH="$build_root/compat/lib/x86_64-linux-gnu"
+python3 tests/prepare_native.py "$test_dir/game"
+python3 tests/prepare_hook.py "$test_dir/game"
 inc=(-isystem "$sdk/crt/include" -isystem "$sdk/sdk/include/ucrt" -isystem "$sdk/sdk/include/shared" -isystem "$sdk/sdk/include/um")
 flags=(--target=x86_64-pc-windows-msvc -fuse-ld=lld -nostdlib -fno-builtin -fno-stack-protector)
 if [[ "${1:-}" == "--release-artifact" ]]; then
@@ -48,9 +46,8 @@ text = ('[paths]\nlauncher=' + winpath(root/'game/mock_launcher.exe')
 (root/'launcher/ultimate-skip.ini').write_text(text, encoding='utf-16')
 PY
 export WINEDEBUG=-all
-export WINEPREFIX=/tmp/r1999-ultimate-native-prefix
-export LD_LIBRARY_PATH="$build_root/client-headless-20261102/runtime/usr/lib/x86_64-linux-gnu"
-wine="$build_root/client-headless-20261102/wine10/opt/wine-stable/bin/wine64"
+export WINEPREFIX="${WINEPREFIX:-$test_dir/wine-prefix}"
+wine="${WINE:-wine64}"
 cd "$test_dir/launcher"
 timeout 20 "$wine" ultimate-skip.exe > "$test_dir/output.log" 2>&1
 for _ in $(seq 1 100); do

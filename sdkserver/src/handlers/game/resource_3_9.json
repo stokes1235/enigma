@@ -1,0 +1,250 @@
+{
+  "en-HD": {
+    "109.0": null
+  },
+  "en-opexplore": {
+    "109.106": {
+      "download_url": "https://optionalres-res-hw.sl916.com/uploadzip/60001/4/63",
+      "download_url_bak": "https://optionalres-res-bak-hw.sl916.com/uploadzip/60001/4/63",
+      "latest_ver": "109.106",
+      "res": []
+    }
+  },
+  "en-oppartygame": {
+    "109.0": null
+  },
+  "en-opsodache": {
+    "109.0": null
+  },
+  "en-opveract": {
+    "109.130": {
+      "download_url": "https://optionalres-res-hw.sl916.com/uploadzip/60001/4/63",
+      "download_url_bak": "https://optionalres-res-bak-hw.sl916.com/uploadzip/60001/4/63",
+      "latest_ver": "109.130",
+      "res": []
+    }
+  },
+  "jp-opexplore": {
+    "109.0": {
+      "download_url": "https://optionalres-res-hw.sl916.com/uploadzip/60001/4/63",
+      "download_url_bak": "https://optionalres-res-bak-hw.sl916.com/uploadzip/60001/4/63",
+      "latest_ver": "109.106",
+      "res": [
+        {
+          "hash": "135e3e3d4d4911bf709e516c743e54d4",
+          "length": 7974363,
+          "name": "60001_2_109.106_jp-opexplore.zip",
+          "order": 2
+        }
+      ]
+    }
+  },
+  "jp-oppartygame": {
+    "109.0": null
+  },
+  "jp-opsodache": {
+    "109.0": null
+  },
+  "jp-opveract": {
+    "109.0": {
+      "download_url": "https://optionalres-res-hw.sl916.com/uploadzip/60001/4/63",
+      "download_url_bak": "https://optionalres-res-bak-hw.sl916.com/uploadzip/60001/4/63",
+      "latest_ver": "109.130",
+      "res": [
+        {
+          "hash": "81a118e6e7a861eb2c806d267b5f6367",
+          "length": 1032975780,
+          "name": "merge/c86cc7cb64c43a49f80b6ecfb0f2db47_1.zip",
+          "order": 1
+        },
+        {
+          "hash": "b5835f9fdbe3893824ac42123cadad2e",
+          "length": 91853581,
+          "name": "merge/c86cc7cb64c43a49f80b6ecfb0f2db47_2.zip",
+          "order": 1
+        }
+      ]
+    }
+  },
+  "kr-opexplore": {
+    "109.0": {
+      "download_url": "https://optionalres-res-hw.sl916.com/uploadzip/60001/4/63",
+      "download_url_bak": "https://optionalres-res-bak-hw.sl916.com/uploadzip/60001/4/63",
+      "latest_ver": "109.106",
+      "res": [
+        {
+          "hash": "9b09b620253ab73141864d9c8921da79",
+          "length": 7885180,
+          "name": "60001_2_109.106_kr-opexplore.zip",
+          "order": 2
+        }
+      ]
+    }
+  },
+  "kr-oppartygame": {
+    "109.0": null
+  },
+  "kr-opsodache": {
+    "109.0": null
+  },
+  "kr-opveract": {
+    "109.0": {
+      "download_url": "https://optionalres-res-hw.sl916.com/uploadzip/60001/4/63",
+      "download_url_bak": "https://optionalres-res-bak-hw.sl916.com/uploadzip/60001/4/63",
+      "latest_ver": "109.130",
+      "res": [
+        {
+          "hash": "f176103cc25fb48aede3d6f906313019",
+          "length": 1047803836,
+          "name": "merge/f03a25cdd4f3b7ae5aaabf5af1f36617_1.zip",
+          "order": 1
+        }
+      ]
+    }
+  },
+  "media-HD": {
+    "109.0": null
+  },
+  "media-opexplore": {
+    "109.106": {
+      "download_url": "https://optionalres-res-hw.sl916.com/uploadzip/60001/4/63",
+      "download_url_bak": "https://optionalres-res-bak-hw.sl916.com/uploadzip/60001/4/63",
+      "latest_ver": "109.106",
+      "res": []
+    }
+  },
+  "media-oppartygame": {
+    "109.0": {
+      "download_url": "https://optionalres-res-hw.sl916.com/uploadzip/60001/4/63",
+      "download_url_bak": "https://optionalres-res-bak-hw.sl916.com/uploadzip/60001/4/63",
+      "latest_ver": "109.110",
+      "res": [
+        {
+          "hash": "e7830496c440dd498f4269123652ed6b",
+          "length": 4023,
+          "name": "60001_2_109.110_media-oppartygame.zip",
+          "order": 2
+        }
+      ]
+    }
+  },
+  "media-opsodache": {
+    "109.0": {
+      "download_url": "https://optionalres-res-hw.sl916.com/uploadzip/60001/4/63",
+      "download_url_bak": "https://optionalres-res-bak-hw.sl916.com/uploadzip/60001/4/63",
+      "latest_ver": "109.128",
+      "res": [
+        {
+          "hash": "7e952e2a5e321e5fd27907c563009a9c",
+          "length": 149729,
+          "name": "60001_2_109.128_media-opsodache.zip",
+          "order": 2
+        }
+      ]
+    }
+  },
+  "media-opveract": {
+    "109.130": {
+      "download_url": "https://optionalres-res-hw.sl916.com/uploadzip/60001/4/63",
+      "download_url_bak": "https://optionalres-res-bak-hw.sl916.com/uploadzip/60001/4/63",
+      "latest_ver": "109.130",
+      "res": []
+    }
+  },
+  "res-HD": {
+    "109.130": {
+      "download_url": "https://optionalres-res-hw.sl916.com/uploadzip/60001/4/63",
+      "download_url_bak": "https://optionalres-res-bak-hw.sl916.com/uploadzip/60001/4/63",
+      "latest_ver": "109.130",
+      "res": []
+    }
+  },
+  "res-opexplore": {
+    "109.120": {
+      "download_url": "https://optionalres-res-hw.sl916.com/uploadzip/60001/4/63",
+      "download_url_bak": "https://optionalres-res-bak-hw.sl916.com/uploadzip/60001/4/63",
+      "latest_ver": "109.120",
+      "res": []
+    }
+  },
+  "res-oppartygame": {
+    "109.0": {
+      "download_url": "https://optionalres-res-hw.sl916.com/uploadzip/60001/4/63",
+      "download_url_bak": "https://optionalres-res-bak-hw.sl916.com/uploadzip/60001/4/63",
+      "latest_ver": "109.124",
+      "res": [
+        {
+          "hash": "4ad2fba9414776a6668ba732e1ae1513",
+          "length": 107451143,
+          "name": "merge/b4f245aa9e5f7bd72dafae873cdf7e50_1.zip",
+          "order": 1
+        }
+      ]
+    }
+  },
+  "res-opsodache": {
+    "109.0": {
+      "download_url": "https://optionalres-res-hw.sl916.com/uploadzip/60001/4/63",
+      "download_url_bak": "https://optionalres-res-bak-hw.sl916.com/uploadzip/60001/4/63",
+      "latest_ver": "109.130",
+      "res": [
+        {
+          "hash": "532522857331cfd0ea2a7da9e6fd0fb4",
+          "length": 147018023,
+          "name": "merge/098415a189c60339ff0df3167c063590_1.zip",
+          "order": 1
+        }
+      ]
+    }
+  },
+  "res-opveract": {
+    "109.130": {
+      "download_url": "https://optionalres-res-hw.sl916.com/uploadzip/60001/4/63",
+      "download_url_bak": "https://optionalres-res-bak-hw.sl916.com/uploadzip/60001/4/63",
+      "latest_ver": "109.130",
+      "res": []
+    }
+  },
+  "zh-opexplore": {
+    "109.0": {
+      "download_url": "https://optionalres-res-hw.sl916.com/uploadzip/60001/4/63",
+      "download_url_bak": "https://optionalres-res-bak-hw.sl916.com/uploadzip/60001/4/63",
+      "latest_ver": "109.106",
+      "res": [
+        {
+          "hash": "8c9c2f6170faa7a143da6f6da9a8287f",
+          "length": 6606731,
+          "name": "60001_2_109.106_zh-opexplore.zip",
+          "order": 2
+        }
+      ]
+    }
+  },
+  "zh-oppartygame": {
+    "109.0": null
+  },
+  "zh-opsodache": {
+    "109.0": null
+  },
+  "zh-opveract": {
+    "109.0": {
+      "download_url": "https://optionalres-res-hw.sl916.com/uploadzip/60001/4/63",
+      "download_url_bak": "https://optionalres-res-bak-hw.sl916.com/uploadzip/60001/4/63",
+      "latest_ver": "109.130",
+      "res": [
+        {
+          "hash": "10747778e46ca5a3eb5a028a6c18d32e",
+          "length": 1043264408,
+          "name": "merge/1ab66a382ee7f0f08172b4ddb1cd9203_1.zip",
+          "order": 1
+        },
+        {
+          "hash": "aa9bfdb3b08fd515b140f4ab02d86999",
+          "length": 211022922,
+          "name": "merge/1ab66a382ee7f0f08172b4ddb1cd9203_2.zip",
+          "order": 1
+        }
+      ]
+    }
+  }
+}

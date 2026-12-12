@@ -2,7 +2,7 @@
 
 ### Current supported version: **3.9.0 Steam & Global client.**
 
-[![Build and Release](https://github.com/yoncodes/enigma/actions/workflows/rust.yml/badge.svg)](https://github.com/yoncodes/enigma/actions/workflows/rust.yml)
+[3.9 update and installation notes](HANDOFF-20261212.md)
 
 ---
 
@@ -16,13 +16,13 @@ The project is still under active development. Added support for certain game me
 
 ## Quick start
 
-1. Download the matching builds from the [Releases page](https://github.com/yoncodes/enigma/releases):
+1. Download the Windows x64 update ZIP from this repository’s **Releases** page. It includes the following matching executables.
 
    - `gameserver`
    - `sdkserver`
    - `muipserver` (optional gm panel)
 
-2. Extract the archives into the same folder.
+2. Stop the servers and back up your database. Extract the ZIP into the server directory, keeping the three executables together. For an existing installation, follow the [configuration instructions](tools/weekwalk-current-season/使用说明.txt).
 
 3. Download [sonetto-data](https://gitlab.com/yoncodes/sonetto-data). Copy its `excel2json` folder into `data` beside `gameserver`:
 
@@ -30,7 +30,7 @@ The project is still under active development. Added support for certain game me
 data/excel2json
 ```
 
-Use a matching data snapshot that includes the exported `explore_map.json` table.
+Use a matching data snapshot that includes both `explore_map.json` and `task_weekwalk_ver2.json`.
 
 4. Download [sonetto-patch](https://github.com/yoncodes/sonetto-patch), then place `launcher.exe` and `sonetto.dll` in the game folder.
 
@@ -48,7 +48,7 @@ muipserver
 
 ## Building from source
 
-1. git clone https://github.com/yoncodes/enigma.git
+1. Clone this repository and open its root directory.
 
 2. Install Rust: [https://rust-lang.org/tools/install](https://rust-lang.org/tools/install)
 
@@ -56,7 +56,7 @@ muipserver
 
 4. git clone https://gitlab.com/yoncodes/sonetto-data.git
 
-5. Copy `sonetto-data/excel2json` to `data/excel2json`, including the exported `explore_map.json` table.
+5. Copy `sonetto-data/excel2json` to `data/excel2json`, including both `explore_map.json` and `task_weekwalk_ver2.json`.
 
 6. cargo build --release -p gameserver -p sdkserver -p muipserver
 
@@ -72,7 +72,7 @@ The executables are written to `target/release/`. Copy `common/Config.toml` besi
 
 Login using an email address in the game client (**DO NOT USE THE REGISTER BUTTON**, if the account doesn't exist it will be created automatically).
 
-![login image](/images/r99-email.png)
+![login image](images/r99-email.png)
 
 ---
 

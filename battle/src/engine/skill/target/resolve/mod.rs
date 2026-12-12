@@ -1,5 +1,5 @@
 use crate::engine::{
-    manager::{BattleManagers, buff::BuffStatus, emitter},
+    manager::{BattleManagers, buff::BuffStatus, emitter, ex_point::ExPointKind},
     runtime::determinism::RoundDeterminism,
     skill::target::{
         BehaviorTargetOrder, TargetContext, TargetEntity, TargetPool, request::TargetRequest,
@@ -15,6 +15,7 @@ enum TargetRule {
     EventSubject,
     EventSource,
     Source,
+    AllActiveEntities,
     Allies,
     AlliesPreservingSelection,
     AssistBoss,
@@ -25,7 +26,6 @@ enum TargetRule {
     RandomAllyByRng,
     RandomOtherAllyByRng,
     LowestHpPercentageAlly,
-    LowestHpAlly,
     HighestAttackAlly,
     LowestExPointAlly,
     HighestExPointAlly,
@@ -44,6 +44,7 @@ enum TargetRule {
     PriorityBossEnemy,
     LowestHpPercentageEnemy,
     HighestAttackEnemy,
+    HighestExPointEnemy,
     HighestHpEnemy,
     SecondaryEnemies,
     EnemyMostShell,
@@ -51,7 +52,9 @@ enum TargetRule {
     EnemyPosition(i32),
     RandomEnemy,
     EnemyWithSourceModelLabel,
-    EnemyWithConfiguredBuffType,
+    PriorityEnemyWithBuffType,
+    AlliesWithConfiguredBuff,
+    EnemyWithMostConfiguredBuffLayers,
     Enemies,
     EnemyWithBuffAct,
     EnemiesWithMonsterLabel(i32),
@@ -59,10 +62,6 @@ enum TargetRule {
     AlliesWithoutStatus,
     SelectedTarget,
     PriorityEnemyWithMonsterLabel(i32),
-}
-
-fn captured_targets_match(resolved: &[i64], captured: &[i64]) -> bool {
-    resolved == captured
 }
 
 pub fn is_random_other_ally(target_code: i32) -> bool {
@@ -86,6 +85,18 @@ pub(crate) fn uses_rng(target_code: i32) -> bool {
 }
 
 impl TargetResolver {
+    pub(crate) fn preferred_enemy(
+        source: i64,
+        marker: i32,
+        pool: &TargetPool,
+        managers: &BattleManagers,
+    ) -> Option<i64> {
+        pool.enemies(source, true)
+            .iter()
+            .find(|enemy| managers.buff.has_active_buff_id(enemy.uid, marker))
+            .map(|enemy| enemy.uid)
+    }
+
     pub fn order_behavior_candidates(
         targets: &mut [i64],
         order: BehaviorTargetOrder,
@@ -231,6 +242,9 @@ impl TargetResolver {
             TargetRule::EventSubject => runtime_target(context),
             TargetRule::EventSource => event_source(context),
             TargetRule::Source => vec![source_uid],
+            TargetRule::AllActiveEntities => {
+                pool.active_entities().map(|entity| entity.uid).collect()
+            }
             TargetRule::Allies | TargetRule::AlliesPreservingSelection => {
                 if crate::engine::fight::rules::is_side_uid(source_uid) {
                     vec![source_uid]
@@ -257,7 +271,6 @@ impl TargetResolver {
                 determinism,
             ),
             TargetRule::LowestHpPercentageAlly => lowest_hp_percentage(pool.allies(source_uid)),
-            TargetRule::LowestHpAlly => lowest_hp(pool.allies(source_uid)),
             TargetRule::HighestAttackAlly => highest_attack(pool.allies(source_uid), managers),
             TargetRule::LowestExPointAlly => lowest_ex_point(pool.allies(source_uid), source_uid),
             TargetRule::HighestExPointAlly => {
@@ -309,6 +322,10 @@ impl TargetResolver {
             TargetRule::LowestHpPercentageEnemy => {
                 lowest_hp_percentage(pool.enemies(source_uid, false))
             }
+            TargetRule::HighestExPointEnemy => {
+                let enemies=pool.enemies(source_uid,true);
+                enemies.first().map(|first| highest_ex_point(enemies,first.uid,managers)).unwrap_or_default()
+            }
             TargetRule::HighestAttackEnemy => {
                 highest_attack(pool.enemies(source_uid, false), managers)
             }
@@ -333,12 +350,49 @@ impl TargetResolver {
                 pool.enemies(source_uid, false),
                 pool.entity(source_uid),
             ),
-            TargetRule::EnemyWithConfiguredBuffType => request
-                .raw
-                .first()
-                .copied()
-                .map(|type_id| enemy_with_buff_type(pool.enemies(source_uid, false), type_id))
-                .unwrap_or_default(),
+            TargetRule::AlliesWithConfiguredBuff => match request.raw.as_slice() {
+                &[buff_id] if buff_id > 0 => pool.main_allies(source_uid).iter()
+                    .filter(|ally| managers.map_or_else(|| ally.has_buff_id(buff_id), |state| state.buff.has_active_buff_id(ally.uid, buff_id)))
+                    .map(|ally| ally.uid).collect(),
+                _ => Vec::new(),
+            },
+            TargetRule::PriorityEnemyWithBuffType => match request.raw.as_slice() {
+                &[type_id] if type_id > 0 => priority_enemy_with_buff_type(pool, source_uid, type_id),
+                _ => Vec::new(),
+            },
+            TargetRule::EnemyWithMostConfiguredBuffLayers => {
+                let buff_id = request.raw.first().copied().or_else(|| {
+                    let catalog = managers?.catalog();
+                    let effect = catalog
+                        .game_data()
+                        .skill_effect
+                        .get(catalog.skill_effect_id(skill_id))?;
+                    let (code, argument) = effect.logic_target.split_once('#')?;
+                    (code.trim() == "311")
+                        .then(|| argument.trim().parse::<i32>().ok())
+                        .flatten()
+                });
+                match (buff_id.filter(|id| *id > 0), managers) {
+                    (Some(buff_id), Some(managers)) => {
+                        let enemies = pool.enemies(source_uid, false);
+                        let highest = enemies
+                            .iter()
+                            .map(|entity| managers.buff.max_id_or_type_layer(entity.uid, buff_id))
+                            .max();
+                        let matches = |entity: &&TargetEntity| {
+                            Some(managers.buff.max_id_or_type_layer(entity.uid, buff_id)) == highest
+                        };
+                        enemies
+                            .iter()
+                            .filter(matches)
+                            .find(|entity| entity.uid == context.runtime_target_uid)
+                            .or_else(|| enemies.iter().filter(matches).next())
+                            .map(|entity| vec![entity.uid])
+                            .unwrap_or_default()
+                    }
+                    _ => Vec::new(),
+                }
+            }
             TargetRule::Enemies => uids(pool.enemies(source_uid, false)),
             TargetRule::EnemyWithBuffAct => enemy_with_buff_act_kind(
                 pool.enemies(source_uid, false),
@@ -367,24 +421,6 @@ impl TargetResolver {
         {
             let primary = targets.remove(index);
             targets.insert(0, primary);
-        }
-        if let Some(captured) = determinism.take_skill_targets(skill_id, source_uid, request.code)
-            && !captured_targets_match(&targets, &captured)
-        {
-            let available = pool
-                .enemies(source_uid, true)
-                .iter()
-                .map(|entity| (entity.uid, entity.current_hp))
-                .collect::<Vec<_>>();
-            eprintln!(
-                "target drift: code={} skill={} source={} runtime={} logic={} attack={} resolved={targets:?} captured={captured:?} available={available:?}",
-                request.code,
-                skill_id,
-                source_uid,
-                context.runtime_target_uid,
-                context.logic_target,
-                context.active_skill_is_attack,
-            );
         }
         targets
     }
@@ -563,6 +599,11 @@ pub(crate) fn provoke_target(
         .then_some(provoke_source)
 }
 
+pub fn is_supported_target(request: &TargetRequest) -> bool {
+    target_rule(request.code).is_some_and(|rule| !matches!(rule, TargetRule::AlliesWithConfiguredBuff | TargetRule::PriorityEnemyWithBuffType)
+        || matches!(request.raw.as_slice(), [buff_id] if *buff_id > 0))
+}
+
 pub fn is_mapped_target_code(code: i32) -> bool {
     target_rule(code).is_some()
 }
@@ -601,7 +642,6 @@ pub fn targets_enemy(code: i32) -> Option<bool> {
         | TargetRule::RandomAllyByRng
         | TargetRule::RandomOtherAllyByRng
         | TargetRule::LowestHpPercentageAlly
-        | TargetRule::LowestHpAlly
         | TargetRule::HighestAttackAlly
         | TargetRule::LowestExPointAlly
         | TargetRule::HighestExPointAlly
@@ -612,6 +652,7 @@ pub fn targets_enemy(code: i32) -> Option<bool> {
         | TargetRule::AlliesWithBattleTag
         | TargetRule::AlliesWithMonsterLabel(_)
         | TargetRule::AlliesWithCareer(_)
+        | TargetRule::AlliesWithConfiguredBuff
         | TargetRule::AlliesWithStatus
         | TargetRule::AlliesWithoutStatus => Some(false),
         TargetRule::SingleOrRandomEnemy
@@ -619,6 +660,7 @@ pub fn targets_enemy(code: i32) -> Option<bool> {
         | TargetRule::EnemiesIncludingSpecial
         | TargetRule::PriorityBossEnemy
         | TargetRule::LowestHpPercentageEnemy
+        | TargetRule::HighestExPointEnemy
         | TargetRule::HighestAttackEnemy
         | TargetRule::HighestHpEnemy
         | TargetRule::SecondaryEnemies
@@ -627,7 +669,8 @@ pub fn targets_enemy(code: i32) -> Option<bool> {
         | TargetRule::EnemyPosition(_)
         | TargetRule::RandomEnemy
         | TargetRule::EnemyWithSourceModelLabel
-        | TargetRule::EnemyWithConfiguredBuffType
+        | TargetRule::PriorityEnemyWithBuffType
+        | TargetRule::EnemyWithMostConfiguredBuffLayers
         | TargetRule::Enemies
         | TargetRule::EnemyWithBuffAct
         | TargetRule::PriorityEnemyWithMonsterLabel(_)
@@ -636,6 +679,7 @@ pub fn targets_enemy(code: i32) -> Option<bool> {
         | TargetRule::Fixed(_)
         | TargetRule::EventSubject
         | TargetRule::EventSource
+        | TargetRule::AllActiveEntities
         | TargetRule::Runtime
         | TargetRule::SelectedTarget
         | TargetRule::SynchronizationTarget => None,
@@ -656,9 +700,8 @@ fn target_rule(code: i32) -> Option<TargetRule> {
         309 => TargetRule::BoundAlly,
         106 => TargetRule::RandomAllyByRng,
         131 => TargetRule::RandomOtherAllyByRng,
-        107 => TargetRule::LowestHpPercentageAlly,
+        107 | 109 => TargetRule::LowestHpPercentageAlly,
         108 => TargetRule::HighestAttackAlly,
-        109 => TargetRule::LowestHpAlly,
         111 => TargetRule::LowestExPointAlly,
         112 => TargetRule::HighestExPointAlly,
         113..=116 => TargetRule::AllyPosition(code - 112),
@@ -683,18 +726,24 @@ fn target_rule(code: i32) -> Option<TargetRule> {
             include_source: false,
         },
         124 => TargetRule::AllyPosition(1),
+        125 => TargetRule::AllyPosition(2),
         127 => TargetRule::AllyPosition(4),
         132 => TargetRule::AlliesWithBattleTag,
-        1001..=1004 => TargetRule::AlliesWithMonsterLabel(code - 1000),
+        1003 => TargetRule::AlliesWithMonsterLabel(3),
+        1004 => TargetRule::AlliesWithMonsterLabel(4),
         1007 => TargetRule::AlliesWithMonsterLabel(7),
         1008 => TargetRule::AlliesWithMonsterLabel(8),
         1009 => TargetRule::AlliesWithMonsterLabel(9),
         1010 => TargetRule::AlliesWithMonsterLabel(10),
+        // The bedrock in the Rouge 61900 encounter carries monster label 19.
+        1019 => TargetRule::AlliesWithMonsterLabel(19),
+        // The two "Old Answers" bosses carry monster labels 22 and 23.
+        1022 => TargetRule::AlliesWithMonsterLabel(22),
+        1023 => TargetRule::AlliesWithMonsterLabel(23),
         3101..=3106 => TargetRule::AlliesWithCareer(code - 3100),
         1 => TargetRule::SelectedTarget,
-        2001 => TargetRule::EnemiesWithMonsterLabel(1),
         203 => TargetRule::EventSource,
-        204 | 205 | 233 | 303 => TargetRule::Runtime,
+        204 | 205 | 233 | 303 | 1001 | 1002 => TargetRule::Runtime,
         7 => TargetRule::SynchronizationTarget,
         201 => TargetRule::SingleOrRandomEnemy,
         206 => TargetRule::RandomEnemyByRng,
@@ -703,7 +752,8 @@ fn target_rule(code: i32) -> Option<TargetRule> {
         210 => TargetRule::LowestHpPercentageEnemy,
         207 => TargetRule::HighestAttackEnemy,
         208 => TargetRule::HighestHpEnemy,
-        216 => TargetRule::SecondaryEnemies,
+        211 => TargetRule::HighestExPointEnemy,
+        216 | 252 => TargetRule::SecondaryEnemies,
         235 => TargetRule::EnemyMostShell,
         244 => TargetRule::EnemyMostQueuedAttacks,
         222..=225 => TargetRule::EnemyPosition(code - 221),
@@ -714,11 +764,14 @@ fn target_rule(code: i32) -> Option<TargetRule> {
         234 => TargetRule::AssistBoss,
         236 => TargetRule::RandomEnemy,
         245 => TargetRule::EnemyWithSourceModelLabel,
-        247 => TargetRule::EnemyWithConfiguredBuffType,
+        247 => TargetRule::PriorityEnemyWithBuffType,
         249 => TargetRule::AlliesWithStatus,
         250 => TargetRule::AlliesWithoutStatus,
-        301 | 302 => TargetRule::Enemies,
+        301 => TargetRule::AllActiveEntities,
+        302 => TargetRule::Enemies,
         307 => TargetRule::EnemyWithBuffAct,
+        310 => TargetRule::AlliesWithConfiguredBuff,
+        311 => TargetRule::EnemyWithMostConfiguredBuffLayers,
         4101 => TargetRule::EnemiesWithMonsterLabel(101),
         _ => return None,
     })
@@ -932,14 +985,6 @@ fn compare_hp_percentage(
         .cmp(&(i64::from(right_current) * i64::from(left_max.max(1))))
 }
 
-fn lowest_hp(entities: &[TargetEntity]) -> Vec<i64> {
-    entities
-        .iter()
-        .min_by_key(|entity| (entity.current_hp, entity.position, entity.uid))
-        .map(|entity| vec![entity.uid])
-        .unwrap_or_default()
-}
-
 fn highest_attack(entities: &[TargetEntity], managers: Option<&BattleManagers>) -> Vec<i64> {
     entities
         .iter()
@@ -1007,6 +1052,11 @@ fn highest_ex_point(
 ) -> Vec<i64> {
     let uid = entities
         .iter()
+        .filter(|entity| {
+            managers.is_none_or(|managers| {
+                managers.ex_point.kind(entity.uid) == ExPointKind::Common.as_wire()
+            })
+        })
         .min_by_key(|entity| {
             (
                 -managers
@@ -1142,10 +1192,16 @@ fn enemy_with_source_model_label(
         .unwrap_or_default()
 }
 
-fn enemy_with_buff_type(entities: &[TargetEntity], type_id: i32) -> Vec<i64> {
-    entities
-        .iter()
+fn priority_enemy_with_buff_type(pool: &TargetPool, source_uid: i64, type_id: i32) -> Vec<i64> {
+    let living = || {
+        pool.enemies(source_uid, true)
+            .iter()
+            .filter(|entity| entity.current_hp > 0)
+    };
+    living()
         .find(|entity| entity.has_buff_type(type_id))
+        .or_else(|| living().find(|entity| pool.is_boss_model(entity.model_id)))
+        .or_else(|| living().min_by_key(|entity| entity.current_hp))
         .map(|entity| vec![entity.uid])
         .unwrap_or_default()
 }

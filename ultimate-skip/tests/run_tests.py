@@ -3,16 +3,17 @@
 
 import hashlib
 import importlib.util
+import os
 from pathlib import Path
 import unittest
 
 from lupa.luajit21 import LuaRuntime
 
 ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_ORIGINAL = Path(
-    "/opt/data/private/1999/enigma-v65-remote-build-20261031/client-headless-20261102/"
-    "client-core/reverse1999_Data/StreamingAssets/PersistentRoot/luabytes/"
-    "9c2019bedb92e2327bfe12024e2922a4.dat"
+CLIENT_DIR = Path(os.environ.get("R1999_CLIENT_DIR", ROOT / "client-core")).expanduser().resolve()
+DEFAULT_ORIGINAL = (
+    CLIENT_DIR / "reverse1999_Data/StreamingAssets/PersistentRoot/luabytes"
+    / "9c2019bedb92e2327bfe12024e2922a4.dat"
 )
 CANDIDATE = ROOT / "candidate/luabytes-prototype.dat"
 BOOT_BUNDLE = DEFAULT_ORIGINAL.parents[2] / "Windows/luabytes/9981b62cca43bcb97f4b9a8f14b534de.dat"

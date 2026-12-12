@@ -1,24 +1,6 @@
 use super::*;
 
 #[test]
-fn fifth_chapter_mark_target_only_selects_the_marked_enemy() {
-    init_config();
-    let fight = Fight {
-        attacker: Some(FightTeam { entitys: vec![
-            enemy_with_buff(10, 1, 100, buff(11410111, 0)),
-            entity_at(11, 2),
-        ], ..Default::default() }),
-        defender: Some(FightTeam { entitys: vec![entity_at(-1, 1)], ..Default::default() }),
-        ..Default::default()
-    };
-    let pool = TargetPool::from_fight(&fight);
-    let mut random = RoundDeterminism::default();
-    assert_eq!(resolve_code(2001, -1, &pool, &mut random), vec![10]);
-    assert!(resolve_code(2001, 10, &pool, &mut random).is_empty());
-    assert_eq!(targets_enemy(2001), Some(true));
-}
-
-#[test]
 fn resolves_buff_type_feature_and_monster_label_targets() {
     init_config();
 
@@ -76,6 +58,82 @@ fn resolves_buff_type_feature_and_monster_label_targets() {
     );
     assert_eq!(resolve_code(230, 10, &pool, &mut determinism), vec![-14]);
     assert_eq!(resolve_code(4101, 10, &pool, &mut determinism), vec![-11]);
+}
+
+#[test]
+fn compiled_buff_type_priority_picks_mark_then_boss_then_lowest_hp() {
+    init_config();
+    let request = TargetRequest { code: 247, raw: vec![31350161] };
+    assert!(is_supported_target(&request));
+    let mut fight = Fight {
+        battle_id: Some(103370111),
+        attacker: Some(FightTeam {
+            entitys: vec![entity_at(10, 1)],
+            ..Default::default()
+        }),
+        defender: Some(FightTeam {
+            entitys: vec![
+                enemy_with_buff(-10, 1, 50, buff(31350161, 500)),
+                FightEntityInfo {
+                    model_id: Some(103370111),
+                    ..entity_stats(-11, 2, 100, 100, 0)
+                },
+                enemy_with_buff(-12, 3, 40, buff(31350162, 31350161)),
+            ],
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let select = |fight: &Fight| {
+        TargetResolver::resolve(
+            &request,
+            31350143,
+            10,
+            &TargetPool::from_fight(fight),
+            &mut RoundDeterminism::default(),
+        )
+    };
+    assert_eq!(select(&fight), [-12]);
+    fight.defender.as_mut().unwrap().entitys[2].buffs.clear();
+    assert_eq!(select(&fight), [-11]);
+    fight.battle_id = None;
+    assert_eq!(select(&fight), [-12]);
+}
+
+#[test]
+fn role_targets_select_allies_by_monster_label() {
+    init_config();
+    let monster = |uid, model_id, position| FightEntityInfo {
+        model_id: Some(model_id),
+        entity_type: Some(2),
+        ..entity_at(uid, position)
+    };
+    let fight = Fight {
+        attacker: Some(FightTeam {
+            entitys: vec![monster(10, 900100402, 1), monster(11, 900100304, 2)],
+            ..Default::default()
+        }),
+        defender: Some(FightTeam {
+            entitys: vec![
+                monster(-6, 900100101, 4),
+                monster(-9, 900100402, 1),
+                monster(-7, 900100304, 2),
+            ],
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let pool = TargetPool::from_fight(&fight);
+
+    for (code, expected) in [(1003, -7), (1004, -9)] {
+        for source in [crate::engine::fight::rules::DEFENDER_SIDE_UID, -6] {
+            assert_eq!(
+                resolve_code(code, source, &pool, &mut RoundDeterminism::default()),
+                vec![expected]
+            );
+        }
+        assert_eq!(targets_enemy(code), Some(false));
+    }
 }
 
 #[test]
@@ -313,4 +371,45 @@ fn target_244_selects_the_enemy_with_most_queued_attack_incantations() {
         ),
         vec![-2]
     );
+}
+
+#[test]
+fn marked_ally_target_matches_the_exact_buff_id_on_its_own_side() {
+    init_config();
+    let mark = |uid, position| enemy_with_buff(uid, position, 80, buff(30920104, 30920104));
+    let fight = Fight {
+        attacker: Some(FightTeam {
+            entitys: vec![
+                entity_at(10, 1),
+                mark(11, 2),
+                enemy_with_buff(12, 3, 80, buff(30920105, 30920104)),
+            ],
+            ..Default::default()
+        }),
+        defender: Some(FightTeam {
+            entitys: vec![mark(-10, 1)],
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let pool = TargetPool::from_fight(&fight);
+    let request = TargetRequest {
+        code: 310,
+        raw: vec![30920104],
+    };
+    assert!(is_supported_target(&request));
+    assert_eq!(
+        TargetResolver::resolve(
+            &request,
+            30920221,
+            10,
+            &pool,
+            &mut RoundDeterminism::default()
+        ),
+        vec![11]
+    );
+    assert!(!is_supported_target(&TargetRequest {
+        raw: Vec::new(),
+        ..request
+    }));
 }

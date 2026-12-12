@@ -34,6 +34,8 @@ pub struct TargetEntity {
     pub model_id: i32,
     pub model_label: i32,
     pub career: i32,
+    /// Server-only runtime lane, applied only to stronger-afflatus damage.
+    pub rouge_stronger_afflatus: i32,
     pub careers: Vec<i32>,
     pub weak_careers: Vec<i32>,
     pub damage_type: EntityDamageType,
@@ -107,13 +109,14 @@ pub struct TargetContext {
     pub emitter_attack_max: i32,
     pub ex_point_changed_uid: i64,
     pub ex_point_delta: i32,
+    pub action_start_ex_point: Option<i32>,
     pub additional_moxie: i32,
     pub lost_power_id: i32,
     pub lost_power_amount: i32,
-    pub assist_power_action_owner: i64,
-    pub assist_power_consumed_before_action: i32,
     pub hit_source_uid: i64,
     pub hit_target_uid: i64,
+    pub hit_resolved_damage: i32,
+    pub hit_hp_loss: i32,
     pub hit_career_restraint: Option<bool>,
     pub hit_damage_from: Option<crate::engine::manager::hp::HurtDamageFromType>,
     pub damage_shared_uid: i64,
@@ -292,18 +295,7 @@ impl TargetPool {
     ) -> Self {
         let mut pool = self.clone();
         let catalog = pool.catalog();
-        let emitter_damage_type = managers.buff.active_features_for_owner(&managers.hp, crate::engine::manager::emitter::UID).iter()
-            .filter(|feature| feature.owner_uid == crate::engine::manager::emitter::UID
-                && feature.owner_alive
-                && crate::engine::skill::buff_act::is_kind(feature,
-                    crate::engine::skill::buff_act::registry::BuffActKind::EmitterChangeDmgType))
-            .filter_map(|feature| feature.values.get(1).copied())
-            .map(EntityDamageType::from_wire)
-            .last();
-        for entities in [
-            &mut pool.attacker_all,
-            &mut pool.defender_all,
-        ] {
+        for entities in [&mut pool.attacker_all, &mut pool.defender_all] {
             entities.retain_mut(|entity| {
                 if let Some(identity) =
                     managers
@@ -317,11 +309,10 @@ impl TargetPool {
                     *entity = identity;
                 }
                 entity.current_hp = managers.hp.current(entity.uid);
-                if entity.uid == crate::engine::manager::emitter::UID {
-                    if let Some(damage_type) = emitter_damage_type { entity.damage_type = damage_type; }
-                }
                 entity.max_hp = managers.hp.max(entity.uid);
                 entity.ex_point = managers.ex_point.get(entity.uid);
+                entity.rouge_stronger_afflatus =
+                    crate::rouge::difficulty::stronger_afflatus_bonus(managers, entity.uid);
                 entity.buffs = managers
                     .buff
                     .active_for(entity.uid)
@@ -338,11 +329,6 @@ impl TargetPool {
                 .and_then(|entity| TargetEntity::from_fight_entity_with_catalog(catalog, entity))
             {
                 *entity = identity;
-            }
-            // The virtual emitter deliberately has no ordinary HP pool.
-            // Its configured damage type still applies before HP-backed refreshes.
-            if entity.uid == crate::engine::manager::emitter::UID {
-                if let Some(damage_type) = emitter_damage_type { entity.damage_type = damage_type; }
             }
             if managers.hp.max(entity.uid) <= 0 {
                 continue;
@@ -373,6 +359,8 @@ impl TargetPool {
                 entity.current_hp = current_hp;
                 entity.max_hp = managers.hp.max(uid);
                 entity.ex_point = managers.ex_point.get(uid);
+                entity.rouge_stronger_afflatus =
+                    crate::rouge::difficulty::stronger_afflatus_bonus(managers, uid);
                 entity.buffs = managers
                     .buff
                     .active_for(uid)
@@ -453,6 +441,10 @@ impl TargetPool {
             .find(|entity| entity.uid == uid)
     }
 
+    pub fn is_virtual_entity(&self, uid: i64) -> bool {
+        self.virtual_entities.iter().any(|entity| entity.uid == uid)
+    }
+
     pub fn skill_slot(&self, managers: &BattleManagers, source_uid: i64, skill_id: i32) -> i32 {
         let Some(source) = self.entity(source_uid) else {
             return -1;
@@ -497,6 +489,13 @@ impl TargetPool {
         }
     }
 
+    pub(crate) fn attacker_card_owners(&self) -> impl Iterator<Item = &TargetEntity> {
+        self.attacker_main.iter().chain(self.attacker_all.iter().filter(|entity| {
+            entity.model_id == crate::engine::manager::card::pool::TOWER_250_RED_HOOD
+                && !self.attacker_main.iter().any(|main| main.uid == entity.uid)
+        }))
+    }
+
     pub fn is_reserve(&self, uid: i64) -> bool {
         self.reserve_uids.contains(&uid)
     }
@@ -508,6 +507,8 @@ impl TargetPool {
             .map(|entity| entity.uid)
             .collect()
     }
+
+    pub(super) fn is_boss_model(&self, id: i32) -> bool { self.boss_model_ids.contains(&id) }
 
     pub fn first_boss_enemy(&self, source_uid: i64) -> Vec<i64> {
         self.enemies(source_uid, false)
@@ -668,6 +669,7 @@ impl TargetEntity {
             model_id: entity.model_id.unwrap_or_default(),
             model_label: catalog.model_label(entity.model_id.unwrap_or_default()),
             career: entity.career.unwrap_or_default(),
+            rouge_stronger_afflatus: 0,
             careers: catalog.careers(entity.career.unwrap_or_default()),
             weak_careers: entity.weak_careers.clone(),
             damage_type: EntityDamageType::from_wire(
@@ -713,10 +715,12 @@ impl TargetEntity {
         })
     }
 
+    pub(super) fn has_buff_id(&self, id: i32) -> bool {
+        self.buffs.iter().any(|buff| buff.id == id)
+    }
+
     pub(super) fn has_buff_type(&self, type_id: i32) -> bool {
-        self.buffs
-            .iter()
-            .any(|buff| buff.id == type_id || buff.type_id == type_id)
+        self.buffs.iter().any(|buff| buff.type_id == type_id)
     }
 
     pub(super) fn has_buff_status(&self, status: crate::engine::manager::buff::BuffStatus) -> bool {
@@ -768,35 +772,39 @@ impl TargetBuff {
         let mut template = if let Some(template) = cached {
             template
         } else {
-        let features = catalog.buff_feature_tokens(id);
-        let template = Self {
-            id,
-            type_id: catalog.buff_type_id(id),
-            status: catalog.buff_status(id),
-            source_uid: 0,
-            features: features.clone(),
-            act_kinds: features
-                .iter()
-                .filter_map(|feature| {
-                    let opcode = feature.split('#').next()?.parse().ok()?;
-                    Some(catalog.buff_act_definition(opcode)?.kind)
-                })
-                .collect(),
-            monster_labels: features
-                .iter()
-                .filter_map(|feature| {
-                    let mut values = feature
-                        .split('#')
-                        .filter_map(|value| value.parse::<i32>().ok());
-                    let opcode = values.next()?;
-                    (catalog.buff_act_definition(opcode)?.kind
-                        == crate::engine::skill::buff_act::registry::BuffActKind::MonsterLabel)
-                        .then(|| values.next())?
-                })
-                .collect(),
-        };
-        cache.write().unwrap().entry(key).or_insert_with(|| template.clone());
-        template
+            let features = catalog.buff_feature_tokens(id);
+            let template = Self {
+                id,
+                type_id: catalog.buff_type_id(id),
+                status: catalog.buff_status(id),
+                source_uid: 0,
+                features: features.clone(),
+                act_kinds: features
+                    .iter()
+                    .filter_map(|feature| {
+                        let opcode = feature.split('#').next()?.parse().ok()?;
+                        Some(catalog.buff_act_definition(opcode)?.kind)
+                    })
+                    .collect(),
+                monster_labels: features
+                    .iter()
+                    .filter_map(|feature| {
+                        let mut values = feature
+                            .split('#')
+                            .filter_map(|value| value.parse::<i32>().ok());
+                        let opcode = values.next()?;
+                        (catalog.buff_act_definition(opcode)?.kind
+                            == crate::engine::skill::buff_act::registry::BuffActKind::MonsterLabel)
+                            .then(|| values.next())?
+                    })
+                    .collect(),
+            };
+            cache
+                .write()
+                .unwrap()
+                .entry(key)
+                .or_insert_with(|| template.clone());
+            template
         };
         template.type_id = buff.r#type.unwrap_or(template.type_id);
         template.source_uid = buff.from_uid.unwrap_or_default();

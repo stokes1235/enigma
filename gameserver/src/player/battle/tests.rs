@@ -456,7 +456,7 @@ async fn activation_rolls_back_cost_when_an_active_fight_already_exists() {
     assert_eq!(entry_cost.currencies, vec![(4, 3)]);
 }
 
-// Explicit opt-in benchmark against a disposable copy of the supplied save.
+// Explicit opt-in benchmark against a disposable copy of a benchmark save.
 #[tokio::test]
 #[ignore]
 async fn v66_mane_saved_checkpoint_benchmark() {
@@ -469,16 +469,17 @@ async fn v66_mane_saved_checkpoint_benchmark() {
         .connect(&format!("sqlite://{}", cfg.database.path.display()))
         .await
         .unwrap();
-    let record = database::db::game::battle::load_active_fight(&pool, 4313302)
+    let player_id: i64 = std::env::var("ENIGMA_BENCH_PLAYER_ID")
+        .expect("set ENIGMA_BENCH_PLAYER_ID to the player in the benchmark save")
+        .parse()
+        .expect("ENIGMA_BENCH_PLAYER_ID must be an integer");
+    let record = database::db::game::battle::load_active_fight(&pool, player_id)
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(
-        (record.id, record.episode_id, record.battle_id),
-        (388, 13500422, 109390001)
-    );
+    assert_eq!((record.episode_id, record.battle_id), (13500422, 109390001));
     let started = std::time::Instant::now();
-    let active = ActiveBattle::restore(&pool, 4313302, record).await.unwrap();
+    let active = ActiveBattle::restore(&pool, player_id, record).await.unwrap();
     let elapsed = started.elapsed();
     assert_eq!(active.rounds.len(), 13);
     assert!(active.legacy_tuning);
