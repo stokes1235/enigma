@@ -2,6 +2,16 @@
 
 版本：`4.0-home-background-qte-float-20261222`。
 
+源码包含 `src/` 下的 Lua 扩展、`../ultimate-skip/src/` 下的 C 加载器与跳过逻辑，以及 `tools/build.py`。构建器直接从源码编译 DLL 与 `ultimate-skip.exe`，不依赖仓库外的旧 exe。
+
+安装 Python 的 `lupa`，提供匹配版本的标准明文 LuaJIT 2.1 模块后，可执行：
+
+```sh
+python home-skin-background/tools/build.py --plain-lua /path/to/plain-lua --out /path/to/new-output --mingw-cc x86_64-w64-mingw32-gcc
+```
+
+构建输入须为已有的标准明文模块。本仓库不包含游戏原始资源。运行测试时用 `R1999_PLAIN_LUA_DIR` 指定这些模块，用 `ENIGMA_BATTLE_DATA_DIR` 指定已有的 excel2json 目录。
+
 新增洞知技能漏飘字补偿。客户端时间轴可能消费了命中数据，但只显示了部分伤害或没有显示；在正常时间轴结束时，按原生 `client_floatNum` 计数补显示剩余数字。只处理配置表中的洞知技能和终结技，普通咒语不受影响；不重复计算伤害、扣血、扣盾或累计统计，也不重复已经显示完整的数字。原动画、语音和至终仪式跳过设置继续保留。
 
 当补偿实际发生时，启动器旁的 `ultimate-skip.log` 会记录 `[QteDamageFloat] skill=... target=... missing=... shown=...`，便于区分伤害数据和显示阶段的问题。用原生客户端的时间轴命中函数验证了普通／暴击两类伤害，在显示比例为 0、40%、100% 时，最终数字均恰好补足一次；Unity、相机和真实 GPU 画面未实测。

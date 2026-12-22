@@ -1,11 +1,6 @@
-name: Build and Release
+name: Legacy build and release (manual)
 
 on:
-  push:
-    branches:
-      - main
-    tags:
-      - 'v*'
   workflow_dispatch:
   workflow_call:
 

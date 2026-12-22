@@ -1,0 +1,142 @@
+{
+  "tag": "v4.0-handoff-20261223",
+  "name": "4.0 Windows x64 — 皮肤背景与战斗修复",
+  "bundle": "enigma-4.0-windows-x64-20261223.zip",
+  "programs": [
+    {
+      "name": "gameserver.exe",
+      "zipPath": "Server/gameserver.exe",
+      "bytes": 75053807,
+      "sha256": "cc162a0aff252b9478c079a282707c9011b917d4dcd2e11dc553b1602dbfbb31"
+    },
+    {
+      "name": "sdkserver.exe",
+      "zipPath": "Server/sdkserver.exe",
+      "bytes": 42860036,
+      "sha256": "4330b5d40bfd8d9c4fd3475f4133e59306d29cdde669122d7b78fd267c0f2b9d"
+    },
+    {
+      "name": "muipserver.exe",
+      "zipPath": "Server/muipserver.exe",
+      "bytes": 7452518,
+      "sha256": "341b2e6660a8154bb5d5ff915d20ab10d960417d4a3fe8460ca7b634109a0925"
+    },
+    {
+      "name": "r1999-launcher.exe",
+      "zipPath": "r1999-launcher.exe",
+      "bytes": 1008128,
+      "sha256": "bf59644d044d7c0d9c7ad2431ab2c4d96a94c5abfb9c8d9999710d97fd3b0e40"
+    },
+    {
+      "name": "ultimate-skip.exe",
+      "zipPath": "ultimate-skip.exe",
+      "bytes": 19592,
+      "sha256": "2686b02161acc97a61ea2706b7a73cd0be9c1cac11c87d5621f84c20079eb020"
+    },
+    {
+      "name": "ultimate-skip-hook.dll",
+      "zipPath": "ultimate-skip-hook.dll",
+      "bytes": 359215,
+      "sha256": "a69d6fcbd7fd40f6d1a0ac02c21d71fbe9a132c6ff57d37984d46934eda0d77c"
+    }
+  ],
+  "assets": [
+    {
+      "name": "enigma-4.0-windows-x64-20261223.zip",
+      "bytes": 35908077,
+      "sha256": "ae3f7187b39955840df57c2216a0a42faab5bdbdf51cb413750ad83bdfc208cd",
+      "chunks": [
+        {
+          "gitBlob": "3a5ac367c2f7a06efd9d95ca4eff09a59436e4a0",
+          "bytes": 2097152,
+          "sha256": "1cb5cdb9b3e6e39c0c8703e7d4d21ebf78ad0e3aee3cd779fe0fc60accdc4909"
+        },
+        {
+          "gitBlob": "7ffae539d4bd5e2b0236e37dcbc55363a923b6d0",
+          "bytes": 2097152,
+          "sha256": "b73aaa9f4fa415e765de9aee95b8e3d1ba4432ac34c3019dd3270b15e3e468fc"
+        },
+        {
+          "gitBlob": "d54271a10a0f1ba8e5870dea218d9d9d6e56f5cf",
+          "bytes": 2097152,
+          "sha256": "b45c91ece3a523a6864aa0fb85ef855371297ac66f2d242babfb12e582fb2995"
+        },
+        {
+          "gitBlob": "5fbdeecaad374dea89b6a35a4a60360ef4890891",
+          "bytes": 2097152,
+          "sha256": "5ab5eb13ec78c730ea1b48dc16d183f2697041ec6e7d1ceba6b412ce8914e68a"
+        },
+        {
+          "gitBlob": "6e5bdd9aa847f9454d2625fbbcb3f6ae93e85ada",
+          "bytes": 2097152,
+          "sha256": "af8b272d9d74df05854aae557d6740d6a351c5e982e718a51cd5f9e93eb47b2c"
+        },
+        {
+          "gitBlob": "ec7c3e67566ac3d53beba6de3195bd756207ed8d",
+          "bytes": 2097152,
+          "sha256": "bc7c245495e1fac945992e3f33067ee7c30c396d52c9369c2c39ec2847c311cf"
+        },
+        {
+          "gitBlob": "9040a5154a410dae826da47331b046a27fd3813c",
+          "bytes": 2097152,
+          "sha256": "afe2418a8e241aa03b21ba763d55a40d985802cc9b1952ea4ab6203185cdfbfe"
+        },
+        {
+          "gitBlob": "fadae443780713b235745dd3a1fc6b386c03b987",
+          "bytes": 2097152,
+          "sha256": "1b4fbbdd5503503074efa690c5b8b4aa9fb12c86bee82e0122c94fcb080956f8"
+        },
+        {
+          "gitBlob": "15e2ff46f22edcd26718d52729434d8670942a30",
+          "bytes": 2097152,
+          "sha256": "52d6479c4ce0cd815034b477dc787ce5511868d9e54565ed3c0df87312b433a3"
+        },
+        {
+          "gitBlob": "080bfe6e4cc55cc73fa4135cd3217d2fba1a4965",
+          "bytes": 2097152,
+          "sha256": "40b0d1569019a3216e5265e60da8f54805d7cc687cd344ef471dd13f6cef5cab"
+        },
+        {
+          "gitBlob": "ee2317e3cc263c407c3c9a8f0dda27db15b5d19f",
+          "bytes": 2097152,
+          "sha256": "9caafcd03f4fdee8151aa8ce38ffdd936974095c80ee1177ec7bfdc96aa4e59a"
+        },
+        {
+          "gitBlob": "7aafdfe289b462bef70972dee60ecc81c33500ce",
+          "bytes": 2097152,
+          "sha256": "334d9ad2ac572c6c4fcd7cb3ee2586b856a4fbd820199c23567527a47daf1c90"
+        },
+        {
+          "gitBlob": "137b3801f661aeb2e30bd84e59caae4ccb5edc34",
+          "bytes": 2097152,
+          "sha256": "bb60972cf7ee91e4f47d86a8d9ef52de9659d18fa92e947badbf2dad1283fa08"
+        },
+        {
+          "gitBlob": "f7935af3ec1febb819689d3618ed0a60e63db06a",
+          "bytes": 2097152,
+          "sha256": "879152d4865674f6bde591afa840a0e391980afbbc91bcb5472d10d647bcba66"
+        },
+        {
+          "gitBlob": "c90deef4af55d7e7bde3454a013b9806a6400d5a",
+          "bytes": 2097152,
+          "sha256": "770e4fae0b623176972764f719012e9b25de23b0d97c33918f0649fb044f4b32"
+        },
+        {
+          "gitBlob": "155fe93f95ef5a030844abbcfedbf9d0ac726fdd",
+          "bytes": 2097152,
+          "sha256": "4cb3d527b96df510102064a8a475915e6fdafbb07d3ceee7d7f2fb16fd3449f9"
+        },
+        {
+          "gitBlob": "748190584f830ac38a54b413e6c9aa852191c1c6",
+          "bytes": 2097152,
+          "sha256": "8bf7ab39e72549824d91601d7b5f3b5554206db75e953d82e0dc8f91c58b4f13"
+        },
+        {
+          "gitBlob": "5001f07a4bd4979d869c88621e6e885f3ec24404",
+          "bytes": 256493,
+          "sha256": "c1192af7fe0fb3bfbd6f4c2344986030617778a64cd5b1de333a477a74adf45f"
+        }
+      ]
+    }
+  ]
+}

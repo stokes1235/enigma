@@ -134,11 +134,21 @@ def build(plain_dir, output, sdk=None, clang=None, mingw_cc=None):
         command = [str(clang), *flags, *includes, '-shared', '-DULTIMATE_AUTO_INSTALL', '-I'+str(payload_dir),
                    *sources, str(sdk / 'sdk/lib/um/x86_64/kernel32.Lib'), '-Wl,/entry:DllMain', '-o', str(destination)]
     subprocess.run(command, check=True)
-    launcher = LEGACY / 'dist/R1999-ultimate-skip-4.0-20261218/ultimate-skip.exe'
-    shutil.copy2(launcher, output / launcher.name)
+    launcher_source = LEGACY / 'src/windows_launcher.c'
+    launcher = output / 'ultimate-skip.exe'
+    if mingw_cc:
+        launcher_command = [str(mingw_cc), '-nostdlib', '-fno-builtin', '-fno-stack-protector',
+                            str(launcher_source), '-lkernel32',
+                            '-Wl,--entry,mainCRTStartup,--subsystem,console,--no-insert-timestamp',
+                            '-o', str(launcher)]
+    else:
+        launcher_command = [str(clang), *flags, *includes, str(launcher_source),
+                            str(sdk / 'sdk/lib/um/x86_64/kernel32.Lib'),
+                            '-Wl,/entry:mainCRTStartup,/subsystem:console', '-o', str(launcher)]
+    subprocess.run(launcher_command, check=True)
     inputs = [*ROOT.joinpath('src').glob('*.lua'), Path(__file__),
               LEGACY / 'src/native_lua_hook.c', LEGACY / 'src/auto_attach.c',
-              LEGACY / 'src/ultimate_skip.lua', LEGACY / 'src/settings_graphics.lua', launcher]
+              LEGACY / 'src/ultimate_skip.lua', LEGACY / 'src/settings_graphics.lua', launcher_source]
     report = {'build': BUILD, 'modules': modules, 'default_enabled': False,
               'compiler': str(mingw_cc or clang), 'toolchain': 'mingw-w64' if mingw_cc else 'clang-msvc',
               'inputs_sha256': {str(p): hashlib.sha256(p.read_bytes()).hexdigest() for p in inputs},

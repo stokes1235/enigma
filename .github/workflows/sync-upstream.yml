@@ -1,8 +1,6 @@
-name: Sync and Build from Upstream
+name: Upstream sync (manual)
 
 on:
-  schedule:
-    - cron: '0 2 * * *'  # Check daily at 2 AM UTC
   workflow_dispatch:
 
 jobs:

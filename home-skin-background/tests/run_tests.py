@@ -2,12 +2,15 @@
 """Plain Lua/LuaJIT tests; no asset-bundle processing or client deployment."""
 import importlib.util
 import json
+import os
 from pathlib import Path
 import unittest
 
 from lupa.luajit21 import LuaRuntime
 
 ROOT = Path(__file__).resolve().parents[1]
+PLAIN_LUA = Path(os.environ.get('R1999_PLAIN_LUA_DIR', str(ROOT.parent / 'plain-lua')))
+GAME_DATA = Path(os.environ.get('ENIGMA_BATTLE_DATA_DIR', str(ROOT.parent / 'data/excel2json')))
 spec = importlib.util.spec_from_file_location('home_builder', ROOT / 'tools/build.py')
 builder = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(builder)
@@ -100,7 +103,7 @@ class NativeModuleCompatibility(unittest.TestCase):
         runtime.globals().Controller = runtime.execute((ROOT / 'src/controller.lua').read_bytes())
         service = runtime.execute(b'''return Controller.create({}, {
             get=function(k,d) return d end,set=function() end,save=function() end})''')
-        rows = json.loads((ROOT.parent / 'data/excel2json/skin.json').read_text())[1]
+        rows = json.loads((GAME_DATA / 'skin.json').read_text())[1]
         dedicated, spine = 0, 0
         for row in rows:
             skin = runtime.table_from({key.encode():value.encode() if isinstance(value,str) else value
@@ -121,7 +124,7 @@ class NativeModuleCompatibility(unittest.TestCase):
         runtime.globals().test_combined_graphics_settings(addon)
 
     def test_four_real_plain_client_modules_compile_and_install(self):
-        plain = ROOT.parent.parent / 'client-4.0/lua'
+        plain = PLAIN_LUA
         runtime = LuaRuntime(encoding=None, unpack_returned_tuples=True)
         runtime.execute(b'''
             BaseView={} FightBaseClass={} WeatherController={instance={}} ZProj={TweenHelper={}}
@@ -157,7 +160,7 @@ class NativeModuleCompatibility(unittest.TestCase):
             function logError(message) error(message) end
         ''')
         name = 'framework/storage/PlayerPrefsHelper.lua'
-        raw = (ROOT.parent.parent / 'client-4.0/lua' / (builder.hashlib.md5(name.encode()).hexdigest()+'.luao')).read_bytes()
+        raw = (PLAIN_LUA / (builder.hashlib.md5(name.encode()).hexdigest()+'.luao')).read_bytes()
         runtime.globals().PlayerPrefsHelper = runtime.eval(b'function(data) return assert(loadstring(data))() end')(raw)
         service = runtime.execute(builder.service_source())
         service.setEnabled(True)
@@ -247,7 +250,7 @@ class ExistingBattleBehavior(unittest.TestCase):
     def run_case(self, case):
         runtime = LuaRuntime(encoding=None, unpack_returned_tuples=True)
         legacy = ROOT.parent / 'ultimate-skip'
-        plain = ROOT.parent.parent / 'client-4.0/lua'
+        plain = PLAIN_LUA
         runtime.execute((legacy / 'tests/harness.lua').read_bytes())
         load = runtime.eval(b'function(data) return assert(loadstring(data))() end')
         modules = {

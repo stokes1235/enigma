@@ -37,3 +37,5 @@ config.toml
 /captures/
 /logs/
 /build/
+
+/plain-lua/

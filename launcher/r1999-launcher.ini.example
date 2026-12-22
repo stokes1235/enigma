@@ -1,0 +1,4 @@
+[paths]
+server_root=.
+game_dir=.\Game
+log_dir=.\logs

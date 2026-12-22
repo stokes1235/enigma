@@ -1,6 +1,10 @@
 # Enigma
 
-### Current supported version: **3.9.0 Steam & Global client.**
+### Current development baseline: **4.0 Windows x64**
+
+The sanitized `main` branch is the current development baseline. See the
+[4.0 release notes](release/RELEASE_NOTES.md) for the server programs, launcher,
+ultimate-animation skip addon and skin-background support.
 
 [3.9 update and installation notes](HANDOFF-20261212.md)
 

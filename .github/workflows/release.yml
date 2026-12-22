@@ -1,0 +1,27 @@
+name: Publish verified Windows release
+
+on:
+  push:
+    branches: [main]
+    paths: [release/manifest.json, release/publish.py, release/RELEASE_NOTES.md, .github/workflows/release.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: publish-verified-release
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.repository == 'stokes1235/enigma'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check publishing safeguards
+        run: python3 -m unittest discover -s release -p test_publish.py
+      - name: Verify artifacts and publish release
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 release/publish.py
