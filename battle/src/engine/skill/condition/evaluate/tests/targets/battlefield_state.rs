@@ -55,7 +55,12 @@ fn impromptu_wangqi_condition_uses_insight_tier_across_portraits() {
     for (base_id, level) in [("40002", 2), ("40003", 3), ("40004", 4)] {
         let condition = exact_condition(542903, "InMagicCircleId", &[base_id]);
         for row in pool.catalog().game_data().magic_wqsz.iter() {
-            assert_eq!(matches(&condition, row.id), row.level == level, "field {}", row.id);
+            assert_eq!(
+                matches(&condition, row.id),
+                row.level == level,
+                "field {}",
+                row.id
+            );
         }
         assert!(!matches(&condition, 0));
         assert!(!matches(&condition, 30003));

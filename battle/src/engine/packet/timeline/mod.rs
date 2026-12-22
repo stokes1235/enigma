@@ -224,7 +224,9 @@ fn project_frame(
                 step
             }))
         }
-        FrameOwner::BuffDuration { .. } | FrameOwner::ArrayDuration => Ok(StepPacket::effect(effects)),
+        FrameOwner::BuffDuration { .. } | FrameOwner::ArrayDuration => {
+            Ok(StepPacket::effect(effects))
+        }
         FrameOwner::SetupSide(_)
         | FrameOwner::SetupEntity { .. }
         | FrameOwner::StageWave { .. }
@@ -312,13 +314,15 @@ fn pair_nautika_hits(effects: &mut [ActEffect]) {
     for effect in effects {
         let key = (effect.target_id, effect.config_effect);
         match effect.effect_type {
-            Some(t) if t == EffectType::Nuodikarandomattack as i32
-                || t == EffectType::Nuodikateamattack as i32 =>
+            Some(t)
+                if t == EffectType::Nuodikarandomattack as i32
+                    || t == EffectType::Nuodikateamattack as i32 =>
             {
                 *pending.entry(key).or_insert(0usize) += 1;
             }
-            Some(t) if (t == EffectType::Crit as i32 || t == EffectType::Damage as i32)
-                && effect.hurt_info.is_some() =>
+            Some(t)
+                if (t == EffectType::Crit as i32 || t == EffectType::Damage as i32)
+                    && effect.hurt_info.is_some() =>
             {
                 if let Some(n) = pending.get_mut(&key)
                     && *n > 0
@@ -426,6 +430,20 @@ fn project_change(
         },
         BattleChange::BuffFeatureMarker(marker) => vec![EffectPacket::buff_marker(marker)],
         BattleChange::EffectMarker(marker) => vec![EffectPacket::effect_marker(marker.clone())],
+        BattleChange::Clue(change) => vec![sonettobuf::ActEffect {
+            target_id: Some(0),
+            effect_type: Some(change.effect_type),
+            team_type: Some(change.side),
+            clue_position: Some(change.position.clone()),
+            ..Default::default()
+        }],
+        BattleChange::Qte(change) => vec![sonettobuf::ActEffect {
+            target_id: Some(0),
+            effect_type: Some(change.effect_type),
+            team_type: Some(change.team_type),
+            qte_info: Some(change.info.clone()),
+            ..Default::default()
+        }],
         BattleChange::SceneChange { scene_id } => EffectPacket::scene_change(*scene_id).to_vec(),
         BattleChange::Contract(crate::engine::manager::contract::ContractChange::Offered {
             origin,

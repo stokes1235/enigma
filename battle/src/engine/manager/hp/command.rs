@@ -33,7 +33,10 @@ impl HpManager {
             source_uid,
             target_uid,
             damage: None,
-            publishes_hit: !matches!(command, HpCommand::SettleAccumulatedDamage(_)),
+            publishes_hit: !matches!(
+                command,
+                HpCommand::SettleAccumulatedDamage(_) | HpCommand::SettleDeferredDeath { .. }
+            ),
             fake_hp_consumed: None,
             team_shared_shield_absorbed: None,
             team_shared_shield_removed: None,
@@ -90,6 +93,26 @@ impl HpManager {
                         .skill_damage_taken
                         .entry((source_uid, target_uid))
                         .or_default() += changes.applied_damage();
+                }
+                if matches!(
+                    value.hurt.damage_from,
+                    HurtDamageFromType::Skill | HurtDamageFromType::SkillEffect
+                ) {
+                    let amount = self
+                        .action_damage
+                        .entry((source_uid, value.hurt.skill_id, target_uid))
+                        .or_default();
+                    *amount = amount.saturating_add(value.amount.max(0));
+                    let applied = self
+                        .action_applied_damage
+                        .entry((source_uid, value.hurt.skill_id, target_uid))
+                        .or_default();
+                    *applied = applied.saturating_add(changes.applied_damage());
+                }
+            }
+            HpCommand::SettleDeferredDeath { death, .. } => {
+                if self.is_current_death(death) {
+                    changes.death = Some(death);
                 }
             }
             HpCommand::Lose(value) => {
@@ -175,14 +198,49 @@ impl HpManager {
         }
         let after = self.current(target_uid);
         let revision = self.revisions.get(&target_uid).copied().unwrap_or_default();
-        if before > 0 && after == 0 {
-            changes.death = Some(PendingDeath {
+        if before > 0 && self.get(target_uid).current == 0 {
+            let death = PendingDeath {
                 transition: DeathTransition {
                     source_uid,
                     target_uid,
                 },
                 revision,
-            });
+            };
+            if self.deferred_death_targets.contains(&target_uid) {
+                if self
+                    .deferred_deaths
+                    .get(&target_uid)
+                    .is_none_or(|pending| pending.revision != revision)
+                {
+                    self.deferred_deaths.insert(target_uid, death);
+                }
+            } else if after == 0 {
+                changes.death = Some(death);
+            }
+        } else if self.get(target_uid).current > 0 {
+            self.deferred_deaths.remove(&target_uid);
+        }
+
+        let resolved_damage = match command {
+            HpCommand::Damage(value) | HpCommand::SettleAccumulatedDamage(value) if before > 0 => {
+                i64::from(value.amount.max(0))
+            }
+            HpCommand::Lose(value) if value.hurt.is_some() && before > 0 => i64::from(
+                value
+                    .hurt
+                    .and_then(|hurt| hurt.display_amount)
+                    .unwrap_or(value.amount)
+                    .max(0),
+            ),
+            _ => 0,
+        };
+        if resolved_damage > 0 {
+            *self.resolved_damage_taken.entry(target_uid).or_default() += resolved_damage;
+            if source_uid != target_uid {
+                *self.resolved_damage_dealt.entry(source_uid).or_default() += resolved_damage;
+                let peak = self.peak_resolved_damage.entry(source_uid).or_default();
+                *peak = (*peak).max(resolved_damage);
+            }
         }
 
         let applied_damage = i64::from(changes.applied_damage());
@@ -207,6 +265,12 @@ impl HpManager {
 
     fn command_context(command: HpCommand) -> (CommandOrigin, i64, i64, bool) {
         match command {
+            HpCommand::SettleDeferredDeath { origin, death } => (
+                origin,
+                death.transition.source_uid,
+                death.transition.target_uid,
+                true,
+            ),
             HpCommand::Damage(value) | HpCommand::SettleAccumulatedDamage(value) => (
                 value.origin,
                 value.source_uid,

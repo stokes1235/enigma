@@ -39,6 +39,8 @@ pub fn rule_ops(
     if !supports(&subscriber.args)
         || hit.target_uid != subscriber.owner_uid
         || hit.source_uid == 0
+        || hit.source_uid == subscriber.owner_uid
+        || hit.damage_from == HurtDamageFromType::Buff
         || managers
             .buff
             .has_buff_act_kind(hit.source_uid, super::registry::BuffActKind::IgnoreRebound)
@@ -85,6 +87,8 @@ pub fn damage_based_rule_ops(
         || hit.amount <= 0
         || hit.target_uid != subscriber.owner_uid
         || hit.source_uid == 0
+        || hit.source_uid == subscriber.owner_uid
+        || hit.damage_from == HurtDamageFromType::Buff
         || managers
             .buff
             .has_buff_act_kind(hit.source_uid, super::registry::BuffActKind::IgnoreRebound)
@@ -173,6 +177,54 @@ mod tests {
             subscriber::BuffActSubscriber,
         },
     };
+
+    #[test]
+    fn combat_chain_rebound_does_not_reflect_itself_or_buff_damage() {
+        crate::test_support::init_config();
+        let entity = |uid, team| FightEntityInfo {
+            uid: Some(uid), team_type: Some(team), current_hp: Some(100_000),
+            attr: Some(HeroAttribute {hp: Some(100_000), attack: Some(1000), ..Default::default()}),
+            ..Default::default()
+        };
+        let fight = Fight {
+            attacker: Some(FightTeam {entitys: vec![entity(10, 1)], ..Default::default()}),
+            defender: Some(FightTeam {entitys: vec![entity(-1, 2)], ..Default::default()}),
+            ..Default::default()
+        };
+        let managers = BattleManagers::seeded(&fight);
+        for (id, name, args, buff_id) in [
+            (303, "Rebound", vec![2, 1000, 102], 500601),
+            (743, "ReboundBasedOnDamage", vec![300, 0, 0], 117200101),
+        ] {
+            let subscriber = BuffActSubscriber {
+                owner_uid: 10, source_uid: 10, buff_uid: 5, buff_id, team_type: 1,
+                owner_alive: true, amount: 1,
+                key: crate::engine::event::subscription::SubscriptionKey::new(
+                    crate::engine::event::kind::EventKind::BeAttacked,
+                    DefinitionKey::new(id, name)),
+                act_type: name.into(), effect_time: 209, effect_condition: 0, args,
+                raw: String::new(),
+            };
+            for (source, domain, opcode, kind, damage_from, should_fire) in [
+                (-1, RuleDomain::Behavior, 1, "Damage", HurtDamageFromType::Skill, true),
+                (10, RuleDomain::Behavior, 1, "Damage", HurtDamageFromType::Skill, false),
+                (-1, RuleDomain::BuffAct, 303, "Rebound", HurtDamageFromType::Buff, false),
+                (-1, RuleDomain::BuffAct, 743, "ReboundBasedOnDamage", HurtDamageFromType::Buff, false),
+                (-1, RuleDomain::BuffAct, 726, "Burn", HurtDamageFromType::Buff, false),
+            ] {
+                let event = BattleEvent::Hit(HitEvent {
+                    origin: CommandOrigin {domain, key: DefinitionKey::new(opcode, kind)},
+                    source_uid: source, target_uid: 10, skill_id: 30020111,
+                    amount: 100, resolved_damage: 100, shield_absorbed: 0,
+                    career_restraint: false, damage_from, share_count: 0,
+                    assassinate: false, ignore_riposte: false,
+                });
+                let ops = if id == 303 {rule_ops(&managers, &subscriber, &event)}
+                    else {damage_based_rule_ops(&managers, &subscriber, &event)}.unwrap();
+                assert_eq!(!ops.is_empty(), should_fire, "{name}: source={source}, {kind}");
+            }
+        }
+    }
 
     #[test]
     fn rebound_uses_holder_attack_and_consumes_trigger_count() {

@@ -20,7 +20,16 @@ use std::collections::BTreeMap;
 
 #[repr(i32)]
 enum ItemSubType {
+    DestinyLevelUp = 64,
+    SkinSelect = 71,
     EquipmentLevelUp = 84,
+    NewDestinyLevelUp = 86,
+}
+
+impl ItemSubType {
+    fn is_destiny(sub_type: i32) -> bool {
+        sub_type == Self::DestinyLevelUp as i32 || sub_type == Self::NewDestinyLevelUp as i32
+    }
 }
 
 #[repr(i32)]
@@ -43,13 +52,14 @@ mod currency;
 mod equipment;
 mod item;
 mod item_effect;
+mod legacy;
 mod power;
 
 use currency::*;
 #[cfg(test)]
 use item::item_rewards;
 use item::*;
-use item_effect::{target_item_rewards, use_equipment_level_item};
+use item_effect::{target_item_rewards, use_destiny_level_item, use_equipment_level_item};
 pub use power::is_item_expired;
 use power::*;
 
@@ -174,6 +184,7 @@ impl InventoryManager {
     }
 
     pub async fn item_list(self, db: &SqlitePool) -> Result<GetItemListReply, AppError> {
+        legacy::restore_failed_uses(db, self.player_id).await?;
         item_list(db, self.player_id).await
     }
 

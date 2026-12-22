@@ -347,6 +347,15 @@ impl ActivityManager {
         reset_act229_stage(db, self.player_id, activity_id, stage_id).await
     }
 
+    pub async fn act229_selected_skill(
+        &self,
+        db: &SqlitePool,
+        activity_id: i32,
+        stage_id: i32,
+    ) -> Result<i32, AppError> {
+        act229_selected_skill(db, self.player_id, activity_id, stage_id).await
+    }
+
     pub async fn modify_act229_skill(
         &self,
         db: &SqlitePool,

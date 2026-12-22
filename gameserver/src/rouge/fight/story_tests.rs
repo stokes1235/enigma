@@ -111,7 +111,12 @@ async fn active(pool: &SqlitePool, attacker_hp: i32, defender_hp: i32) -> Active
     active_for_episode(pool, EPISODE, attacker_hp, defender_hp).await
 }
 
-async fn active_for_episode(pool: &SqlitePool, episode: i32, attacker_hp: i32, defender_hp: i32) -> ActiveBattle {
+async fn active_for_episode(
+    pool: &SqlitePool,
+    episode: i32,
+    attacker_hp: i32,
+    defender_hp: i32,
+) -> ActiveBattle {
     let battle_id = config::configs::get()
         .episode
         .get(episode)
@@ -175,14 +180,25 @@ async fn glider_fight_loss_retry_and_victory_offer_a_once_only_reward() {
     let pool = fixture().await;
     let mut run = rouge::get_run(&pool, USER, 1).await.unwrap().unwrap();
     let mut graph: LayerMap = serde_json::from_str(&run.graph).unwrap();
-    let node = graph.nodes.iter_mut().find(|node| node.node_id == NODE).unwrap();
+    let node = graph
+        .nodes
+        .iter_mut()
+        .find(|node| node.node_id == NODE)
+        .unwrap();
     node.event_id = 106139;
     node.node_type = 6;
     run.graph = serde_json::to_string(&graph).unwrap();
     sqlx::query("UPDATE user_rouge_run SET graph = ? WHERE user_id = ? AND season = 1")
-        .bind(&run.graph).bind(USER).execute(&pool).await.unwrap();
+        .bind(&run.graph)
+        .bind(USER)
+        .execute(&pool)
+        .await
+        .unwrap();
     let manager = crate::logic::rouge::RougeManager::new(USER);
-    manager.choice_event(&pool, 1, run.layer_id, NODE, 106139, 10613901).await.unwrap();
+    manager
+        .choice_event(&pool, 1, run.layer_id, NODE, 106139, 10613901)
+        .await
+        .unwrap();
     const GLIDER_EPISODE: i32 = 2_902_415;
     assert!(can_start(&pool, USER, GLIDER_EPISODE).await.unwrap());
     assert!(!can_start(&pool, USER, EPISODE).await.unwrap());
@@ -200,22 +216,46 @@ async fn glider_fight_loss_retry_and_victory_offer_a_once_only_reward() {
     let victory = settle_active(&pool, USER, &won).await.unwrap();
     assert_eq!(victory.result.is_win, Some(true));
     assert_eq!(victory.map.cur_interactive.as_deref(), Some("12#1015"));
-    assert_eq!((victory.result.add_coin, victory.result.add_exp), (Some(100), Some(0)));
-    assert_eq!((victory.result.drop_collection_num, victory.result.drop_select_num), (Some(4), Some(1)));
-    let offer: serde_json::Value = serde_json::from_str(victory.map.interactive_json.as_deref().unwrap()).unwrap();
+    assert_eq!(
+        (victory.result.add_coin, victory.result.add_exp),
+        (Some(100), Some(0))
+    );
+    assert_eq!(
+        (
+            victory.result.drop_collection_num,
+            victory.result.drop_select_num
+        ),
+        (Some(4), Some(1))
+    );
+    let offer: serde_json::Value =
+        serde_json::from_str(victory.map.interactive_json.as_deref().unwrap()).unwrap();
     assert_eq!(offer["dropId"], 1015);
     assert_eq!(offer["dropCollectList"].as_array().unwrap().len(), 4);
     assert_eq!(offer["dropSelectNum"], 1);
     assert!(!can_start(&pool, USER, GLIDER_EPISODE).await.unwrap());
     assert!(settle_active(&pool, USER, &won).await.is_err());
 
-    let resumed = manager.original_info(&pool, 1).await.unwrap().rouge_info.unwrap();
-    assert_eq!(resumed.map_info.unwrap().cur_interactive.as_deref(), Some("12#1015"));
+    let resumed = manager
+        .original_info(&pool, 1)
+        .await
+        .unwrap()
+        .rouge_info
+        .unwrap();
+    assert_eq!(
+        resumed.map_info.unwrap().cur_interactive.as_deref(),
+        Some("12#1015")
+    );
     let (_, selected, _, _) = manager.select_drop(&pool, 1, &[0]).await.unwrap();
     assert_eq!(selected.len(), 1);
     let paid = rouge::get_run(&pool, USER, 1).await.unwrap().unwrap();
     assert_eq!((paid.coin, paid.team_exp), (100, 0));
-    assert_eq!(serde_json::from_str::<RunBag>(&paid.bag).unwrap().items.len(), 1);
+    assert_eq!(
+        serde_json::from_str::<RunBag>(&paid.bag)
+            .unwrap()
+            .items
+            .len(),
+        1
+    );
     assert!(manager.select_drop(&pool, 1, &[0]).await.is_err());
     let repeated = rouge::get_run(&pool, USER, 1).await.unwrap().unwrap();
     assert_eq!((repeated.coin, repeated.bag), (paid.coin, paid.bag));

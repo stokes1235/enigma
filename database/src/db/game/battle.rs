@@ -191,7 +191,18 @@ pub async fn load_battle_replay(
         let opers: Vec<sonettobuf::BeginRoundOper> = serde_json::from_str(&row.opers)?;
 
         records.push(sonettobuf::FightRoundOperRecord {
-            cloth_skill_opers,
+            qte_skill_opers: cloth_skill_opers
+                .iter()
+                .filter(|oper| oper.r#type == Some(11))
+                .map(|oper| sonettobuf::UseQteSkillOperRecord {
+                    from_id: oper.from_id,
+                    to_id: oper.to_id,
+                })
+                .collect(),
+            cloth_skill_opers: cloth_skill_opers
+                .into_iter()
+                .filter(|oper| !matches!(oper.r#type, Some(11 | 12)))
+                .collect(),
             opers,
         });
     }

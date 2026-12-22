@@ -181,7 +181,7 @@ fn white_rum_ultimate_uses_actual_distance_and_the_portrait_resistance_override(
             .events
             .iter()
             .find_map(|event| match event {
-                BattleEvent::Hit(hit) if hit.target_uid == -1 && hit.skill_id == ult => {
+                BattleEvent::Hit(hit) if hit.target_uid == -1 && hit.skill_id == 310101341 => {
                     Some(hit.amount)
                 }
                 _ => None,

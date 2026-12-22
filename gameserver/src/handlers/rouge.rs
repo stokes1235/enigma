@@ -5,7 +5,6 @@ use crate::{
     util::push,
 };
 use prost::Message;
-use std::collections::BTreeMap;
 use sonettobuf::{
     CmdId, EnterRouge2SelectDifficultyRequest, EnterRougeSelectDifficultyReply,
     EnterRougeSelectDifficultyRequest, EnterRougeSelectHeroesReply, EnterRougeSelectHeroesRequest,
@@ -32,6 +31,7 @@ use sonettobuf::{
     RougeTeamHpUpdatePush, RougeTeamInfoPush, RougeUpdateCoinPush, RougeUpdatePowerPush,
     RougeUpdateTeamExpAndLevelPush,
 };
+use std::collections::BTreeMap;
 
 pub async fn on_get_rouge_outside_info(
     ctx: &mut ConnectionContext,
@@ -443,10 +443,16 @@ pub async fn on_rouge_round_move(
         )
         .await?;
     if let Some(node) = map.layer_info.as_ref().and_then(|layer| {
-        layer.node_info.iter().find(|node| node.node_id == layer.cur_node)
+        layer
+            .node_info
+            .iter()
+            .find(|node| node.node_id == layer.cur_node)
     }) {
         let event = node.event_id.unwrap_or_default();
-        let state = node.event_data.as_deref().and_then(|data| serde_json::from_str::<serde_json::Value>(data).ok())
+        let state = node
+            .event_data
+            .as_deref()
+            .and_then(|data| serde_json::from_str::<serde_json::Value>(data).ok())
             .and_then(|data| data.get("state").and_then(|state| state.as_i64()));
         tracing::info!(season, layer = ?map.layer_info.as_ref().and_then(|layer| layer.layer_id),
             stage = ?map.layer_info.as_ref().and_then(|layer| layer.cur_stage),
@@ -586,7 +592,8 @@ pub async fn on_rouge_choice_event(
             msg.choice_id.ok_or(AppError::InvalidRequest)?,
         )
         .await?;
-    if msg.choice_id
+    if msg
+        .choice_id
         .and_then(|id| config::configs::get().rouge_choice.get(id))
         .is_some_and(|choice| matches!(choice.interactive.as_str(), "1#10610204" | "1#10610205"))
     {
@@ -595,11 +602,10 @@ pub async fn on_rouge_choice_event(
     if msg
         .choice_id
         .and_then(|id| config::configs::get().rouge_choice.get(id))
-        .is_some_and(|choice| choice.interactive.split('|').any(|part| {
-            part == "3#301"
-        }))
+        .is_some_and(|choice| choice.interactive.split('|').any(|part| part == "3#301"))
         || msg.event_id.zip(msg.choice_id).is_some_and(|(event, id)| {
-            logic::rouge::special_events::initial_choice_cost(event, id).current_life_cost_per_mille > 0
+            logic::rouge::special_events::initial_choice_cost(event, id).current_life_cost_per_mille
+                > 0
         })
     {
         let info = ctx
@@ -746,8 +752,14 @@ pub async fn on_rouge_select_drop(
     trace_map_progress("select_drop", &map);
     // The chosen items were already displayed by the selection screen. Only
     // separately acquired items from the remaining pipeline need a new popup.
-    let selected_uids: Vec<i64> = items.iter().filter_map(|item| item.id)
-        .chain(layouts.iter().filter_map(|layout| layout.item.as_ref().and_then(|item| item.id)))
+    let selected_uids: Vec<i64> = items
+        .iter()
+        .filter_map(|item| item.id)
+        .chain(
+            layouts
+                .iter()
+                .filter_map(|layout| layout.item.as_ref().and_then(|item| item.id)),
+        )
         .collect();
     if !items.is_empty() {
         ctx.notify(
@@ -838,8 +850,15 @@ async fn notify_full_run(ctx: &mut ConnectionContext, season: i32) -> Result<(),
 /// and activation. Update those in place: rebuilding RougeInfo repopulates
 /// the warehouse item by item, which clamps its open page to the first page.
 async fn notify_layout_effects(ctx: &mut ConnectionContext, season: i32) -> Result<(), AppError> {
-    let info = ctx.player()?.rouge.original_info(ctx.state.db, season).await?.rouge_info;
-    let updates = info.and_then(|info| info.bag).into_iter()
+    let info = ctx
+        .player()?
+        .rouge
+        .original_info(ctx.state.db, season)
+        .await?
+        .rouge_info;
+    let updates = info
+        .and_then(|info| info.bag)
+        .into_iter()
         .flat_map(|bag| bag.layouts)
         .filter_map(|layout| {
             let item = layout.item.as_ref()?;
@@ -852,8 +871,14 @@ async fn notify_layout_effects(ctx: &mut ConnectionContext, season: i32) -> Resu
         })
         .collect::<Vec<_>>();
     if !updates.is_empty() {
-        ctx.notify(CmdId::RougeItemLayoutEffectUpdatePushCmd,
-            sonettobuf::RougeItemLayoutEffectUpdatePush { season: Some(season), updates }).await?;
+        ctx.notify(
+            CmdId::RougeItemLayoutEffectUpdatePushCmd,
+            sonettobuf::RougeItemLayoutEffectUpdatePush {
+                season: Some(season),
+                updates,
+            },
+        )
+        .await?;
     }
     Ok(())
 }
@@ -861,8 +886,14 @@ async fn notify_layout_effects(ctx: &mut ConnectionContext, season: i32) -> Resu
 /// Enough state to diagnose a blocked transition without logging player data.
 fn trace_map_progress(action: &'static str, map: &sonettobuf::RougeMapInfo) {
     let layer = map.layer_info.as_ref();
-    let node = layer.and_then(|layer| layer.node_info.iter().find(|node| node.node_id == layer.cur_node));
-    let state = node.and_then(|node| node.event_data.as_deref())
+    let node = layer.and_then(|layer| {
+        layer
+            .node_info
+            .iter()
+            .find(|node| node.node_id == layer.cur_node)
+    });
+    let state = node
+        .and_then(|node| node.event_data.as_deref())
         .and_then(|value| serde_json::from_str::<serde_json::Value>(value).ok())
         .and_then(|value| value.get("state").and_then(|state| state.as_i64()));
     tracing::info!(action, map_type = ?map.map_type,
@@ -912,11 +943,13 @@ pub(super) async fn snapshot_run_items(
     season: i32,
 ) -> Result<Option<BTreeMap<i64, i32>>, AppError> {
     let player_id = ctx.player()?.id;
-    let Some(run) = database::db::game::rouge::get_run(ctx.state.db, player_id, season).await? else {
+    let Some(run) = database::db::game::rouge::get_run(ctx.state.db, player_id, season).await?
+    else {
         return Ok(None);
     };
     Ok(serde_json::from_str::<logic::rouge::bag::RunBag>(&run.bag)
-        .ok().map(|bag| logic::rouge::artifact_lifecycle::owned(&bag)))
+        .ok()
+        .map(|bag| logic::rouge::artifact_lifecycle::owned(&bag)))
 }
 
 fn acquired_map_item_ids(
@@ -924,9 +957,11 @@ fn acquired_map_item_ids(
     after: &BTreeMap<i64, i32>,
     already_shown: &[i64],
 ) -> Vec<i32> {
-    after.iter()
-        .filter(|(uid, id)| **uid > 0 && **id > 0 && !before.contains_key(uid)
-            && !already_shown.contains(uid))
+    after
+        .iter()
+        .filter(|(uid, id)| {
+            **uid > 0 && **id > 0 && !before.contains_key(uid) && !already_shown.contains(uid)
+        })
         .map(|(_, id)| *id)
         .collect()
 }
@@ -935,13 +970,31 @@ fn acquired_rest_items(
     before: &BTreeMap<i64, i32>,
     info: &sonettobuf::RougeInfo,
 ) -> (Vec<sonettobuf::RougeItemLayout>, Vec<sonettobuf::RougeItem>) {
-    let layouts = info.bag.as_ref().into_iter().flat_map(|bag| bag.layouts.iter())
-        .filter(|layout| layout.item.as_ref().and_then(|item| item.id)
-            .is_some_and(|uid| uid > 0 && !before.contains_key(&uid)))
-        .cloned().collect();
-    let items = info.warehouse.as_ref().into_iter().flat_map(|bag| bag.items.iter())
-        .filter(|item| item.id.is_some_and(|uid| uid > 0 && !before.contains_key(&uid)))
-        .cloned().collect();
+    let layouts = info
+        .bag
+        .as_ref()
+        .into_iter()
+        .flat_map(|bag| bag.layouts.iter())
+        .filter(|layout| {
+            layout
+                .item
+                .as_ref()
+                .and_then(|item| item.id)
+                .is_some_and(|uid| uid > 0 && !before.contains_key(&uid))
+        })
+        .cloned()
+        .collect();
+    let items = info
+        .warehouse
+        .as_ref()
+        .into_iter()
+        .flat_map(|bag| bag.items.iter())
+        .filter(|item| {
+            item.id
+                .is_some_and(|uid| uid > 0 && !before.contains_key(&uid))
+        })
+        .cloned()
+        .collect();
     (layouts, items)
 }
 
@@ -953,18 +1006,35 @@ async fn notify_new_rest_items(
     before: &Option<BTreeMap<i64, i32>>,
 ) -> Result<(), AppError> {
     let Some(before) = before else { return Ok(()) };
-    let info = ctx.player()?.rouge.original_info(ctx.state.db, season).await?
-        .rouge_info.ok_or(AppError::InvalidRequest)?;
+    let info = ctx
+        .player()?
+        .rouge
+        .original_info(ctx.state.db, season)
+        .await?
+        .rouge_info
+        .ok_or(AppError::InvalidRequest)?;
     let (layouts, items) = acquired_rest_items(before, &info);
     if !layouts.is_empty() {
-        ctx.notify(CmdId::RougeAddItemBagPushCmd, RougeAddItemBagPush {
-            season: Some(season), layouts, reason: Some(1),
-        }).await?;
+        ctx.notify(
+            CmdId::RougeAddItemBagPushCmd,
+            RougeAddItemBagPush {
+                season: Some(season),
+                layouts,
+                reason: Some(1),
+            },
+        )
+        .await?;
     }
     if !items.is_empty() {
-        ctx.notify(CmdId::RougeAddItemWarehousePushCmd, RougeAddItemWarehousePush {
-            season: Some(season), items, reason: Some(1),
-        }).await?;
+        ctx.notify(
+            CmdId::RougeAddItemWarehousePushCmd,
+            RougeAddItemWarehousePush {
+                season: Some(season),
+                items,
+                reason: Some(1),
+            },
+        )
+        .await?;
     }
     Ok(())
 }
@@ -975,12 +1045,23 @@ mod rest_inventory_tests {
 
     #[test]
     fn added_rest_items_exclude_preexisting_layout_and_warehouse_uids() {
-        let item = |uid, id| sonettobuf::RougeItem { id: Some(uid), item_id: Some(id), ..Default::default() };
-        let layout = |uid, id| sonettobuf::RougeItemLayout { item: Some(item(uid, id)), ..Default::default() };
+        let item = |uid, id| sonettobuf::RougeItem {
+            id: Some(uid),
+            item_id: Some(id),
+            ..Default::default()
+        };
+        let layout = |uid, id| sonettobuf::RougeItemLayout {
+            item: Some(item(uid, id)),
+            ..Default::default()
+        };
         let before = BTreeMap::from([(1, 8140101), (2, 8110021)]);
         let info = sonettobuf::RougeInfo {
-            bag: Some(sonettobuf::RougeBag { layouts: vec![layout(1, 8140101), layout(3, 8140301)] }),
-            warehouse: Some(sonettobuf::RougeWarehouse { items: vec![item(2, 8110021), item(4, 8140801)] }),
+            bag: Some(sonettobuf::RougeBag {
+                layouts: vec![layout(1, 8140101), layout(3, 8140301)],
+            }),
+            warehouse: Some(sonettobuf::RougeWarehouse {
+                items: vec![item(2, 8110021), item(4, 8140801)],
+            }),
             ..Default::default()
         };
         let (layouts, items) = acquired_rest_items(&before, &info);
@@ -1000,17 +1081,30 @@ pub(super) async fn notify_new_map_items(
     already_shown: &[i64],
 ) -> Result<(), AppError> {
     let Some(before) = before else { return Ok(()) };
-    let Some(after) = snapshot_run_items(ctx, season).await? else { return Ok(()) };
+    let Some(after) = snapshot_run_items(ctx, season).await? else {
+        return Ok(());
+    };
     // Original-Rouge items use the client editor and unlock metadata
     // (8xxxxxx), not the similarly named newer `rogue_collection` table.
     let ids: Vec<i32> = acquired_map_item_ids(before, &after, already_shown)
-        .into_iter().filter(|id| logic::rouge::artifact_rules::collection_rarity(*id).is_some()
-            || config::configs::get().rouge_collection_unlock.get(*id).is_some()).collect();
+        .into_iter()
+        .filter(|id| {
+            logic::rouge::artifact_rules::collection_rarity(*id).is_some()
+                || config::configs::get()
+                    .rouge_collection_unlock
+                    .get(*id)
+                    .is_some()
+        })
+        .collect();
     if !ids.is_empty() {
         ctx.notify(
             CmdId::RougeInMapItemUpdatePushCmd,
-            sonettobuf::RougeInMapItemUpdatePush { season: Some(season), collection_id: ids },
-        ).await?;
+            sonettobuf::RougeInMapItemUpdatePush {
+                season: Some(season),
+                collection_id: ids,
+            },
+        )
+        .await?;
     }
     Ok(())
 }
@@ -1759,7 +1853,9 @@ pub async fn on_rouge_mark_genius_stage(
     }
     ctx.send_reply(
         CmdId::RougeMarkGeniusNewStageCmd,
-        sonettobuf::RougeMarkGeniusNewStageReply { season: Some(season) },
+        sonettobuf::RougeMarkGeniusNewStageReply {
+            season: Some(season),
+        },
         0,
         req.up_tag,
     )

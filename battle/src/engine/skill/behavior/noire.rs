@@ -70,7 +70,7 @@ pub(super) fn supports_layer_chance(behavior: &ParsedBehavior) -> bool {
 }
 
 pub(super) fn supports_consume_limit(behavior: &ParsedBehavior) -> bool {
-    matches!(behavior.args.as_slice(), [source, cost, target, amount, 1] if *source > 0 && *cost > 0 && *target > 0 && *amount > 0)
+    matches!(behavior.args.as_slice(), [source, cost, target, amount, limit] if *source > 0 && *cost > 0 && *target > 0 && *amount > 0 && *limit > 0)
 }
 
 pub(super) fn supports_status_scaling(behavior: &ParsedBehavior) -> bool {
@@ -237,7 +237,11 @@ impl BehaviorHandler for Handler {
                 };
                 if required > 0
                     && (layers < required
-                        || context.managers.buff.buff_id_or_type_amount(context.target_uid, *target) >= 3)
+                        || context
+                            .managers
+                            .buff
+                            .buff_id_or_type_amount(context.target_uid, *target)
+                            >= 3)
                 {
                     return Some(Vec::new());
                 }
@@ -261,7 +265,7 @@ impl BehaviorHandler for Handler {
                 ))])
             }
             BehaviorKind::ConsumeBuffAddBuffLimit => {
-                let [source, cost, target, amount, 1] = behavior.args.as_slice() else {
+                let [source, cost, target, amount, limit] = behavior.args.as_slice() else {
                     return None;
                 };
                 if context
@@ -272,13 +276,19 @@ impl BehaviorHandler for Handler {
                 {
                     return Some(Vec::new());
                 }
+                let repeats = (context
+                    .managers
+                    .buff
+                    .buff_id_or_type_amount(context.source_uid, *source)
+                    / cost)
+                    .min(*limit);
                 let origin = super::command_origin(behavior)?;
                 Some(vec![
                     RuleOp::Command(BattleCommand::Buff(BuffCommand::Consume(BuffConsume {
                         origin,
                         target_uid: context.source_uid,
                         selector: BuffSelector::IdOrType(*source),
-                        amount: *cost,
+                        amount: cost.saturating_mul(repeats),
                         depleted: DepletedBuff::Remove,
                     }))),
                     RuleOp::Command(BattleCommand::Buff(BuffCommand::Grant(BuffGrant {
@@ -286,7 +296,7 @@ impl BehaviorHandler for Handler {
                         source_uid: context.source_uid,
                         target_uid: context.target_uid,
                         buff_id: *target,
-                        amount: Some(*amount),
+                        amount: Some(amount.saturating_mul(repeats)),
                         occurrences: 1,
                         child_uid_reservations: 0,
                     }))),

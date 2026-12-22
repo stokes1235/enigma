@@ -171,6 +171,7 @@ mod tower_250;
 mod tower_target;
 
 mod featured_observation;
+mod faith_growth;
 
 fn has_effect(
     steps: &[sonettobuf::FightStep],

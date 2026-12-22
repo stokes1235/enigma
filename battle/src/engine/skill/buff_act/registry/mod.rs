@@ -97,6 +97,18 @@ impl ParsedBuffAct {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BuffActKind {
+    QteTag,
+    CreateHeroCards,
+    RadianceSettleCountAddBuff,
+    DescendRitual,
+    HeatScaleMultiUseSkill,
+    ImmunityDispersePurify,
+    ChantAddBuffAndReplace,
+    ChantClearBuffOnRemove,
+    QteCostModify,
+    QteOriginDamage,
+    QteAllyAddBuff,
+    RealHurtRateByOriginDmg,
     AddAttrByOtherBuffLayer,
     AddAttrBySourceBuffLayer,
     AddAttrBySpecialCount,
@@ -110,6 +122,7 @@ pub enum BuffActKind {
     NoUseCardEnergyRecordByRound,
     AdrenalineAddCard,
     AddPassiveSkills,
+    FixFightPluginMaxValue,
     AddPassiveSkillByLayer,
     AddSplitEmitterNum,
     AddSpTempCard,
@@ -824,6 +837,69 @@ macro_rules! buff_act_definitions {
 }
 
 buff_act_definitions! {
+    (1145,"FixFightPluginMaxValue") => FixFightPluginMaxValue, effect_time_subscription:false,
+        transactions:[EventKind::BuffAdded,EventKind::BuffChanged,EventKind::BuffRemoved],
+        transaction:super::chant::plugin_max_transaction,
+        supports:|args|matches!(args,[0|1,delta] if *delta!=0),
+        wire:(super::wire::BuffActWireDefinition::all(DefinitionKey::new(1145,"FixFightPluginMaxValue"),&[]));
+    (738,"CreateHeroCards") => CreateHeroCards,
+        event:EventKind::RoundStartCard,source:Owner,
+        runtime:super::clue::create_cards,
+        supports:|args| matches!(args,[3,0,count] if *count>0),
+        wire:(super::wire::BuffActWireDefinition::all(DefinitionKey::new(738,"CreateHeroCards"),&[]));
+    (1163,"RadianceSettleCountAddBuff") => RadianceSettleCountAddBuff,
+        effect_time_subscription:false,
+        supports:|args| matches!(args,[buff,rate] if *buff>0 && *rate>0),
+        references:|_,act| RuleReferences {buffs:act.args.first().copied().into_iter().collect(),..Default::default()},
+        state_consumer:true,
+        wire:(super::wire::BuffActWireDefinition::all(DefinitionKey::new(1163,"RadianceSettleCountAddBuff"),&[]));
+    (1171, "DescendRitual") => DescendRitual,
+        event: EventKind::RoundStart, source: Owner,
+        runtime: super::chant::ritual,
+        supports: |args| matches!(args,[threshold,buff] if *threshold>0 && *buff>0),
+        references: |_,act| RuleReferences {buffs:act.args.get(1).copied().into_iter().collect(),..Default::default()},
+        wire: (super::wire::BuffActWireDefinition::all(DefinitionKey::new(1171,"DescendRitual"),&[]));
+    (1172, "HeatScaleMultiUseSkill") => HeatScaleMultiUseSkill,
+        event: EventKind::SkillAction, phase: HitPassives, source: Owner, actor: Team,
+        runtime: super::chant::multi_cast,
+        supports: |args| matches!(args,[threshold,skill] if *threshold>0 && *skill>0),
+        references: |_,act| RuleReferences {skills:act.args.get(1).copied().into_iter().collect(),..Default::default()},
+        wire: (super::wire::BuffActWireDefinition::all(DefinitionKey::new(1172,"HeatScaleMultiUseSkill"),&[]));
+    (1173, "ImmunityDispersePurify") => ImmunityDispersePurify, effect_time_subscription:false,
+        supports: |args| !args.is_empty() && args.iter().all(|id|*id>0), state_consumer:true,
+        wire: (super::wire::BuffActWireDefinition::all(DefinitionKey::new(1173,"ImmunityDispersePurify"),&[]));
+    (1174, "ChantAddBuffAndReplace") => ChantAddBuffAndReplace,
+        effect_time_subscription:false, events:[EventKind::RoundStart, EventKind::RoundEnd], source:Owner,
+        runtime:super::chant::pressure,
+        supports:|args| matches!(args,[counter,gain,threshold,buff] if *counter>0 && *gain>0 && *threshold>0 && *buff>0),
+        references:|_,act| RuleReferences {buffs:act.args.first().into_iter().chain(act.args.get(3)).copied().collect(),..Default::default()},
+        wire: (super::wire::BuffActWireDefinition::all(DefinitionKey::new(1174,"ChantAddBuffAndReplace"),&[]));
+    (1175, "ChantClearBuffOnRemove") => ChantClearBuffOnRemove,
+        effect_time_subscription:false, transactions:[EventKind::BuffRemoved], transaction:super::chant::clear_transaction,
+        supports:|args| !args.is_empty() && args.iter().all(|id|*id>0), parser:super::chant::clear_parser,
+        references:|_,act| RuleReferences {buffs:act.args.clone(),..Default::default()},
+        wire: (super::wire::BuffActWireDefinition::all(DefinitionKey::new(1175,"ChantClearBuffOnRemove"),&[]));
+    (1170, "QTETag") => QteTag, effect_time_subscription: false,
+        supports: |args| args.is_empty(), state_consumer: true,
+        wire: (super::wire::BuffActWireDefinition::all(DefinitionKey::new(1170, "QTETag"), &[]));
+    (1176, "QTECostModify") => QteCostModify, effect_time_subscription: false,
+        supports: |args| matches!(args, [cost] if *cost >= 0), state_consumer: true,
+        wire: (super::wire::BuffActWireDefinition::all(DefinitionKey::new(1176, "QTECostModify"), &[]));
+    (1177, "QTEOriginDamage") => QteOriginDamage,
+        event: EventKind::SkillAction, phase: AfterHit, source: Owner, actor: Team,
+        runtime: super::qte::origin_damage,
+        supports: |args| matches!(args, [rate] if *rate >= 0),
+        wire: (super::wire::BuffActWireDefinition::all(DefinitionKey::new(1177, "QTEOriginDamage"), &[EffectType::Origindamage as i32]));
+    (1178, "QTEAllyAddBuff") => QteAllyAddBuff,
+        event: EventKind::SkillAction, phase: AfterHit, source: Owner, actor: Team,
+        runtime: super::qte::ally_add_buff,
+        supports: |args| matches!(args, [chance, increment, buff] if (0..=1000).contains(chance) && *increment >= 0 && *buff > 0),
+        wire: (super::wire::BuffActWireDefinition::all(DefinitionKey::new(1178, "QTEAllyAddBuff"), &[]));
+    (1179, "RealHurtRateByOriginDmg") => RealHurtRateByOriginDmg,
+        event: EventKind::SkillAction, phase: AfterHit, source: Owner, actor: Owner,
+        runtime: super::qte::consume_origin_bonus,
+        supports: |args| matches!(args, [rate] if *rate >= 0), state_consumer: true,
+        wire: (super::wire::BuffActWireDefinition::all(DefinitionKey::new(1179, "RealHurtRateByOriginDmg"), &[]));
     (108, "Attr") => UltimateAttribute,
         effect_time_subscription: false,
         supports: super::ultimate_attribute::supports,
@@ -1574,7 +1650,9 @@ buff_act_definitions! {
         supports: super::must_crit_and_fix_temp_attr::supports, state_consumer: true, wire: (super::wire::BuffActWireDefinition::all(DefinitionKey::new(860, "MustCritAndFixTempAttr"), &[EffectType::None as i32]));
     (863, "CreateAdditionalDamage") => CreateAdditionalDamage, state_consumer: true, wire: (super::wire::BuffActWireDefinition::all(DefinitionKey::new(863, "CreateAdditionalDamage"), &[EffectType::None as i32]));
     (865, "AddPassiveSkills") => AddPassiveSkills,
-        supports: |args| matches!(args, [skill_id] if *skill_id > 0), references: references_for_feature, state_consumer: true,
+        supports: |args| !args.is_empty() && args.iter().all(|id|*id>0),
+        parser:super::chant::clear_parser,
+        references:|_,act|RuleReferences {skills:act.args.clone(),..Default::default()}, state_consumer: true,
         wire: (super::wire::BuffActWireDefinition::all(DefinitionKey::new(865, "AddPassiveSkills"), &[EffectType::None as i32]));
     (869, "ShellProcess") => ShellProcess, effect_time_subscription: false,
         events: [EventKind::ShellDeployed, EventKind::ShellRetrieved], frame: CausingFrame,
@@ -2204,10 +2282,14 @@ fn references_for_feature(
             add_skill(&mut references, feature.args.get(1).copied())
         }
         Some(BuffActKind::RandomBuffByCasterDamage) => {
-            references.buffs.extend(feature.args.iter().take(3).copied().filter(|id| *id > 0));
+            references
+                .buffs
+                .extend(feature.args.iter().take(3).copied().filter(|id| *id > 0));
         }
         Some(BuffActKind::RedOrBlueCount) => {
-            references.skills.extend(feature.args.iter().skip(1).copied().filter(|id| *id > 0));
+            references
+                .skills
+                .extend(feature.args.iter().skip(1).copied().filter(|id| *id > 0));
         }
         Some(BuffActKind::ProtectTargetUseSkill) => {
             add_skill(&mut references, feature.args.first().copied())
@@ -2237,7 +2319,9 @@ fn references_for_feature(
                 references.skills.extend_from_slice(skills);
             }
         }
-        Some(BuffActKind::UseSkillHasBuffCond) => add_buff(&mut references, feature.args.first().copied()),
+        Some(BuffActKind::UseSkillHasBuffCond) => {
+            add_buff(&mut references, feature.args.first().copied())
+        }
         Some(BuffActKind::ContinueChannel) => {
             add_skill(&mut references, feature.args.first().copied())
         }
@@ -2266,7 +2350,10 @@ fn references_for_feature(
             add_buff(&mut references, feature.args.first().copied())
         }
         Some(BuffActKind::AbsorbTeammateAddStress) => {
-            add_skill(&mut references, Some(crate::engine::mechanic::stress::FOCUS_SKILL));
+            add_skill(
+                &mut references,
+                Some(crate::engine::mechanic::stress::FOCUS_SKILL),
+            );
         }
         Some(BuffActKind::EnemyExitNumAddBuff) => {
             add_buff(&mut references, feature.args.first().copied())
@@ -2507,13 +2594,18 @@ pub fn find(opcode: i32, type_name: &str) -> Option<&'static BuffActDefinition> 
     static BY_OPCODE: std::sync::LazyLock<Index> = std::sync::LazyLock::new(|| {
         let mut index = Index::new();
         for definition in definitions() {
-            index.entry(definition.key.opcode).or_default().push(definition);
+            index
+                .entry(definition.key.opcode)
+                .or_default()
+                .push(definition);
         }
         index
     });
-    BY_OPCODE.get(&opcode)?.iter().copied().find(|definition| {
-        definition.key.matches(opcode, type_name)
-    })
+    BY_OPCODE
+        .get(&opcode)?
+        .iter()
+        .copied()
+        .find(|definition| definition.key.matches(opcode, type_name))
 }
 
 pub fn kind(opcode: i32, type_name: &str) -> Option<BuffActKind> {

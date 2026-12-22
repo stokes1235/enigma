@@ -1,0 +1,1314 @@
+{
+  "provenance": "Uploader麒麟Kt pinned comment318411322896, public API read-only; share-code serialization independently confirmed against actual4.0HeroResonaceModel.lua. The comment provides recommended talent-level ranges, not the exact battle account levels/gear refinement/RNG; test range10/13/15allP5,level180,psychube60R5. Correct J psychube is家庭指导员1549, whereas supplied user log uses在四方城外1521.",
+  "sourceUrl": "https://www.bilibili.com/video/BV1fLaw6QEFd/#reply318411322896",
+  "builds": [
+    {
+      "name": "pinned_R10_P5_L60_R5",
+      "talentLevel": 10,
+      "heroes": {
+        "3155": {
+          "shareCode": "BPQkNAI4BSUENAA8IEBAPDBDQkVgLVE6RCdF",
+          "style": 4,
+          "cubes": [
+            62,
+            14,
+            15,
+            10,
+            14,
+            16,
+            17,
+            16,
+            17,
+            18,
+            12,
+            15,
+            10
+          ],
+          "placements": [
+            {
+              "cubeId": 62,
+              "direction": 0,
+              "posX": 2,
+              "posY": 4
+            },
+            {
+              "cubeId": 14,
+              "direction": 0,
+              "posX": 0,
+              "posY": 2
+            },
+            {
+              "cubeId": 15,
+              "direction": 0,
+              "posX": 0,
+              "posY": 5
+            },
+            {
+              "cubeId": 10,
+              "direction": 1,
+              "posX": 0,
+              "posY": 4
+            },
+            {
+              "cubeId": 14,
+              "direction": 0,
+              "posX": 0,
+              "posY": 0
+            },
+            {
+              "cubeId": 16,
+              "direction": 0,
+              "posX": 2,
+              "posY": 0
+            },
+            {
+              "cubeId": 17,
+              "direction": 0,
+              "posX": 4,
+              "posY": 0
+            },
+            {
+              "cubeId": 16,
+              "direction": 0,
+              "posX": 3,
+              "posY": 0
+            },
+            {
+              "cubeId": 17,
+              "direction": 3,
+              "posX": 4,
+              "posY": 2
+            },
+            {
+              "cubeId": 18,
+              "direction": 1,
+              "posX": 6,
+              "posY": 0
+            },
+            {
+              "cubeId": 12,
+              "direction": 1,
+              "posX": 5,
+              "posY": 1
+            },
+            {
+              "cubeId": 15,
+              "direction": 2,
+              "posX": 4,
+              "posY": 4
+            },
+            {
+              "cubeId": 10,
+              "direction": 3,
+              "posX": 4,
+              "posY": 5
+            }
+          ]
+        },
+        "3066": {
+          "shareCode": "A/QkOEU6BCtEKQU0AjQAPCA8MEBAQEJCUkRRSGA=",
+          "style": 3,
+          "cubes": [
+            62,
+            15,
+            15,
+            11,
+            11,
+            14,
+            14,
+            16,
+            16,
+            17,
+            17,
+            17,
+            18,
+            19
+          ],
+          "placements": [
+            {
+              "cubeId": 62,
+              "direction": 0,
+              "posX": 2,
+              "posY": 4
+            },
+            {
+              "cubeId": 15,
+              "direction": 0,
+              "posX": 4,
+              "posY": 5
+            },
+            {
+              "cubeId": 15,
+              "direction": 2,
+              "posX": 0,
+              "posY": 4
+            },
+            {
+              "cubeId": 11,
+              "direction": 3,
+              "posX": 4,
+              "posY": 4
+            },
+            {
+              "cubeId": 11,
+              "direction": 1,
+              "posX": 0,
+              "posY": 5
+            },
+            {
+              "cubeId": 14,
+              "direction": 0,
+              "posX": 0,
+              "posY": 2
+            },
+            {
+              "cubeId": 14,
+              "direction": 0,
+              "posX": 0,
+              "posY": 0
+            },
+            {
+              "cubeId": 16,
+              "direction": 0,
+              "posX": 2,
+              "posY": 0
+            },
+            {
+              "cubeId": 16,
+              "direction": 0,
+              "posX": 3,
+              "posY": 0
+            },
+            {
+              "cubeId": 17,
+              "direction": 0,
+              "posX": 4,
+              "posY": 0
+            },
+            {
+              "cubeId": 17,
+              "direction": 0,
+              "posX": 4,
+              "posY": 2
+            },
+            {
+              "cubeId": 17,
+              "direction": 2,
+              "posX": 5,
+              "posY": 2
+            },
+            {
+              "cubeId": 18,
+              "direction": 0,
+              "posX": 5,
+              "posY": 1
+            },
+            {
+              "cubeId": 19,
+              "direction": 0,
+              "posX": 6,
+              "posY": 0
+            }
+          ]
+        },
+        "3146": {
+          "shareCode": "Af0AOxA8AzQVNBMzMzFTQlVCNTtQPDBAQExSTEJIUw==",
+          "style": 1,
+          "cubes": [
+            64,
+            15,
+            16,
+            14,
+            14,
+            13,
+            13,
+            17,
+            17,
+            15,
+            16,
+            17,
+            20,
+            20,
+            19
+          ],
+          "placements": [
+            {
+              "cubeId": 64,
+              "direction": 1,
+              "posX": 0,
+              "posY": 0
+            },
+            {
+              "cubeId": 15,
+              "direction": 3,
+              "posX": 1,
+              "posY": 0
+            },
+            {
+              "cubeId": 16,
+              "direction": 0,
+              "posX": 0,
+              "posY": 3
+            },
+            {
+              "cubeId": 14,
+              "direction": 0,
+              "posX": 1,
+              "posY": 5
+            },
+            {
+              "cubeId": 14,
+              "direction": 0,
+              "posX": 1,
+              "posY": 3
+            },
+            {
+              "cubeId": 13,
+              "direction": 3,
+              "posX": 3,
+              "posY": 3
+            },
+            {
+              "cubeId": 13,
+              "direction": 1,
+              "posX": 5,
+              "posY": 3
+            },
+            {
+              "cubeId": 17,
+              "direction": 2,
+              "posX": 5,
+              "posY": 5
+            },
+            {
+              "cubeId": 17,
+              "direction": 2,
+              "posX": 3,
+              "posY": 5
+            },
+            {
+              "cubeId": 15,
+              "direction": 3,
+              "posX": 5,
+              "posY": 0
+            },
+            {
+              "cubeId": 16,
+              "direction": 0,
+              "posX": 3,
+              "posY": 0
+            },
+            {
+              "cubeId": 17,
+              "direction": 0,
+              "posX": 4,
+              "posY": 0
+            },
+            {
+              "cubeId": 20,
+              "direction": 0,
+              "posX": 5,
+              "posY": 2
+            },
+            {
+              "cubeId": 20,
+              "direction": 0,
+              "posX": 4,
+              "posY": 2
+            },
+            {
+              "cubeId": 19,
+              "direction": 0,
+              "posX": 5,
+              "posY": 3
+            }
+          ]
+        },
+        "3094": {
+          "shareCode": "BTxi8EQ0NTQVPAM4EytAKTBCQkAyOgJAAEQRSCA=",
+          "style": 5,
+          "cubes": [
+            16,
+            61,
+            14,
+            14,
+            16,
+            15,
+            11,
+            11,
+            17,
+            17,
+            15,
+            17,
+            18,
+            19
+          ],
+          "placements": [
+            {
+              "cubeId": 16,
+              "direction": 0,
+              "posX": 6,
+              "posY": 2
+            },
+            {
+              "cubeId": 61,
+              "direction": 0,
+              "posX": 4,
+              "posY": 4
+            },
+            {
+              "cubeId": 14,
+              "direction": 0,
+              "posX": 3,
+              "posY": 5
+            },
+            {
+              "cubeId": 14,
+              "direction": 0,
+              "posX": 1,
+              "posY": 5
+            },
+            {
+              "cubeId": 16,
+              "direction": 0,
+              "posX": 0,
+              "posY": 3
+            },
+            {
+              "cubeId": 15,
+              "direction": 0,
+              "posX": 1,
+              "posY": 3
+            },
+            {
+              "cubeId": 11,
+              "direction": 3,
+              "posX": 4,
+              "posY": 0
+            },
+            {
+              "cubeId": 11,
+              "direction": 1,
+              "posX": 3,
+              "posY": 0
+            },
+            {
+              "cubeId": 17,
+              "direction": 2,
+              "posX": 4,
+              "posY": 2
+            },
+            {
+              "cubeId": 17,
+              "direction": 0,
+              "posX": 3,
+              "posY": 2
+            },
+            {
+              "cubeId": 15,
+              "direction": 2,
+              "posX": 0,
+              "posY": 2
+            },
+            {
+              "cubeId": 17,
+              "direction": 0,
+              "posX": 0,
+              "posY": 0
+            },
+            {
+              "cubeId": 18,
+              "direction": 0,
+              "posX": 1,
+              "posY": 1
+            },
+            {
+              "cubeId": 19,
+              "direction": 0,
+              "posX": 2,
+              "posY": 0
+            }
+          ]
+        }
+      },
+      "equipment": {
+        "3155": 1577,
+        "3066": 1579,
+        "3146": 1568,
+        "3094": 1549
+      }
+    },
+    {
+      "name": "pinned_R13_P5_L60_R5",
+      "talentLevel": 13,
+      "heroes": {
+        "3155": {
+          "shareCode": "BPQkNAI4BSUENAA8IEBAPDBDQkVgLVE4RURERWQ=",
+          "style": 4,
+          "cubes": [
+            62,
+            14,
+            15,
+            10,
+            14,
+            16,
+            17,
+            16,
+            17,
+            18,
+            12,
+            15,
+            18,
+            18
+          ],
+          "placements": [
+            {
+              "cubeId": 62,
+              "direction": 0,
+              "posX": 2,
+              "posY": 4
+            },
+            {
+              "cubeId": 14,
+              "direction": 0,
+              "posX": 0,
+              "posY": 2
+            },
+            {
+              "cubeId": 15,
+              "direction": 0,
+              "posX": 0,
+              "posY": 5
+            },
+            {
+              "cubeId": 10,
+              "direction": 1,
+              "posX": 0,
+              "posY": 4
+            },
+            {
+              "cubeId": 14,
+              "direction": 0,
+              "posX": 0,
+              "posY": 0
+            },
+            {
+              "cubeId": 16,
+              "direction": 0,
+              "posX": 2,
+              "posY": 0
+            },
+            {
+              "cubeId": 17,
+              "direction": 0,
+              "posX": 4,
+              "posY": 0
+            },
+            {
+              "cubeId": 16,
+              "direction": 0,
+              "posX": 3,
+              "posY": 0
+            },
+            {
+              "cubeId": 17,
+              "direction": 3,
+              "posX": 4,
+              "posY": 2
+            },
+            {
+              "cubeId": 18,
+              "direction": 1,
+              "posX": 6,
+              "posY": 0
+            },
+            {
+              "cubeId": 12,
+              "direction": 1,
+              "posX": 5,
+              "posY": 1
+            },
+            {
+              "cubeId": 15,
+              "direction": 0,
+              "posX": 4,
+              "posY": 5
+            },
+            {
+              "cubeId": 18,
+              "direction": 0,
+              "posX": 4,
+              "posY": 4
+            },
+            {
+              "cubeId": 18,
+              "direction": 1,
+              "posX": 6,
+              "posY": 4
+            }
+          ]
+        },
+        "3066": {
+          "shareCode": "A/QkOEU6BCtEKQU0AjQAPCA8MEBAQEJCUkRRSGA=",
+          "style": 3,
+          "cubes": [
+            62,
+            15,
+            15,
+            11,
+            11,
+            14,
+            14,
+            16,
+            16,
+            17,
+            17,
+            17,
+            18,
+            19
+          ],
+          "placements": [
+            {
+              "cubeId": 62,
+              "direction": 0,
+              "posX": 2,
+              "posY": 4
+            },
+            {
+              "cubeId": 15,
+              "direction": 0,
+              "posX": 4,
+              "posY": 5
+            },
+            {
+              "cubeId": 15,
+              "direction": 2,
+              "posX": 0,
+              "posY": 4
+            },
+            {
+              "cubeId": 11,
+              "direction": 3,
+              "posX": 4,
+              "posY": 4
+            },
+            {
+              "cubeId": 11,
+              "direction": 1,
+              "posX": 0,
+              "posY": 5
+            },
+            {
+              "cubeId": 14,
+              "direction": 0,
+              "posX": 0,
+              "posY": 2
+            },
+            {
+              "cubeId": 14,
+              "direction": 0,
+              "posX": 0,
+              "posY": 0
+            },
+            {
+              "cubeId": 16,
+              "direction": 0,
+              "posX": 2,
+              "posY": 0
+            },
+            {
+              "cubeId": 16,
+              "direction": 0,
+              "posX": 3,
+              "posY": 0
+            },
+            {
+              "cubeId": 17,
+              "direction": 0,
+              "posX": 4,
+              "posY": 0
+            },
+            {
+              "cubeId": 17,
+              "direction": 0,
+              "posX": 4,
+              "posY": 2
+            },
+            {
+              "cubeId": 17,
+              "direction": 2,
+              "posX": 5,
+              "posY": 2
+            },
+            {
+              "cubeId": 18,
+              "direction": 0,
+              "posX": 5,
+              "posY": 1
+            },
+            {
+              "cubeId": 19,
+              "direction": 0,
+              "posX": 6,
+              "posY": 0
+            }
+          ]
+        },
+        "3146": {
+          "shareCode": "Af0AOxA8AzQVNBMzMzFTQlVCNTtQPDBAQExSTEJIUw==",
+          "style": 1,
+          "cubes": [
+            64,
+            15,
+            16,
+            14,
+            14,
+            13,
+            13,
+            17,
+            17,
+            15,
+            16,
+            17,
+            20,
+            20,
+            19
+          ],
+          "placements": [
+            {
+              "cubeId": 64,
+              "direction": 1,
+              "posX": 0,
+              "posY": 0
+            },
+            {
+              "cubeId": 15,
+              "direction": 3,
+              "posX": 1,
+              "posY": 0
+            },
+            {
+              "cubeId": 16,
+              "direction": 0,
+              "posX": 0,
+              "posY": 3
+            },
+            {
+              "cubeId": 14,
+              "direction": 0,
+              "posX": 1,
+              "posY": 5
+            },
+            {
+              "cubeId": 14,
+              "direction": 0,
+              "posX": 1,
+              "posY": 3
+            },
+            {
+              "cubeId": 13,
+              "direction": 3,
+              "posX": 3,
+              "posY": 3
+            },
+            {
+              "cubeId": 13,
+              "direction": 1,
+              "posX": 5,
+              "posY": 3
+            },
+            {
+              "cubeId": 17,
+              "direction": 2,
+              "posX": 5,
+              "posY": 5
+            },
+            {
+              "cubeId": 17,
+              "direction": 2,
+              "posX": 3,
+              "posY": 5
+            },
+            {
+              "cubeId": 15,
+              "direction": 3,
+              "posX": 5,
+              "posY": 0
+            },
+            {
+              "cubeId": 16,
+              "direction": 0,
+              "posX": 3,
+              "posY": 0
+            },
+            {
+              "cubeId": 17,
+              "direction": 0,
+              "posX": 4,
+              "posY": 0
+            },
+            {
+              "cubeId": 20,
+              "direction": 0,
+              "posX": 5,
+              "posY": 2
+            },
+            {
+              "cubeId": 20,
+              "direction": 0,
+              "posX": 4,
+              "posY": 2
+            },
+            {
+              "cubeId": 19,
+              "direction": 0,
+              "posX": 5,
+              "posY": 3
+            }
+          ]
+        },
+        "3094": {
+          "shareCode": "BTxi8EQ0NTQVPAM4EytAKTBCQkAyOgJAAEQRSCA=",
+          "style": 5,
+          "cubes": [
+            16,
+            61,
+            14,
+            14,
+            16,
+            15,
+            11,
+            11,
+            17,
+            17,
+            15,
+            17,
+            18,
+            19
+          ],
+          "placements": [
+            {
+              "cubeId": 16,
+              "direction": 0,
+              "posX": 6,
+              "posY": 2
+            },
+            {
+              "cubeId": 61,
+              "direction": 0,
+              "posX": 4,
+              "posY": 4
+            },
+            {
+              "cubeId": 14,
+              "direction": 0,
+              "posX": 3,
+              "posY": 5
+            },
+            {
+              "cubeId": 14,
+              "direction": 0,
+              "posX": 1,
+              "posY": 5
+            },
+            {
+              "cubeId": 16,
+              "direction": 0,
+              "posX": 0,
+              "posY": 3
+            },
+            {
+              "cubeId": 15,
+              "direction": 0,
+              "posX": 1,
+              "posY": 3
+            },
+            {
+              "cubeId": 11,
+              "direction": 3,
+              "posX": 4,
+              "posY": 0
+            },
+            {
+              "cubeId": 11,
+              "direction": 1,
+              "posX": 3,
+              "posY": 0
+            },
+            {
+              "cubeId": 17,
+              "direction": 2,
+              "posX": 4,
+              "posY": 2
+            },
+            {
+              "cubeId": 17,
+              "direction": 0,
+              "posX": 3,
+              "posY": 2
+            },
+            {
+              "cubeId": 15,
+              "direction": 2,
+              "posX": 0,
+              "posY": 2
+            },
+            {
+              "cubeId": 17,
+              "direction": 0,
+              "posX": 0,
+              "posY": 0
+            },
+            {
+              "cubeId": 18,
+              "direction": 0,
+              "posX": 1,
+              "posY": 1
+            },
+            {
+              "cubeId": 19,
+              "direction": 0,
+              "posX": 2,
+              "posY": 0
+            }
+          ]
+        }
+      },
+      "equipment": {
+        "3155": 1577,
+        "3066": 1579,
+        "3146": 1568,
+        "3094": 1549
+      }
+    },
+    {
+      "name": "pinned_R15_P5_L60_R5",
+      "talentLevel": 15,
+      "heroes": {
+        "3155": {
+          "shareCode": "BPQkNAI4BSUENAA8IEBAPDBDQkVgLVE4RURERWQ=",
+          "style": 4,
+          "cubes": [
+            62,
+            14,
+            15,
+            10,
+            14,
+            16,
+            17,
+            16,
+            17,
+            18,
+            12,
+            15,
+            18,
+            18
+          ],
+          "placements": [
+            {
+              "cubeId": 62,
+              "direction": 0,
+              "posX": 2,
+              "posY": 4
+            },
+            {
+              "cubeId": 14,
+              "direction": 0,
+              "posX": 0,
+              "posY": 2
+            },
+            {
+              "cubeId": 15,
+              "direction": 0,
+              "posX": 0,
+              "posY": 5
+            },
+            {
+              "cubeId": 10,
+              "direction": 1,
+              "posX": 0,
+              "posY": 4
+            },
+            {
+              "cubeId": 14,
+              "direction": 0,
+              "posX": 0,
+              "posY": 0
+            },
+            {
+              "cubeId": 16,
+              "direction": 0,
+              "posX": 2,
+              "posY": 0
+            },
+            {
+              "cubeId": 17,
+              "direction": 0,
+              "posX": 4,
+              "posY": 0
+            },
+            {
+              "cubeId": 16,
+              "direction": 0,
+              "posX": 3,
+              "posY": 0
+            },
+            {
+              "cubeId": 17,
+              "direction": 3,
+              "posX": 4,
+              "posY": 2
+            },
+            {
+              "cubeId": 18,
+              "direction": 1,
+              "posX": 6,
+              "posY": 0
+            },
+            {
+              "cubeId": 12,
+              "direction": 1,
+              "posX": 5,
+              "posY": 1
+            },
+            {
+              "cubeId": 15,
+              "direction": 0,
+              "posX": 4,
+              "posY": 5
+            },
+            {
+              "cubeId": 18,
+              "direction": 0,
+              "posX": 4,
+              "posY": 4
+            },
+            {
+              "cubeId": 18,
+              "direction": 1,
+              "posX": 6,
+              "posY": 4
+            }
+          ]
+        },
+        "3066": {
+          "shareCode": "AzQzNFM8ADwiKhArQCkFJTUnRThBOwP0IA==",
+          "style": 3,
+          "cubes": [
+            14,
+            14,
+            16,
+            16,
+            11,
+            11,
+            11,
+            10,
+            10,
+            15,
+            15,
+            62
+          ],
+          "placements": [
+            {
+              "cubeId": 14,
+              "direction": 0,
+              "posX": 3,
+              "posY": 3
+            },
+            {
+              "cubeId": 14,
+              "direction": 0,
+              "posX": 5,
+              "posY": 3
+            },
+            {
+              "cubeId": 16,
+              "direction": 0,
+              "posX": 0,
+              "posY": 0
+            },
+            {
+              "cubeId": 16,
+              "direction": 0,
+              "posX": 2,
+              "posY": 2
+            },
+            {
+              "cubeId": 11,
+              "direction": 2,
+              "posX": 1,
+              "posY": 0
+            },
+            {
+              "cubeId": 11,
+              "direction": 3,
+              "posX": 4,
+              "posY": 0
+            },
+            {
+              "cubeId": 11,
+              "direction": 1,
+              "posX": 0,
+              "posY": 5
+            },
+            {
+              "cubeId": 10,
+              "direction": 1,
+              "posX": 3,
+              "posY": 5
+            },
+            {
+              "cubeId": 10,
+              "direction": 3,
+              "posX": 4,
+              "posY": 5
+            },
+            {
+              "cubeId": 15,
+              "direction": 0,
+              "posX": 4,
+              "posY": 1
+            },
+            {
+              "cubeId": 15,
+              "direction": 3,
+              "posX": 0,
+              "posY": 3
+            },
+            {
+              "cubeId": 62,
+              "direction": 0,
+              "posX": 2,
+              "posY": 0
+            }
+          ]
+        },
+        "3146": {
+          "shareCode": "Bf0AOxA8AzQVNBMzMzFTQlVCNTtQPDBAQExSTEJIUw==",
+          "style": 5,
+          "cubes": [
+            64,
+            15,
+            16,
+            14,
+            14,
+            13,
+            13,
+            17,
+            17,
+            15,
+            16,
+            17,
+            20,
+            20,
+            19
+          ],
+          "placements": [
+            {
+              "cubeId": 64,
+              "direction": 1,
+              "posX": 0,
+              "posY": 0
+            },
+            {
+              "cubeId": 15,
+              "direction": 3,
+              "posX": 1,
+              "posY": 0
+            },
+            {
+              "cubeId": 16,
+              "direction": 0,
+              "posX": 0,
+              "posY": 3
+            },
+            {
+              "cubeId": 14,
+              "direction": 0,
+              "posX": 1,
+              "posY": 5
+            },
+            {
+              "cubeId": 14,
+              "direction": 0,
+              "posX": 1,
+              "posY": 3
+            },
+            {
+              "cubeId": 13,
+              "direction": 3,
+              "posX": 3,
+              "posY": 3
+            },
+            {
+              "cubeId": 13,
+              "direction": 1,
+              "posX": 5,
+              "posY": 3
+            },
+            {
+              "cubeId": 17,
+              "direction": 2,
+              "posX": 5,
+              "posY": 5
+            },
+            {
+              "cubeId": 17,
+              "direction": 2,
+              "posX": 3,
+              "posY": 5
+            },
+            {
+              "cubeId": 15,
+              "direction": 3,
+              "posX": 5,
+              "posY": 0
+            },
+            {
+              "cubeId": 16,
+              "direction": 0,
+              "posX": 3,
+              "posY": 0
+            },
+            {
+              "cubeId": 17,
+              "direction": 0,
+              "posX": 4,
+              "posY": 0
+            },
+            {
+              "cubeId": 20,
+              "direction": 0,
+              "posX": 5,
+              "posY": 2
+            },
+            {
+              "cubeId": 20,
+              "direction": 0,
+              "posX": 4,
+              "posY": 2
+            },
+            {
+              "cubeId": 19,
+              "direction": 0,
+              "posX": 5,
+              "posY": 3
+            }
+          ]
+        },
+        "3094": {
+          "shareCode": "BTxi8EQ0NTQVPAM4EytAKTBCQkAyOgJAAEQRSCA=",
+          "style": 5,
+          "cubes": [
+            16,
+            61,
+            14,
+            14,
+            16,
+            15,
+            11,
+            11,
+            17,
+            17,
+            15,
+            17,
+            18,
+            19
+          ],
+          "placements": [
+            {
+              "cubeId": 16,
+              "direction": 0,
+              "posX": 6,
+              "posY": 2
+            },
+            {
+              "cubeId": 61,
+              "direction": 0,
+              "posX": 4,
+              "posY": 4
+            },
+            {
+              "cubeId": 14,
+              "direction": 0,
+              "posX": 3,
+              "posY": 5
+            },
+            {
+              "cubeId": 14,
+              "direction": 0,
+              "posX": 1,
+              "posY": 5
+            },
+            {
+              "cubeId": 16,
+              "direction": 0,
+              "posX": 0,
+              "posY": 3
+            },
+            {
+              "cubeId": 15,
+              "direction": 0,
+              "posX": 1,
+              "posY": 3
+            },
+            {
+              "cubeId": 11,
+              "direction": 3,
+              "posX": 4,
+              "posY": 0
+            },
+            {
+              "cubeId": 11,
+              "direction": 1,
+              "posX": 3,
+              "posY": 0
+            },
+            {
+              "cubeId": 17,
+              "direction": 2,
+              "posX": 4,
+              "posY": 2
+            },
+            {
+              "cubeId": 17,
+              "direction": 0,
+              "posX": 3,
+              "posY": 2
+            },
+            {
+              "cubeId": 15,
+              "direction": 2,
+              "posX": 0,
+              "posY": 2
+            },
+            {
+              "cubeId": 17,
+              "direction": 0,
+              "posX": 0,
+              "posY": 0
+            },
+            {
+              "cubeId": 18,
+              "direction": 0,
+              "posX": 1,
+              "posY": 1
+            },
+            {
+              "cubeId": 19,
+              "direction": 0,
+              "posX": 2,
+              "posY": 0
+            }
+          ]
+        }
+      },
+      "equipment": {
+        "3155": 1577,
+        "3066": 1579,
+        "3146": 1568,
+        "3094": 1549
+      }
+    }
+  ]
+}

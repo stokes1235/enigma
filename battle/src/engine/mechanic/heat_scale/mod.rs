@@ -21,6 +21,49 @@ pub(crate) struct Handler;
 
 impl BehaviorHandler for Handler {
     fn emit_ops(context: BehaviorOpContext<'_>, behavior: &ParsedBehavior) -> Option<Vec<RuleOp>> {
+        if behavior.spec.kind == BehaviorKind::ConsumeBuffLayerAddHeatScale {
+            use crate::engine::manager::buff::{BuffConsume, BuffSelector, DepletedBuff};
+            let [buff, divisor, rate] = behavior.args.as_slice() else {
+                return None;
+            };
+            let amount = context
+                .managers
+                .buff
+                .buff_id_or_type_amount(context.target_uid, *buff);
+            if amount <= 0 {
+                return Some(Vec::new());
+            }
+            let raw = (amount / *divisor).saturating_mul(*rate);
+            let key = super::lingering_glow::key(context.source_team);
+            let origin = crate::engine::skill::behavior::command_origin(behavior)?;
+            let mut ops = vec![RuleOp::Command(BattleCommand::Buff(
+                BuffCommand::ConsumeCoalesced(BuffConsume {
+                    origin,
+                    target_uid: context.target_uid,
+                    selector: BuffSelector::IdOrType(*buff),
+                    amount,
+                    depleted: DepletedBuff::Remove,
+                }),
+            ))];
+            if raw > 0 && context.managers.gauge.get(key).is_some() {
+                ops.push(RuleOp::Command(BattleCommand::Gauge(
+                    GaugeCommand::new(
+                        origin,
+                        key,
+                        GaugeOperation::AccumulateRawValue {
+                            amount: raw,
+                            stream: behavior.spec.key.opcode,
+                        },
+                    )
+                    .attributed_to(
+                        context.source_uid,
+                        GaugeKind::LingeringGlow.shared_pool_config_effect(),
+                    )
+                    .with_raw_delta(raw),
+                )));
+            }
+            return Some(ops);
+        }
         if behavior.spec.kind == BehaviorKind::AddHeatScaleFromBuff {
             if context.source_team == 0 {
                 return Some(Vec::new());
@@ -723,3 +766,7 @@ fn is_burn_or_halo(feature: &ActiveBuffFeature) -> bool {
 
 #[cfg(test)]
 mod tests;
+
+pub(crate) fn supports_consume_buff(b: &ParsedBehavior) -> bool {
+    matches!(b.args.as_slice(),[buff,cost,amount] if *buff>0 && *cost>0 && *amount>0)
+}

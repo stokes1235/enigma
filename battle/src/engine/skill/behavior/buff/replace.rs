@@ -163,15 +163,18 @@ pub(super) fn consume_power_add_buff_ops(
             .into_iter()
             .filter(|buff_id| *buff_id > 0)
             .map(|buff_id| {
-                RuleOp::Command(BattleCommand::Buff(BuffCommand::GrantUsingChildUid(
-                    BuffGrant {
+                // Each paid application is a new contribution to the emitter.
+                // A normal duplicate grant only refreshes these single-copy
+                // buff definitions and loses subsequent casts in the round.
+                RuleOp::Command(BattleCommand::Buff(BuffCommand::GrantChild(
+                    BuffGrantChild {
                         origin,
                         source_uid: context.source_uid,
                         target_uid: context.target_uid,
                         buff_id,
                         amount: None,
-                        occurrences: 1,
-                        child_uid_reservations: 0,
+                        params: None,
+                        act_info: None,
                     },
                 )))
             }),
@@ -271,30 +274,32 @@ pub(super) fn consume_power_add_multi_buff_ops(
         return Some(Vec::new());
     }
     let origin = super::command_origin(behavior)?;
-    let grant = |buff_id, amount| {
-        RuleOp::Command(BattleCommand::Buff(BuffCommand::GrantUsingChildUid(
-            BuffGrant {
+    let grant = |buff_id| {
+        RuleOp::Command(BattleCommand::Buff(BuffCommand::GrantChild(
+            BuffGrantChild {
                 origin,
                 source_uid: context.source_uid,
                 target_uid: context.target_uid,
                 buff_id,
-                amount: Some(amount),
-                occurrences: 1,
-                child_uid_reservations: 0,
+                amount: None,
+                params: None,
+                act_info: None,
             },
         )))
     };
-    let mut ops = vec![
-        RuleOp::Command(BattleCommand::Eureka(EurekaCommand::Change(EurekaChange {
+    let mut ops = vec![RuleOp::Command(BattleCommand::Eureka(
+        EurekaCommand::Change(EurekaChange {
             origin,
             source_uid: context.source_uid,
             target_uid: context.source_uid,
             power_id: EUREKA_RESOURCE_ID,
             delta: -*cost,
             effect_type: sonettobuf::effect_type_enum::EffectType::Powerchange as i32,
-        }))),
-        grant(*base_buff, *base_layer),
-    ];
+        }),
+    ))];
+    // These operands count separate applications, rather than stack layers.
+    // The configured emitter buffs deliberately have no stackable storage.
+    ops.extend((0..*base_layer).map(|_| grant(*base_buff)));
     let qualifies = context
         .managers
         .buff
@@ -309,7 +314,7 @@ pub(super) fn consume_power_add_multi_buff_ops(
         .count()
         >= (*required_allies).max(0) as usize;
     if qualifies && *bonus_buff > 0 {
-        ops.push(grant(*bonus_buff, *bonus_layer));
+        ops.extend((0..*bonus_layer).map(|_| grant(*bonus_buff)));
     }
     Some(ops)
 }

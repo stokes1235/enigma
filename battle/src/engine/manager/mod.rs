@@ -2,6 +2,7 @@ pub mod attribute;
 pub mod battle_rule;
 pub mod buff;
 pub mod card;
+pub mod clue;
 pub mod conduit;
 mod configured_rule_progress;
 pub mod contract;
@@ -19,8 +20,9 @@ pub mod hp;
 pub mod indicator;
 pub mod injury;
 pub mod player;
-mod ripple;
+pub mod qte;
 pub mod revive;
+mod ripple;
 pub mod shield;
 pub mod summon;
 pub mod toughness;
@@ -77,6 +79,8 @@ pub struct BattleManagers {
     pub indicator: indicator::IndicatorManager,
     pub injury: injury::InjuryManager,
     pub player: player::BattlePlayerManager,
+    pub qte: qte::QteManager,
+    pub clue: clue::ClueManager,
     pub ex_point: ExPointManager,
     pub eureka: EurekaManager,
     pub gauge: gauge::GaugeManager,
@@ -132,7 +136,8 @@ pub(crate) fn persistent_attribute_delta(
 
     let field_might = buff_act::moxie_might_field::team_might(buffs, hp, uid, attr_id);
     let active_features = buffs.active_features_for_owner(hp, uid);
-    field_might + buffs.attribute_delta(uid, attr_id)
+    field_might
+        + buffs.attribute_delta(uid, attr_id)
         + active_features
             .iter()
             .filter_map(|feature| {
@@ -265,7 +270,8 @@ impl BattleManagers {
             AttrId::CurrentHp => hp.current,
             AttrId::Hp => hp.max,
             AttrId::Attack | AttrId::RealityDef | AttrId::MentalDef | AttrId::CriticalTechnique => {
-                self.attribute.primary_with_buffs(uid, attr_id, &self.buff, &self.hp)
+                self.attribute
+                    .primary_with_buffs(uid, attr_id, &self.buff, &self.hp)
             }
             AttrId::CriticalRate | AttrId::CriticalDmg => self
                 .attribute
@@ -300,13 +306,19 @@ impl BattleManagers {
         determinism: &mut crate::engine::runtime::determinism::RoundDeterminism,
     ) -> Result<BuffChanges, BuffCommandError> {
         let full = self.buff.buff_resistance(grant.target_uid, grant.buff_id);
-        let chance = crate::engine::damage::scale_permille(full, 1000 - ignore_permille.clamp(0, 1000));
+        let chance =
+            crate::engine::damage::scale_permille(full, 1000 - ignore_permille.clamp(0, 1000));
         let roll = buff::ResistRoll {
             target_uid: grant.target_uid,
             buff_id: grant.buff_id,
-            resisted: chance >= 1000 || (chance > 0 && determinism.roll_crit(
-                grant.buff_id, grant.source_uid, grant.target_uid, chance,
-            )),
+            resisted: chance >= 1000
+                || (chance > 0
+                    && determinism.roll_crit(
+                        grant.buff_id,
+                        grant.source_uid,
+                        grant.target_uid,
+                        chance,
+                    )),
         };
         let plan = self.plan_buff_with(BuffCommand::Grant(grant), Some(roll))?;
         Ok(self.commit_buff(plan))
@@ -534,7 +546,7 @@ impl BattleManagers {
             .record_damage_indicator(commit.changes.target_uid, commit.changes.applied_damage());
         Ok(HpExecution {
             changes: commit.changes,
-                resolved_heal: commit.resolved_heal,
+            resolved_heal: commit.resolved_heal,
             before_hp_markers: commit.before_hp_markers,
             indicator,
         })
@@ -608,7 +620,7 @@ impl BattleManagers {
                 );
                 HpExecution {
                     changes: commit.changes,
-                resolved_heal: commit.resolved_heal,
+                    resolved_heal: commit.resolved_heal,
                     before_hp_markers: commit.before_hp_markers,
                     indicator,
                 }
@@ -907,6 +919,16 @@ impl BattleManagers {
         changes.team_shared_shield_removed = team_shared_shield_removed;
         changes.shared_hurt = shared_hurt;
         changes.post_damage_expiry = ripple_expiry;
+        if crate::engine::diagnostics::enabled(crate::engine::diagnostics::TraceArea::Damage) {
+            let target_uid = changes.target_uid;
+            let before_hp = changes.hp.map_or(self.hp.current(target_uid), |change| change.before);
+            let before_shield = changes.shield_absorbed.map(|change| change.before)
+                .or_else(|| changes.shield_granted.map(|change| change.before))
+                .unwrap_or_else(|| self.hp.shield(target_uid));
+            eprintln!("hp-commit source={} target={} hp={}->{} shield={}->{} damage={:?} origin={:?}",
+                changes.source_uid, changes.target_uid, before_hp, self.hp.current(target_uid),
+                before_shield, self.hp.shield(target_uid), changes.damage, changes.origin);
+        }
         if let Some(shield) = &mut changes.shield_absorbed {
             shield.buff_uid = self
                 .buff
@@ -1201,7 +1223,11 @@ impl BattleManagers {
                 origin: change.origin,
             });
         }
-        if let EurekaCommand::ChangeByProgress { mut change, progress } = command {
+        if let EurekaCommand::ChangeByProgress {
+            mut change,
+            progress,
+        } = command
+        {
             let repeats = self.advance_rule_progress(
                 progress.owner_uid,
                 0,
@@ -1777,6 +1803,7 @@ impl BattleManagers {
         };
         managers.attribute.seed_with_catalog(catalog, fight);
         managers.emitter.seed(fight);
+        managers.qte.seed(catalog.game_data(), fight);
         if let Some(team) = &fight.attacker {
             managers.indicator.seed(team);
         }
@@ -1784,6 +1811,7 @@ impl BattleManagers {
         managers.hp.seed(fight);
         managers.toughness.seed_configured(catalog, fight);
         managers.ex_point.seed_configured(catalog, fight);
+        managers.clue.seed(fight, &managers.ex_point);
         managers.eureka.seed(fight);
         managers.buff.set_catalog(catalog);
         managers.buff.seed(fight);
@@ -1842,6 +1870,14 @@ impl BattleManagers {
                     max: state.max,
                 });
             team.heat_scale = self.heat_scale_snapshot(side, &features);
+            team.qte_info = self.qte.info(side).cloned();
+            // Opening passives can replace Moxie with Clue after seeding.
+            team.clue_area = self.clue.info(side).cloned().or_else(|| {
+                team.entitys
+                    .iter()
+                    .any(|e| self.ex_point.kind(e.uid.unwrap_or_default()) == 5)
+                    .then(sonettobuf::FightClueAreaInfo::default)
+            });
         }
     }
 
@@ -1958,6 +1994,9 @@ impl BattleManagers {
                 attribute.rebound_dmg = Some(self.origin_attribute(uid, AttrId::ReboundDmg));
                 attribute.extra_dmg = Some(self.origin_attribute(uid, AttrId::ExtraDmg));
                 attribute.reuse_dmg = Some(self.origin_attribute(uid, AttrId::ReuseDmg));
+                attribute.qte_skill_dmg_add = Some(self.origin_attribute(uid, AttrId::QteMight));
+                attribute.qte_skill_dmg_reduce =
+                    Some(self.origin_attribute(uid, AttrId::QteDmgReduction));
                 attribute.device_skill_rate =
                     (fight_version == 7).then(|| self.origin_attribute(uid, AttrId::ConduitMight));
                 Some(FightHeroSpAttributeInfo {
@@ -2036,6 +2075,8 @@ fn base_hero_sp_attribute(fight_version: i32) -> HeroSpAttribute {
         big_skill_rate: Some(0),
         clutch_dmg: Some(0),
         nowmal_dmg: Some(0),
+        qte_skill_dmg_add: Some(0),
+        qte_skill_dmg_reduce: Some(0),
         ..Default::default()
     };
     if fight_version == 7 {

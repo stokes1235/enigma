@@ -167,8 +167,14 @@ async fn hero_story_plot_finish_routes_task_update_before_reply() {
     };
     assert_eq!(cmd_id, CmdId::UpdateAchievementPushCmd);
     let achievement = UpdateAchievementPush::decode(&*body).unwrap();
-    assert_eq!(achievement.infos[0].id, Some(41250701));
-    assert_eq!(achievement.infos[0].progress, Some(1));
+    // Snapshot reconciliation may also repair older achievements in this push.
+    let plot = achievement
+        .infos
+        .iter()
+        .find(|a| a.id == Some(41250701))
+        .unwrap();
+    assert_eq!(plot.progress, Some(1));
+    assert_eq!(plot.has_finish, Some(true));
 
     let CommandPacket::Reply {
         cmd_id,
@@ -233,5 +239,130 @@ async fn hero_story_plot_finish_routes_task_update_before_reply() {
         .await
         .unwrap(),
         1
+    );
+}
+
+#[tokio::test]
+async fn equipment_info_routes_changed_achievement_progress_once_after_initial_catalog() {
+    let data_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .join("data/excel2json");
+    let _ = config::init(data_dir.to_str().unwrap());
+    let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
+    database::run_migrations(&pool).await.unwrap();
+    let player_id = 923;
+    sqlx::query(
+        "INSERT INTO users (id,username,created_at,updated_at) VALUES (?,'achievement-route',0,0)",
+    )
+    .bind(player_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let state = Box::leak(Box::new(AppState::new(pool, configs::get())));
+    let (outbound, mut packets) = mpsc::channel(8);
+    let mut ctx = ConnectionContext::new(outbound, state);
+    ctx.player = Some(Player::new(player_id, PlayerState::new(player_id, 0)));
+    let request = |cmd: CmdId| {
+        ClientPacket {
+            sequence: 1,
+            cmd_id: cmd as i16,
+            up_tag: 14,
+            data: Vec::new(),
+        }
+        .encode()
+    };
+
+    dispatch_command(&mut ctx, request(CmdId::GetEquipInfoCmd))
+        .await
+        .unwrap();
+    assert!(matches!(
+        packets.try_recv().unwrap(),
+        CommandPacket::Reply {
+            cmd_id: CmdId::GetEquipInfoCmd,
+            result_code: 0,
+            ..
+        }
+    ));
+    assert!(
+        packets.try_recv().is_err(),
+        "do not push achievements before initial info"
+    );
+    dispatch_command(&mut ctx, request(CmdId::GetAchievementInfoCmd))
+        .await
+        .unwrap();
+    let CommandPacket::Reply {
+        cmd_id,
+        body,
+        result_code,
+        ..
+    } = packets.try_recv().unwrap()
+    else {
+        panic!("missing initial achievement catalog")
+    };
+    assert_eq!(cmd_id, CmdId::GetAchievementInfoCmd);
+    assert_eq!(result_code, 0);
+    let initial = sonettobuf::GetAchievementInfoReply::decode(&*body).unwrap();
+    assert_eq!(
+        initial
+            .infos
+            .iter()
+            .find(|a| a.id == Some(10000901))
+            .unwrap()
+            .has_finish,
+        Some(false)
+    );
+    assert!(packets.try_recv().is_err());
+
+    sqlx::query("INSERT INTO equipment(uid,user_id,equip_id,level,count,created_at,updated_at) VALUES (1,?,3101,60,1,0,0)")
+        .bind(player_id).execute(state.db).await.unwrap();
+    dispatch_command(&mut ctx, request(CmdId::GetEquipInfoCmd))
+        .await
+        .unwrap();
+    assert!(matches!(
+        packets.try_recv().unwrap(),
+        CommandPacket::Reply {
+            cmd_id: CmdId::GetEquipInfoCmd,
+            result_code: 0,
+            ..
+        }
+    ));
+    let CommandPacket::Push { cmd_id, body, .. } = packets.try_recv().unwrap() else {
+        panic!("missing live equipment achievement update")
+    };
+    assert_eq!(cmd_id, CmdId::UpdateAchievementPushCmd);
+    let update = UpdateAchievementPush::decode(&*body).unwrap();
+    let completed = update
+        .infos
+        .iter()
+        .find(|a| a.id == Some(10000901))
+        .unwrap();
+    assert_eq!(completed.progress, Some(1));
+    assert_eq!(completed.has_finish, Some(true));
+    assert_eq!(completed.new, Some(true));
+    let CommandPacket::Push { cmd_id, body, .. } = packets.try_recv().unwrap() else {
+        panic!("missing completion red dot")
+    };
+    assert_eq!(cmd_id, CmdId::UpdateRedDotPushCmd);
+    let red = UpdateRedDotPush::decode(&*body).unwrap();
+    assert!(red.red_dot_infos.iter().any(|g| g.define_id
+        == crate::types::red_dot_id::RedDotId::AchievementFinish.id()
+        && g.infos.iter().any(|i| i.value > 0)));
+    assert!(packets.try_recv().is_err());
+
+    dispatch_command(&mut ctx, request(CmdId::GetEquipInfoCmd))
+        .await
+        .unwrap();
+    assert!(matches!(
+        packets.try_recv().unwrap(),
+        CommandPacket::Reply {
+            cmd_id: CmdId::GetEquipInfoCmd,
+            result_code: 0,
+            ..
+        }
+    ));
+    assert!(
+        packets.try_recv().is_err(),
+        "unchanged progress must not send duplicate pushes"
     );
 }

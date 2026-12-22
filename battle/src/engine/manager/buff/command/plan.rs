@@ -37,15 +37,26 @@ impl BuffManager {
                 let grant = extended.grant;
                 let mut request = GrantRequest::from(&grant);
                 match extended.relation {
-                    Some(BuffGrantRelation::Child) => request.input = GrantInput::ChildInstance {
-                        layer: grant.amount.unwrap_or_default(), layer_specified: grant.amount.is_some(),
-                    },
+                    Some(BuffGrantRelation::Child) => {
+                        request.input = GrantInput::ChildInstance {
+                            layer: grant.amount.unwrap_or_default(),
+                            layer_specified: grant.amount.is_some(),
+                        }
+                    }
                     Some(BuffGrantRelation::Normal) => request.force_normal_uid = true,
                     None => {}
                 }
-                let inputs = GrantInputs { duration_status_mask: extended.status_mask,
-                    duration_delta: extended.duration_delta, ..inputs };
-                (grant.origin, BuffPlanAction::Grant(Box::new(self.plan_grant_with_source_attack(hp, request, inputs)?)))
+                let inputs = GrantInputs {
+                    duration_status_mask: extended.status_mask,
+                    duration_delta: extended.duration_delta,
+                    ..inputs
+                };
+                (
+                    grant.origin,
+                    BuffPlanAction::Grant(Box::new(
+                        self.plan_grant_with_source_attack(hp, request, inputs)?,
+                    )),
+                )
             }
             BuffCommand::GrantOnDeath(grant) => {
                 let mut request = GrantRequest::from(&grant);
@@ -131,7 +142,15 @@ impl BuffManager {
                 );
             }
             BuffCommand::GrantStateful(grant) => {
-                let inputs=GrantInputs{snapshot_strength:grant.act_info.as_ref().and_then(|infos|infos.iter().find(|i|i.act_id==Some(1053))).and_then(|i|i.param.first()).copied(),..inputs};
+                let inputs = GrantInputs {
+                    snapshot_strength: grant
+                        .act_info
+                        .as_ref()
+                        .and_then(|infos| infos.iter().find(|i| i.act_id == Some(1053)))
+                        .and_then(|i| i.param.first())
+                        .copied(),
+                    ..inputs
+                };
                 let mut plan = self.plan_grant_with_source_attack(
                     hp,
                     GrantRequest {
@@ -392,7 +411,12 @@ impl BuffManager {
             ),
             BuffCommand::ExpireArrayBuff(remove) => (
                 remove.origin,
-                BuffPlanAction::Remove(self.plan_remove(remove, 0, true, RemoveSnapshot::ClearDuration)?),
+                BuffPlanAction::Remove(self.plan_remove(
+                    remove,
+                    0,
+                    true,
+                    RemoveSnapshot::ClearDuration,
+                )?),
             ),
             BuffCommand::RemoveAfterTrigger(remove) => (
                 remove.origin,
@@ -672,26 +696,46 @@ impl BuffManager {
         self.plan_grant_with_source_attack(hp, request, GrantInputs::default())
     }
 
-    fn weaker_than_glow_or_standard(&self, target:i64, buff_id:i32, snapshot:Option<i32>)->bool {
-        let tables=self.catalog().game_data();
-        let Some(incoming)=tables.skill_buff.get(buff_id) else {return false};
-        let strength=|row:&config::skill_buff::SkillBuff, value:Option<i32>| {
-            let mut fields=row.features.split('#');
-            let kind=fields.next()?;
-            let attr=fields.next()?.parse::<i32>().ok()?;
-            let amount=match kind {
-                "1053"=>value.unwrap_or(0),
-                "100"=>fields.next()?.parse::<i32>().ok()?,
-                _=>return None,
-            };
-            Some((attr,amount,kind=="1053"))
+    fn weaker_than_glow_or_standard(
+        &self,
+        target: i64,
+        buff_id: i32,
+        snapshot: Option<i32>,
+    ) -> bool {
+        let tables = self.catalog().game_data();
+        let Some(incoming) = tables.skill_buff.get(buff_id) else {
+            return false;
         };
-        let Some((attr,amount,glow))=strength(incoming,snapshot) else{return false};
-        self.active_for(target).any(|buff|{
-            let Some(row)=buff.buff_id.and_then(|id|tables.skill_buff.get(id)) else{return false};
-            if row.id==buff_id || row.type_id!=incoming.type_id{return false}
-            let stored=buff.act_info.iter().find(|i|i.act_id==Some(1053)).and_then(|i|i.param.first()).copied();
-            strength(row,stored).is_some_and(|(other,value,is_glow)| other==attr && (glow||is_glow) && value>=amount)
+        let strength = |row: &config::skill_buff::SkillBuff, value: Option<i32>| {
+            let mut fields = row.features.split('#');
+            let kind = fields.next()?;
+            let attr = fields.next()?.parse::<i32>().ok()?;
+            let amount = match kind {
+                "1053" => value.unwrap_or(0),
+                "100" => fields.next()?.parse::<i32>().ok()?,
+                _ => return None,
+            };
+            Some((attr, amount, kind == "1053"))
+        };
+        let Some((attr, amount, glow)) = strength(incoming, snapshot) else {
+            return false;
+        };
+        self.active_for(target).any(|buff| {
+            let Some(row) = buff.buff_id.and_then(|id| tables.skill_buff.get(id)) else {
+                return false;
+            };
+            if row.id == buff_id || row.type_id != incoming.type_id {
+                return false;
+            }
+            let stored = buff
+                .act_info
+                .iter()
+                .find(|i| i.act_id == Some(1053))
+                .and_then(|i| i.param.first())
+                .copied();
+            strength(row, stored).is_some_and(|(other, value, is_glow)| {
+                other == attr && (glow || is_glow) && value >= amount
+            })
         })
     }
 
@@ -719,19 +763,37 @@ impl BuffManager {
         let mut definition =
             BuffDefinition::configured(self.catalog().game_data(), request.buff_id)
                 .ok_or(BuffCommandError::MissingDefinition(request.buff_id))?;
-        let weaker_snapshot = self.weaker_than_glow_or_standard(request.target_uid,request.buff_id,inputs.snapshot_strength);
-        let semantic_grant_allowed = !weaker_snapshot && definition.features().iter().all(|feature| {
-            feature.kind
-                != Some(crate::engine::skill::buff_act::registry::BuffActKind::Rouge2AttrToRole)
-                || (feature.arguments_supported
-                    && crate::engine::skill::buff_act::rouge2_attr_to_role::hp_delta_fits(
-                        &feature.values,
-                        self,
-                        hp,
-                        request.target_uid,
-                    ))
-        });
-        let area_duration = u32::try_from(definition.status_id).ok()
+        let weaker_snapshot = self.weaker_than_glow_or_standard(
+            request.target_uid,
+            request.buff_id,
+            inputs.snapshot_strength,
+        );
+        let upgraded_stack_held = definition
+            .stack_transition()
+            .is_some_and(|(_, replacement)| {
+                BuffDefinition::configured(self.catalog().game_data(), replacement).is_some_and(
+                    |upgrade| {
+                        definition.blocks_type(upgrade.effective_type_id())
+                            && upgrade.blocks_type(definition.effective_type_id())
+                            && self.has_active_buff_id(request.target_uid, replacement)
+                    },
+                )
+            });
+        let semantic_grant_allowed = !weaker_snapshot
+            && !upgraded_stack_held
+            && definition.features().iter().all(|feature| {
+                feature.kind
+                    != Some(crate::engine::skill::buff_act::registry::BuffActKind::Rouge2AttrToRole)
+                    || (feature.arguments_supported
+                        && crate::engine::skill::buff_act::rouge2_attr_to_role::hp_delta_fits(
+                            &feature.values,
+                            self,
+                            hp,
+                            request.target_uid,
+                        ))
+            });
+        let area_duration = u32::try_from(definition.status_id)
+            .ok()
             .and_then(|id| 1_u32.checked_shl(id))
             .filter(|mask| inputs.duration_status_mask & mask != 0)
             .map_or(0, |_| inputs.duration_delta);
@@ -825,8 +887,11 @@ impl BuffManager {
         let resisted = !unconditional
             && semantic_grant_allowed
             && blocker.is_none()
-            && inputs.resist_roll
-                .filter(|roll| roll.target_uid == request.target_uid && roll.buff_id == request.buff_id)
+            && inputs
+                .resist_roll
+                .filter(|roll| {
+                    roll.target_uid == request.target_uid && roll.buff_id == request.buff_id
+                })
                 .map_or_else(
                     || self.resistance(request.target_uid, &definition) >= 1000,
                     |roll| roll.resisted,
@@ -1661,9 +1726,10 @@ impl BuffManager {
                         BuffRemoveSelector::IdOrType(id) => {
                             active.buff.buff_id == Some(id) || active.type_id == id
                         }
-                        BuffRemoveSelector::Status(id) => {
-                            active.definition.as_ref().is_some_and(|definition| definition.status_id == id)
-                        }
+                        BuffRemoveSelector::Status(id) => active
+                            .definition
+                            .as_ref()
+                            .is_some_and(|definition| definition.status_id == id),
                     }
             })
             .filter_map(|active| active.buff.uid)
@@ -1685,12 +1751,19 @@ impl BuffManager {
         {
             return Err(BuffCommandError::InvalidRemove);
         }
+        let protected: Vec<i32> = self.buffs.iter().filter(|b| b.effective && b.owner_uid==dispel.target_uid)
+            .filter_map(|b| b.definition.as_ref()).flat_map(|d| d.features())
+            .filter(|f| f.kind==Some(crate::engine::skill::buff_act::registry::BuffActKind::ImmunityDispersePurify))
+            .flat_map(|f| f.values.iter().skip(1).copied()).collect();
         let limit = usize::try_from(dispel.count).unwrap_or_default();
         let buff_uids = self
             .buffs
             .iter()
             .filter(|active| {
                 active.owner_uid == dispel.target_uid
+                    && !protected
+                        .iter()
+                        .any(|id| active.buff.buff_id == Some(*id) || active.type_id == *id)
                     && !dispel
                         .excluded_ids_or_types
                         .iter()
@@ -1850,6 +1923,12 @@ impl BuffManager {
             .definition
             .as_ref()
             .is_some_and(BuffDefinition::uses_typed_count);
+        // Permanent plain markers have no layer/count field but can be consumed once.
+        // Timed flags expire normally; uncounted functional statuses keep their uses.
+        let unlayered_marker = active
+            .definition
+            .as_ref()
+            .is_some_and(|definition| definition.duration == 0 && definition.features().is_empty());
         let mut layer = None;
         let mut count = None;
         let consume_count = field == ConsumeField::Count
@@ -1878,7 +1957,7 @@ impl BuffManager {
                 depleted,
                 DepletedBuff::Remove | DepletedBuff::RemoveWithZeroLayer
             )
-            && (consume_count || uses_stack_layer || uses_typed_count)
+            && (consume_count || uses_stack_layer || uses_typed_count || unlayered_marker)
         {
             ConsumeAction::Remove {
                 buff_uid,

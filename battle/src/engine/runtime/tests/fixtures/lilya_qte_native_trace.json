@@ -1,0 +1,155 @@
+{
+  "provenance": "Official4.0 native trial4081001/fight5046, capture-decoded.json reply5148..5184; exact requests, QTE HUD totals and visible1178waiver effects. Statistical inputs supplied by configured trial, no fitted coefficients.",
+  "casts": [
+    {
+      "request": {
+        "fromId": -1,
+        "toId": -5
+      },
+      "total": 607580,
+      "finalDisplay": 607580,
+      "waiverGranted": false,
+      "index": 5148
+    },
+    {
+      "request": {
+        "fromId": -1,
+        "toId": -5
+      },
+      "total": 1233951,
+      "finalDisplay": 1233951,
+      "waiverGranted": false,
+      "index": 5152
+    },
+    {
+      "request": {
+        "fromId": -2,
+        "toId": -5
+      },
+      "total": 1553604,
+      "finalDisplay": 1553604,
+      "waiverGranted": false,
+      "index": 5154
+    },
+    {
+      "request": {
+        "fromId": -1,
+        "toId": -5
+      },
+      "total": 3991652,
+      "finalDisplay": 3991652,
+      "waiverGranted": true,
+      "index": 5156
+    },
+    {
+      "request": {
+        "fromId": -2,
+        "toId": -5
+      },
+      "total": 4311305,
+      "finalDisplay": 4311305,
+      "waiverGranted": false,
+      "index": 5158
+    },
+    {
+      "request": {
+        "fromId": -1,
+        "toId": -5
+      },
+      "total": 5433761,
+      "finalDisplay": 5433761,
+      "waiverGranted": false,
+      "index": 5160
+    },
+    {
+      "request": {
+        "fromId": -1,
+        "toId": -5
+      },
+      "total": 6154087,
+      "finalDisplay": 6154087,
+      "waiverGranted": false,
+      "index": 5162
+    },
+    {
+      "request": {
+        "fromId": -1,
+        "toId": -5
+      },
+      "total": 16199620,
+      "finalDisplay": 16199620,
+      "waiverGranted": true,
+      "index": 5166
+    },
+    {
+      "request": {
+        "fromId": -2,
+        "toId": -5
+      },
+      "total": 16519273,
+      "finalDisplay": 16519273,
+      "waiverGranted": false,
+      "index": 5168
+    },
+    {
+      "request": {
+        "fromId": -1,
+        "toId": -5
+      },
+      "total": 17761993,
+      "finalDisplay": 17761993,
+      "waiverGranted": true,
+      "index": 5170
+    },
+    {
+      "request": {
+        "fromId": -2,
+        "toId": -5
+      },
+      "total": 18081646,
+      "finalDisplay": 18081646,
+      "waiverGranted": false,
+      "index": 5172
+    },
+    {
+      "request": {
+        "fromId": -1,
+        "toId": -5
+      },
+      "total": 19384497,
+      "finalDisplay": 19384497,
+      "waiverGranted": true,
+      "index": 5174
+    },
+    {
+      "request": {
+        "fromId": -2,
+        "toId": -5
+      },
+      "total": 19704150,
+      "finalDisplay": 19704150,
+      "waiverGranted": false,
+      "index": 5179
+    },
+    {
+      "request": {
+        "fromId": -1,
+        "toId": -5
+      },
+      "total": 22832210,
+      "finalDisplay": 22832210,
+      "waiverGranted": false,
+      "index": 5182
+    },
+    {
+      "request": {
+        "fromId": -1,
+        "toId": -5
+      },
+      "total": 0,
+      "finalDisplay": 36862992,
+      "waiverGranted": false,
+      "index": 5184
+    }
+  ]
+}

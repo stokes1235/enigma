@@ -8,6 +8,17 @@ pub(super) fn amount(
     managers: &BattleManagers,
     behavior: &ParsedBehavior,
 ) -> Option<i32> {
+    let requested = requested_amount(target_uid, managers, behavior)?;
+    let hp = managers.hp.get(target_uid);
+    let floor = scale_permille(hp.max, managers.buff.lost_life_floor_permille(target_uid));
+    Some(requested.min((hp.current - floor).max(0)))
+}
+
+pub(super) fn requested_amount(
+    target_uid: i64,
+    managers: &BattleManagers,
+    behavior: &ParsedBehavior,
+) -> Option<i32> {
     let [mode, raw_attr, permille] = behavior.args.as_slice() else {
         return None;
     };
@@ -23,7 +34,5 @@ pub(super) fn amount(
             attr => managers.attribute.get(target_uid, attr),
         }
     };
-    let requested = scale_permille(basis, *permille);
-    let floor = scale_permille(hp.max, managers.buff.lost_life_floor_permille(target_uid));
-    Some(requested.min((hp.current - floor).max(0)))
+    Some(scale_permille(basis, *permille))
 }

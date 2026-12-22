@@ -548,6 +548,19 @@ fn retain_observing_subscribers(
     event: &BattleEvent,
 ) {
     subscribers.skills.retain(|subscriber| {
+        let in_qte = pool
+            .team_type(subscriber.owner_uid)
+            .and_then(|side| managers.qte.info(side))
+            .is_some_and(|info| matches!(info.status, Some(1 | 2)));
+        let db = managers.catalog().game_data();
+        !in_qte
+            || !db
+                .skill
+                .get(subscriber.skill_id)
+                .and_then(|skill| db.skill_effect.get(skill.skill_effect))
+                .is_some_and(|effect| effect.is_qte_block != 0)
+    });
+    subscribers.skills.retain(|subscriber| {
         crate::engine::skill::condition::registry::find_key(
             subscriber.key.definition.opcode,
             subscriber.key.definition.type_name,

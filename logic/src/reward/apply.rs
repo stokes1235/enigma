@@ -117,6 +117,21 @@ pub(crate) async fn apply_in_transaction(
                 skin_id,
                 first_gain: heroes.unlock_skin_in_transaction(tx, skin_id).await?,
             });
+            let hero_id = config::configs::get()
+                .skin
+                .get(skin_id)
+                .ok_or(AppError::InvalidRequest)?
+                .character_id;
+            let owned: bool = sqlx::query_scalar(
+                "SELECT EXISTS(SELECT 1 FROM heroes WHERE user_id = ? AND hero_id = ?)",
+            )
+            .bind(player_id)
+            .bind(hero_id)
+            .fetch_one(&mut **tx)
+            .await?;
+            if owned && !hero_ids.contains(&hero_id) {
+                hero_ids.push(hero_id);
+            }
         }
     }
     let mut room_buildings = Vec::new();
@@ -172,10 +187,19 @@ pub(crate) async fn apply_in_transaction(
     }
     let bp_scores = apply_bp_scores_in_transaction(tx, player_id, rewards.bp_scores).await?;
 
-    let bgm_ids: Vec<_> = config::get().bgm_switch.iter()
+    let bgm_ids: Vec<_> = config::get()
+        .bgm_switch
+        .iter()
         .filter(|row| row.item_id > 0 && item_ids.contains(&(row.item_id as u32)))
-        .map(|row| row.id).collect();
-    let bgm_infos = database::db::game::bgm::unlock_bgms_in_transaction(tx,player_id,&bgm_ids,common::time::ServerTime::now_sec_i32()).await?;
+        .map(|row| row.id)
+        .collect();
+    let bgm_infos = database::db::game::bgm::unlock_bgms_in_transaction(
+        tx,
+        player_id,
+        &bgm_ids,
+        common::time::ServerTime::now_sec_i32(),
+    )
+    .await?;
     Ok(AppliedRewards {
         bgm_infos,
         player_info_changed,
@@ -286,10 +310,19 @@ pub(crate) async fn apply_dungeon_in_transaction(
         }
     }
 
-    let bgm_ids: Vec<_> = config::get().bgm_switch.iter()
+    let bgm_ids: Vec<_> = config::get()
+        .bgm_switch
+        .iter()
         .filter(|row| row.item_id > 0 && item_ids.contains(&(row.item_id as u32)))
-        .map(|row| row.id).collect();
-    let bgm_infos = database::db::game::bgm::unlock_bgms_in_transaction(tx,player_id,&bgm_ids,common::time::ServerTime::now_sec_i32()).await?;
+        .map(|row| row.id)
+        .collect();
+    let bgm_infos = database::db::game::bgm::unlock_bgms_in_transaction(
+        tx,
+        player_id,
+        &bgm_ids,
+        common::time::ServerTime::now_sec_i32(),
+    )
+    .await?;
     Ok(AppliedRewards {
         bgm_infos,
         player_info_changed,

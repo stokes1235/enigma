@@ -1,12 +1,153 @@
 use super::*;
 use flate2::read::GzDecoder;
 
+#[tokio::test]
+async fn focus_selected_amplification_survives_reconnect_and_later_loadout_changes() {
+    let _ = config::init(&format!(
+        "{}/../data/excel2json",
+        env!("CARGO_MANIFEST_DIR")
+    ));
+    let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
+    database::run_migrations(&pool).await.unwrap();
+    sqlx::query(
+        "INSERT INTO users (id,username,created_at,updated_at) VALUES (79,'focus-reconnect',0,0)",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    database::db::starter_data::load_all_starter_data(&pool, 79)
+        .await
+        .unwrap();
+    let activity = crate::logic::activity::ActivityManager::new(79);
+    activity
+        .modify_act229_skill(&pool, 14010, 1, vec![1010])
+        .await
+        .unwrap();
+    let selected = activity
+        .act229_selected_skill(&pool, 14010, 1)
+        .await
+        .unwrap();
+    let heroes = database::models::game::heros::UserHeroModel::new(79, pool.clone());
+    let mut hero_list = Vec::new();
+    for hero in [3155, 3066, 3146, 3094] {
+        hero_list.push(heroes.create_hero(hero).await.unwrap());
+    }
+    // Owned-hero levels are cumulative: 180 is insight III level 60.
+    sqlx::query("UPDATE heroes SET level=180, rank=4 WHERE user_id=79")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let group = sonettobuf::FightGroup {
+        cloth_id: Some(6),
+        hero_list,
+        ..Default::default()
+    };
+    let built = crate::logic::battle_setup::dungeon::build_fight(
+        &pool,
+        79,
+        2290118,
+        116400001,
+        &group,
+        ::battle::dungeon::FightOptions::default(),
+        None,
+    )
+    .await
+    .unwrap();
+    let mut active = ActiveBattle::prepare_act229(
+        StartDungeonRequest {
+            episode_id: Some(2290118),
+            chapter_id: Some(22901),
+            fight_group: Some(group),
+            ..Default::default()
+        },
+        built,
+        Act229BattleContext {
+            activity_id: 14010,
+            stage_id: 1,
+            skill_id: selected,
+        },
+    )
+    .unwrap();
+    active
+        .activate(&pool, 79, &Default::default())
+        .await
+        .unwrap();
+    let initial = active
+        .reconnect_reply()
+        .fight
+        .unwrap()
+        .attacker
+        .unwrap()
+        .qte_info
+        .unwrap()
+        .r#type
+        .len();
+    let checkpoint: BattleCheckpoint =
+        serde_json::from_str(&active.checkpoint_json().unwrap()).unwrap();
+    assert_eq!(checkpoint.act229_context.unwrap().skill_id, 1010);
+    // A menu change cannot rewrite the loadout frozen into the live fight.
+    activity
+        .modify_act229_skill(&pool, 14010, 1, vec![1009])
+        .await
+        .unwrap();
+    let record = battle::load_active_fight(&pool, 79).await.unwrap().unwrap();
+    let mut restored = ActiveBattle::restore(&pool, 79, record).await.unwrap();
+    assert_eq!(restored.reconnect_reply(), active.reconnect_reply());
+    active.begin_round(BeginRoundRequest::default()).unwrap();
+    restored.begin_round(BeginRoundRequest::default()).unwrap();
+    assert_eq!(restored.reconnect_reply(), active.reconnect_reply());
+    assert_eq!(restored.current_round(), 2);
+    assert!(!restored.runtime.is_finished());
+    assert_eq!(
+        restored
+            .reconnect_reply()
+            .fight
+            .unwrap()
+            .attacker
+            .unwrap()
+            .qte_info
+            .unwrap()
+            .r#type
+            .len(),
+        initial + 2
+    );
+}
+
 fn runtime(fight: sonettobuf::Fight) -> ::battle::Battle {
     ::battle::tooling::unstarted_battle(
         ::battle::catalog::BattleCatalog::new(config::configs::get()),
         fight,
     )
     .unwrap()
+}
+
+#[test]
+fn combat_chain_focus_owned_heroes_do_not_send_the_assist_skin_sentinel() {
+    let _ = config::init(&format!("{}/../data/excel2json", env!("CARGO_MANIFEST_DIR")));
+    let active = ActiveBattle {
+        runtime: runtime(sonettobuf::Fight {
+            attacker: Some(sonettobuf::FightTeam {
+                entitys: vec![sonettobuf::FightEntityInfo {
+                    uid: Some(10), model_id: Some(3048), skin: Some(304805),
+                    user_id: Some(79), current_hp: Some(100),
+                    ..Default::default()
+                }], ..Default::default()
+            }), ..Default::default()
+        }),
+        fight_group: Some(sonettobuf::FightGroup {
+            hero_list: vec![10], ..Default::default()
+        }), ..Default::default()
+    };
+    let owned = active.act229_heroes();
+    assert_eq!(owned[0].hero_id, Some(3048));
+    assert_eq!(owned[0].skin_id.unwrap_or_default(), 0,
+        "the native AbyssStageMo interprets every nonzero skinId as an assist");
+    let borrowed = ActiveBattle {
+        fight_group: Some(sonettobuf::FightGroup {
+            hero_list: vec![10], assist_hero_uid: Some(10), ..Default::default()
+        }), ..active
+    };
+    assert_eq!(borrowed.act229_heroes()[0].skin_id, Some(304805));
 }
 
 #[test]
@@ -49,6 +190,7 @@ fn replay_record_keeps_cloth_and_card_operations_in_the_same_round() {
     assert_eq!(records[0].cloth_skill_opers[0].skill_id, Some(12));
     assert_eq!(records[0].opers.len(), 1);
     assert!(active.pending_cloth_skill_opers.is_empty());
+    assert!(active.rounds[0].tune_after_rituals);
 }
 
 #[test]
@@ -118,10 +260,23 @@ fn old_checkpoints_default_to_legacy_tuning() {
         "start_request": {},
         "seed": 1,
         "tower_context": null,
-        "act229_context": null
+        "act229_context": null,
+        "rounds": [
+            {"request": {}, "cloth_skill_opers": []},
+            {"request": {}, "cloth_skill_opers": [], "tune_after_rituals": true}
+        ]
     }))
     .unwrap();
     assert!(checkpoint.legacy_tuning);
+    assert!(checkpoint.pending_merge_generated_cards.is_empty());
+    assert!(
+        checkpoint
+            .rounds
+            .iter()
+            .all(|round| round.merge_generated_cards.is_empty())
+    );
+    assert!(!checkpoint.rounds[0].tune_after_rituals);
+    assert!(checkpoint.rounds[1].tune_after_rituals);
 }
 
 #[test]
@@ -239,7 +394,10 @@ fn active_fight_reconnects_from_its_committed_checkpoint() {
                     assert_eq!(metadata.cur_round, last.cur_round);
                     assert_eq!(metadata.ai_use_cards, last.ai_use_cards);
                     assert_eq!(active.runtime.reconnect_state().1, Some(last));
-                    assert_eq!(state.reconnect_cards().unwrap().card_group, active.card_info_push().card_group);
+                    assert_eq!(
+                        state.reconnect_cards().unwrap().card_group,
+                        active.card_info_push().card_group
+                    );
                     let expected_start = active.start_reply();
                     let expected_cards = active.card_info_push();
                     let expected_records = active.oper_records();
@@ -490,7 +648,9 @@ async fn v66_mane_saved_checkpoint_benchmark() {
         .unwrap();
     assert_eq!((record.episode_id, record.battle_id), (13500422, 109390001));
     let started = std::time::Instant::now();
-    let active = ActiveBattle::restore(&pool, player_id, record).await.unwrap();
+    let active = ActiveBattle::restore(&pool, player_id, record)
+        .await
+        .unwrap();
     let elapsed = started.elapsed();
     assert_eq!(active.rounds.len(), 13);
     assert!(active.legacy_tuning);
@@ -511,4 +671,260 @@ async fn v66_mane_saved_checkpoint_benchmark() {
         bytes.len()
     );
     pool.close().await;
+}
+
+#[tokio::test]
+async fn version4_qte_checkpoint_restores_pending_actions_and_replay_records() {
+    use sonettobuf::{
+        Fight, FightEntityInfo, FightQteInfo, FightTeam, HeroAttribute, UseQteSkillRequest,
+    };
+    let _ = config::init(&format!(
+        "{}/../data/excel2json",
+        env!("CARGO_MANIFEST_DIR")
+    ));
+    for target_hp in [20_000_000, 100] {
+        for last_free_cast in [false, true] {
+            let mut fight = Fight {
+                version: Some(7),
+                battle_id: Some(119405010),
+                episode_id: Some(4081002),
+                attacker: Some(FightTeam {
+                    entitys: vec![FightEntityInfo {
+                        uid: Some(10),
+                        model_id: Some(3155),
+                        team_type: Some(1),
+                        position: Some(1),
+                        level: Some(60),
+                        current_hp: Some(50_000),
+                        qte_skill_group: Some(315501),
+                        passive_skill: vec![437715],
+                        attr: Some(HeroAttribute {
+                            hp: Some(50_000),
+                            attack: Some(1000),
+                            ..Default::default()
+                        }),
+                        ..Default::default()
+                    }],
+                    qte_info: Some(FightQteInfo {
+                        max: Some(10),
+                        threshold: Some(6),
+                        real_max: Some(15),
+                        status: Some(0),
+                        r#type: vec![2; 14],
+                    }),
+                    ..Default::default()
+                }),
+                defender: Some(FightTeam {
+                    entitys: vec![FightEntityInfo {
+                        uid: Some(-1),
+                        model_id: Some(114400001),
+                        team_type: Some(2),
+                        position: Some(1),
+                        level: Some(1),
+                        current_hp: Some(target_hp),
+                        attr: Some(HeroAttribute {
+                            hp: Some(target_hp),
+                            ..Default::default()
+                        }),
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                }),
+                ..Default::default()
+            };
+            if last_free_cast {
+                fight
+                    .attacker
+                    .as_mut()
+                    .unwrap()
+                    .entitys
+                    .push(FightEntityInfo {
+                        uid: Some(20),
+                        model_id: Some(3066),
+                        team_type: Some(1),
+                        position: Some(2),
+                        level: Some(60),
+                        current_hp: Some(50_000),
+                        qte_skill_group: Some(306602),
+                        attr: Some(HeroAttribute {
+                            hp: Some(50_000),
+                            attack: Some(1000),
+                            ..Default::default()
+                        }),
+                        buffs: vec![sonettobuf::BuffInfo {
+                            uid: Some(90),
+                            buff_id: Some(306600081),
+                            from_uid: Some(20),
+                            layer: Some(1),
+                            ..Default::default()
+                        }],
+                        ..Default::default()
+                    });
+            }
+            let chapter = crate::rouge::fight::ROUGE_CHAPTER_ID;
+            let built = ::battle::dungeon::BuiltFight::from_rouge_snapshot(
+                fight,
+                60,
+                Vec::new(),
+                Vec::new(),
+                None,
+            );
+            let mut active = ActiveBattle::from_built_with_seed(
+                4081002,
+                119405010,
+                StartDungeonRequest {
+                    chapter_id: Some(chapter),
+                    episode_id: Some(4081002),
+                    fight_group: Some(sonettobuf::FightGroup {
+                        hero_list: vec![10],
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                },
+                built,
+                None,
+                None,
+                42,
+            )
+            .unwrap();
+            active.fight_id = Some(7);
+            active.enter_qte_round().unwrap();
+            let before_restore_casts = if target_hp == 100 { 1 } else if last_free_cast { 10 } else { 2 };
+            for _ in 0..before_restore_casts {
+                active
+                    .use_qte_skill(UseQteSkillRequest {
+                        from_id: Some(10),
+                        to_id: Some(-1),
+                    })
+                    .unwrap();
+            }
+            if last_free_cast && target_hp > 100 {
+                let snapshot = active.reconnect_reply().fight.unwrap();
+                let qte = snapshot.attacker.unwrap().qte_info.unwrap();
+                assert_eq!(qte.status, Some(1));
+                assert!(
+                    qte.r#type.is_empty(),
+                    "checkpoint must represent zero energy with a pending free cast"
+                );
+            }
+            if target_hp == 100 {
+                assert_eq!(
+                    active
+                        .reconnect_reply()
+                        .fight
+                        .unwrap()
+                        .defender
+                        .unwrap()
+                        .entitys[0]
+                        .current_hp,
+                    Some(0)
+                );
+                assert!(!active.runtime.is_finished());
+            }
+            let checkpoint = active.checkpoint_json().unwrap();
+            let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
+            let mut restored = ActiveBattle::restore(
+                &pool,
+                1,
+                battle::ActiveFightRecord {
+                    id: 7,
+                    episode_id: 4081002,
+                    battle_id: 119405010,
+                    multiplication: 1,
+                    entry_cost: "{}".into(),
+                    checkpoint,
+                },
+            )
+            .await
+            .unwrap();
+            assert_eq!(restored.reconnect_reply(), active.reconnect_reply());
+            assert_eq!(restored.oper_records(), active.oper_records());
+            let records = restored.oper_records();
+            assert_eq!(records.len(), 1);
+            assert!(records[0].cloth_skill_opers.is_empty());
+            assert_eq!(records[0].qte_skill_opers.len(), before_restore_casts);
+            if last_free_cast && target_hp > 100 {
+                assert_eq!(
+                    restored
+                        .plan_auto_round(&AutoRoundRequest::default())
+                        .cloth_skill
+                        .unwrap()
+                        .from_id,
+                    Some(20),
+                    "restore must play37before the finisher"
+                );
+            }
+            let mut count = 0;
+            while restored
+                .runtime
+                .reconnect_state()
+                .0
+                .attacker
+                .as_ref()
+                .unwrap()
+                .qte_info
+                .as_ref()
+                .unwrap()
+                .status
+                != Some(0)
+            {
+                let plan = restored
+                    .plan_auto_round(&AutoRoundRequest::default())
+                    .cloth_skill
+                    .unwrap();
+                restored
+                    .use_qte_skill(UseQteSkillRequest {
+                        from_id: plan.from_id,
+                        to_id: plan.to_id,
+                    })
+                    .unwrap();
+                count += 1;
+                assert!(count < 20);
+            }
+            assert_eq!(
+                restored.oper_records()[0].qte_skill_opers.len(),
+                if target_hp == 100 { 2 } else if last_free_cast { 12 } else { 11 }
+            );
+            assert_eq!(
+                restored
+                    .reconnect_reply()
+                    .fight
+                    .unwrap()
+                    .attacker
+                    .unwrap()
+                    .qte_info
+                    .unwrap()
+                    .r#type
+                    .len(),
+                4,
+                "checkpoint replay must preserve the four reserved points"
+            );
+            assert!(
+                restored.rounds.is_empty(),
+                "QTE must not create an ordinary card round"
+            );
+            if target_hp == 100 {
+                assert!(restored.runtime.is_finished());
+            }
+        }
+    }
+}
+
+#[test]
+fn checkpoint_records_merge_timing_for_each_cloth_operation() {
+    let mut active = ActiveBattle::default();
+    active.start_request = Some(StartDungeonRequest::default());
+    active.pending_cloth_skill_opers = vec![UseClothSkillRequest::default(); 2];
+    active.pending_merge_generated_cards = vec![false, true];
+    let checkpoint: BattleCheckpoint =
+        serde_json::from_str(&active.checkpoint_json().unwrap()).unwrap();
+    assert_eq!(checkpoint.pending_merge_generated_cards, vec![false, true]);
+    active.record_round(BeginRoundRequest::default());
+    assert!(active.pending_merge_generated_cards.is_empty());
+    let checkpoint: BattleCheckpoint =
+        serde_json::from_str(&active.checkpoint_json().unwrap()).unwrap();
+    assert_eq!(
+        checkpoint.rounds[0].merge_generated_cards,
+        vec![false, true]
+    );
 }

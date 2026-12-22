@@ -21,6 +21,12 @@ pub async fn on_get_act229_info(
         .activity
         .act229_info(db, msg.activity_id)
         .await?;
+    let tasks = ctx
+        .player_mut()?
+        .tasks
+        .act229_tasks(db, reply.activity_id.ok_or(AppError::InvalidRequest)?)
+        .await?;
+    crate::util::task_events::notify_tasks(ctx, tasks).await?;
 
     ctx.send_reply(CmdId::GetAct229InfoCmd, reply, 0, req.up_tag)
         .await
@@ -38,6 +44,11 @@ pub async fn on_start_act229_battle(
     let msg = StartAct229BattleRequest::decode(&req.data[..])?;
     let activity_id = msg.activity_id.ok_or(AppError::InvalidRequest)?;
     let stage_id = msg.stage_id.ok_or(AppError::InvalidRequest)?;
+    let skill_id = ctx
+        .player()?
+        .activity
+        .act229_selected_skill(ctx.state.db, activity_id, stage_id)
+        .await?;
     let dungeon_request = msg.start_dungeon_request.ok_or(AppError::InvalidRequest)?;
     let episode_id = ctx
         .player()?
@@ -79,6 +90,7 @@ pub async fn on_start_act229_battle(
         Act229BattleContext {
             activity_id,
             stage_id,
+            skill_id,
         },
     )?;
     let heroes = active.act229_heroes();

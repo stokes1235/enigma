@@ -35,31 +35,55 @@ struct Fixture {
 async fn rouge_battle_loads_saved_psychube_when_the_request_omits_it() {
     let mut fixture = Fixture::new().await;
     let default = database::db::game::equipment::add_equipment(&fixture.db, USER, 1501, 1)
-        .await.unwrap()[0];
+        .await
+        .unwrap()[0];
     let chosen = database::db::game::equipment::add_equipment(&fixture.db, USER, 1541, 1)
-        .await.unwrap()[0];
+        .await
+        .unwrap()[0];
     sqlx::query("UPDATE heroes SET default_equip_uid = ? WHERE uid = ?")
-        .bind(default).bind(fixture.actor).execute(&fixture.db).await.unwrap();
+        .bind(default)
+        .bind(fixture.actor)
+        .execute(&fixture.db)
+        .await
+        .unwrap();
     let mut team: RougeTeamInfo = serde_json::from_str(&fixture.run().await.team).unwrap();
     team.battle_hero_list[0].equip_uid = Some(chosen);
     sqlx::query("UPDATE user_rouge_run SET team = ? WHERE user_id = ? AND season = 1")
-        .bind(serde_json::to_string(&team).unwrap()).bind(USER)
-        .execute(&fixture.db).await.unwrap();
+        .bind(serde_json::to_string(&team).unwrap())
+        .bind(USER)
+        .execute(&fixture.db)
+        .await
+        .unwrap();
 
     let fight = fixture.build().await.fight;
     assert_eq!(fight.attacker.unwrap().entitys[0].equip_uid, Some(chosen));
     fixture.group.equips.push(sonettobuf::FightEquip {
-        hero_uid: Some(fixture.actor), equip_uid: vec![default], ..Default::default()
+        hero_uid: Some(fixture.actor),
+        equip_uid: vec![default],
+        ..Default::default()
     });
     let fight = fixture.build().await.fight;
-    assert_eq!(fight.attacker.unwrap().entitys[0].equip_uid, Some(default), "an explicit fight selection wins");
+    assert_eq!(
+        fight.attacker.unwrap().entitys[0].equip_uid,
+        Some(default),
+        "an explicit fight selection wins"
+    );
     fixture.group.equips.clear();
     team.battle_hero_list[0].equip_uid = Some(0);
     sqlx::query("UPDATE user_rouge_run SET team = ? WHERE user_id = ? AND season = 1")
-        .bind(serde_json::to_string(&team).unwrap()).bind(USER)
-        .execute(&fixture.db).await.unwrap();
+        .bind(serde_json::to_string(&team).unwrap())
+        .bind(USER)
+        .execute(&fixture.db)
+        .await
+        .unwrap();
     let fight = fixture.build().await.fight;
-    assert_eq!(fight.attacker.unwrap().entitys[0].equip_uid.unwrap_or_default(), 0, "an explicit empty Rouge slot stays empty");
+    assert_eq!(
+        fight.attacker.unwrap().entitys[0]
+            .equip_uid
+            .unwrap_or_default(),
+        0,
+        "an explicit empty Rouge slot stays empty"
+    );
 }
 
 impl Fixture {
@@ -242,28 +266,44 @@ async fn incantation_unlock_is_returned_by_a_real_battle_round() {
     rouge::insert_genius(&f.db, USER, 1, 401).await.unwrap();
     let built = f.build().await;
     assert!(built.rouge.as_ref().unwrap().incantation_rules.is_some());
-    assert_eq!(flow::details(&f.run().await).outside_genius, Some(vec![]),
-        "preparing a battle must not rewrite the exploration's frozen map and drop snapshot");
+    assert_eq!(
+        flow::details(&f.run().await).outside_genius,
+        Some(vec![]),
+        "preparing a battle must not rewrite the exploration's frozen map and drop snapshot"
+    );
     let mut fight = start_controlled_with_actions(built, f.actor, 1_000_000, 0, 2);
     assert!(fight.card_info_push().act_point.unwrap_or_default() >= 3);
     let reply = battle::dungeon::begin_round(
         &mut fight,
         BeginRoundRequest {
-            opers: (0..3).map(|_| BeginRoundOper {
-                oper_type: Some(2),
-                param1: Some(1),
-                to_id: Some(-1),
-                ..Default::default()
-            }).collect(),
+            opers: (0..3)
+                .map(|_| BeginRoundOper {
+                    oper_type: Some(2),
+                    param1: Some(1),
+                    to_id: Some(-1),
+                    ..Default::default()
+                })
+                .collect(),
             ..Default::default()
         },
-    ).unwrap();
+    )
+    .unwrap();
     let round = reply.round.unwrap();
-    let effects = round.fight_step.iter().flat_map(|s| &s.act_effect)
-        .filter_map(|e| e.effect_type.filter(|id| matches!(id, 183 | 184))
-            .map(|id| (id, e.effect_num, e.config_effect)))
+    let effects = round
+        .fight_step
+        .iter()
+        .flat_map(|s| &s.act_effect)
+        .filter_map(|e| {
+            e.effect_type
+                .filter(|id| matches!(id, 183 | 184))
+                .map(|id| (id, e.effect_num, e.config_effect))
+        })
         .collect::<Vec<_>>();
-    assert!(effects.iter().any(|(id, level, _)| *id == 183 && level.unwrap_or_default() > 0));
+    assert!(
+        effects
+            .iter()
+            .any(|(id, level, _)| *id == 183 && level.unwrap_or_default() > 0)
+    );
 }
 
 #[tokio::test]
@@ -272,23 +312,37 @@ async fn incantation_core_and_caps_read_both_old_snapshot_and_paid_growth() {
     assert!(f.build().await.rouge.unwrap().incantation_rules.is_none());
     rouge::insert_genius(&f.db, USER, 1, 411).await.unwrap();
     rouge::insert_genius(&f.db, USER, 1, 416).await.unwrap();
-    assert!(f.build().await.rouge.unwrap().incantation_rules.is_none(),
-        "cap upgrades alone must not unlock the core");
+    assert!(
+        f.build().await.rouge.unwrap().incantation_rules.is_none(),
+        "cap upgrades alone must not unlock the core"
+    );
     rouge::insert_genius(&f.db, USER, 1, 401).await.unwrap();
     let rules = f.build().await.rouge.unwrap().incantation_rules.unwrap();
-    assert_eq!((rules.syntony_level_limit, rules.resonance_level_limit), (6, 6));
+    assert_eq!(
+        (rules.syntony_level_limit, rules.resonance_level_limit),
+        (6, 6)
+    );
 
     // A stored snapshot remains usable if the outside list is missing in an
     // older save; never require a duplicate row for already frozen unlocks.
     sqlx::query("DELETE FROM user_rouge_genius WHERE user_id = ? AND season = 1")
-        .bind(USER).execute(&f.db).await.unwrap();
+        .bind(USER)
+        .execute(&f.db)
+        .await
+        .unwrap();
     let mut details = flow::details(&f.run().await);
     details.outside_genius = Some(vec![401, 411]);
     sqlx::query("UPDATE user_rouge_run SET details = ? WHERE user_id = ? AND season = 1")
-        .bind(serde_json::to_string(&details).unwrap()).bind(USER)
-        .execute(&f.db).await.unwrap();
+        .bind(serde_json::to_string(&details).unwrap())
+        .bind(USER)
+        .execute(&f.db)
+        .await
+        .unwrap();
     let rules = f.build().await.rouge.unwrap().incantation_rules.unwrap();
-    assert_eq!((rules.syntony_level_limit, rules.resonance_level_limit), (6, 5));
+    assert_eq!(
+        (rules.syntony_level_limit, rules.resonance_level_limit),
+        (6, 5)
+    );
 }
 
 #[tokio::test]
@@ -296,38 +350,77 @@ async fn incantation_legacy_catalyst_has_its_core_effect_without_modifying_growt
     let f = Fixture::new().await;
     for style in [5, 6] {
         sqlx::query("UPDATE user_rouge_start SET style = ? WHERE user_id = ? AND season = 1")
-            .bind(style).bind(USER).execute(&f.db).await.unwrap();
+            .bind(style)
+            .bind(USER)
+            .execute(&f.db)
+            .await
+            .unwrap();
         let rules = f.build().await.rouge.unwrap().incantation_rules.unwrap();
-        assert_eq!((rules.syntony_level_limit, rules.resonance_level_limit), (5, 5));
+        assert_eq!(
+            (rules.syntony_level_limit, rules.resonance_level_limit),
+            (5, 5)
+        );
         assert!(rouge::list_genius(&f.db, USER, 1).await.unwrap().is_empty());
         assert!(flow::details(&f.run().await).outside_genius.is_none());
     }
     sqlx::query("UPDATE user_rouge_start SET style = 4 WHERE user_id = ? AND season = 1")
-        .bind(USER).execute(&f.db).await.unwrap();
+        .bind(USER)
+        .execute(&f.db)
+        .await
+        .unwrap();
     assert!(f.build().await.rouge.unwrap().incantation_rules.is_none());
 
     // Exercise the actual battle reply with the old catalyst-only save.
     sqlx::query("UPDATE user_rouge_start SET style = 5 WHERE user_id = ? AND season = 1")
-        .bind(USER).execute(&f.db).await.unwrap();
+        .bind(USER)
+        .execute(&f.db)
+        .await
+        .unwrap();
     let mut fight = start_controlled_with_actions(f.build().await, f.actor, 1_000_000, 0, 2);
     assert!(fight.card_info_push().act_point.unwrap_or_default() >= 3);
-    let reply = battle::dungeon::begin_round(&mut fight, BeginRoundRequest {
-        opers: (0..3).map(|_| BeginRoundOper {
-            oper_type: Some(2), param1: Some(1), to_id: Some(-1), ..Default::default()
-        }).collect(),
-        ..Default::default()
-    }).unwrap();
-    assert!(reply.round.unwrap().fight_step.iter().flat_map(|step| &step.act_effect)
-        .any(|effect| effect.effect_type == Some(183) && effect.effect_num == Some(2)));
+    let reply = battle::dungeon::begin_round(
+        &mut fight,
+        BeginRoundRequest {
+            opers: (0..3)
+                .map(|_| BeginRoundOper {
+                    oper_type: Some(2),
+                    param1: Some(1),
+                    to_id: Some(-1),
+                    ..Default::default()
+                })
+                .collect(),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert!(
+        reply
+            .round
+            .unwrap()
+            .fight_step
+            .iter()
+            .flat_map(|step| &step.act_effect)
+            .any(|effect| effect.effect_type == Some(183) && effect.effect_num == Some(2))
+    );
 }
 
 #[tokio::test]
 async fn golden_firefly_and_syntony_resonance_disks_use_the_real_bag_and_battle_entry() {
     let f = Fixture::new().await;
-    let mut bag = RunBag { rows: 8, cols: 8, items: vec![], uid_counter: 0 };
+    let mut bag = RunBag {
+        rows: 8,
+        cols: 8,
+        items: vec![],
+        uid_counter: 0,
+    };
     for (id, row, col) in [
-        (8320408, 3, 3), (8140401, 2, 3), (8140401, 2, 4),
-        (8140401, 3, 2), (8140401, 4, 2), (8140501, 6, 4), (8240502, 6, 5),
+        (8320408, 3, 3),
+        (8140401, 2, 3),
+        (8140401, 2, 4),
+        (8140401, 3, 2),
+        (8140401, 4, 2),
+        (8140501, 6, 4),
+        (8240502, 6, 5),
     ] {
         let item = bag.add(id).unwrap();
         bag.place(item.uid, row, col, 0).unwrap();
@@ -335,20 +428,51 @@ async fn golden_firefly_and_syntony_resonance_disks_use_the_real_bag_and_battle_
     f.store_bag(&bag).await;
     let built = f.build().await;
     let context = built.rouge.as_ref().unwrap();
-    let firefly = context.artefacts.iter().find(|item| item.item_id == 8320408).unwrap();
+    let firefly = context
+        .artefacts
+        .iter()
+        .find(|item| item.item_id == 8320408)
+        .unwrap();
     assert_eq!(firefly.syntony_in_range_count, 4);
-    assert_eq!(context.artefacts.iter().filter(|item| item.item_id == 8140401).count(), 4);
+    assert_eq!(
+        context
+            .artefacts
+            .iter()
+            .filter(|item| item.item_id == 8140401)
+            .count(),
+        4
+    );
     let fight = start_controlled_with_actions(built, f.actor, 1_000_000, 0, 0);
     let ally = fight.entity_info(f.actor).unwrap();
-    assert_eq!(ally.buffs.iter().find(|buff| buff.buff_id == Some(90001)).unwrap().layer, Some(4));
+    assert_eq!(
+        ally.buffs
+            .iter()
+            .find(|buff| buff.buff_id == Some(90001))
+            .unwrap()
+            .layer,
+        Some(4)
+    );
     let enemy = fight.entity_info(-1).unwrap();
-    assert_eq!(enemy.buffs.iter().find(|buff| buff.buff_id == Some(90101)).unwrap().layer, Some(12));
+    assert_eq!(
+        enemy
+            .buffs
+            .iter()
+            .find(|buff| buff.buff_id == Some(90101))
+            .unwrap()
+            .layer,
+        Some(12)
+    );
 }
 
 #[tokio::test]
 async fn inlaid_syntony_and_resonance_disks_enhance_holders_without_triggering_as_placed_disks() {
     let f = Fixture::new().await;
-    let mut bag = RunBag { rows: 8, cols: 8, items: vec![], uid_counter: 0 };
+    let mut bag = RunBag {
+        rows: 8,
+        cols: 8,
+        items: vec![],
+        uid_counter: 0,
+    };
     let horn = bag.add(8310405).unwrap();
     bag.place(horn.uid, -1, -1, 0).unwrap();
     let claw = bag.add(8310510).unwrap();
@@ -360,12 +484,47 @@ async fn inlaid_syntony_and_resonance_disks_enhance_holders_without_triggering_a
     f.store_bag(&bag).await;
     let built = f.build().await;
     let context = built.rouge.as_ref().unwrap();
-    assert_eq!(context.artefacts.iter().find(|item| item.uid == horn.uid).unwrap().count2, 5);
-    assert_eq!(context.artefacts.iter().find(|item| item.uid == claw.uid).unwrap().count2, 2);
-    assert!(!context.artefacts.iter().any(|item| matches!(item.item_id, 8140401 | 8240502)));
+    assert_eq!(
+        context
+            .artefacts
+            .iter()
+            .find(|item| item.uid == horn.uid)
+            .unwrap()
+            .count2,
+        5
+    );
+    assert_eq!(
+        context
+            .artefacts
+            .iter()
+            .find(|item| item.uid == claw.uid)
+            .unwrap()
+            .count2,
+        2
+    );
+    assert!(
+        !context
+            .artefacts
+            .iter()
+            .any(|item| matches!(item.item_id, 8140401 | 8240502))
+    );
     let fight = start_controlled_with_actions(built, f.actor, 1_000_000, 0, 0);
-    assert!(!fight.entity_info(f.actor).unwrap().buffs.iter().any(|buff| buff.buff_id == Some(90001)));
-    assert!(!fight.entity_info(-1).unwrap().buffs.iter().any(|buff| buff.buff_id == Some(90101)));
+    assert!(
+        !fight
+            .entity_info(f.actor)
+            .unwrap()
+            .buffs
+            .iter()
+            .any(|buff| buff.buff_id == Some(90001))
+    );
+    assert!(
+        !fight
+            .entity_info(-1)
+            .unwrap()
+            .buffs
+            .iter()
+            .any(|buff| buff.buff_id == Some(90101))
+    );
 }
 
 fn incantation_rate(built: &BuiltFight, actor: i64) -> i32 {
@@ -409,13 +568,15 @@ fn start_controlled_with_actions(
     hero.passive_skill.clear();
     // Verified plain 709#1 carrier supplies one extra action point, making
     // the single hero's move+play sequence legal without free-card semantics.
-    hero.buffs = (0..bonus_actions).map(|index| BuffInfo {
-        uid: Some(900 + index as i64),
-        buff_id: Some(2_137_001),
-        from_uid: Some(actor),
-        layer: Some(1),
-        ..Default::default()
-    }).collect();
+    hero.buffs = (0..bonus_actions)
+        .map(|index| BuffInfo {
+            uid: Some(900 + index as i64),
+            buff_id: Some(2_137_001),
+            from_uid: Some(actor),
+            layer: Some(1),
+            ..Default::default()
+        })
+        .collect();
     built.fight.defender = Some(FightTeam {
         entitys: vec![FightEntityInfo {
             uid: Some(-1),
@@ -1046,13 +1207,19 @@ async fn pendulum_exposes_free_moves_and_does_not_grant_moxie_for_moving() {
     battle::dungeon::begin_round(&mut control, request).unwrap();
     fn has_free_move(step: &sonettobuf::FightStep) -> bool {
         step.act_effect.iter().any(|effect| {
-            (effect.effect_type == Some(77) && effect.effect_num == Some(-1)
+            (effect.effect_type == Some(77)
+                && effect.effect_num == Some(-1)
                 && effect.config_effect == Some(60005))
-                || effect.fight_step.as_ref().is_some_and(|child| has_free_move(child))
+                || effect
+                    .fight_step
+                    .as_ref()
+                    .is_some_and(|child| has_free_move(child))
         })
     }
-    assert!(first.round.unwrap().fight_step.iter().any(has_free_move),
-        "the next turn must refresh unlimited movement on the client");
+    assert!(
+        first.round.unwrap().fight_step.iter().any(has_free_move),
+        "the next turn must refresh unlimited movement on the client"
+    );
     assert_eq!(
         fight
             .entity_info(f.actor)
@@ -1067,26 +1234,46 @@ async fn pendulum_exposes_free_moves_and_does_not_grant_moxie_for_moving() {
             .unwrap_or_default(),
         "identical compositions still grant Moxie; only the normal move adds one more"
     );
-    let before_fight = fight.entity_info(f.actor).unwrap().ex_point.unwrap_or_default();
+    let before_fight = fight
+        .entity_info(f.actor)
+        .unwrap()
+        .ex_point
+        .unwrap_or_default();
     let hand = fight.card_info_push().card_group;
-    let (from, to) = (0..hand.len()).flat_map(|from| (0..hand.len()).map(move |to| (from, to)))
+    let (from, to) = (0..hand.len())
+        .flat_map(|from| (0..hand.len()).map(move |to| (from, to)))
         .find(|(from, to)| {
-            if from == to { return false; }
+            if from == to {
+                return false;
+            }
             let mut moved = hand.clone();
             let card = moved.remove(*from);
             moved.insert(*to, card);
-            moved.windows(2).all(|pair| pair[0].uid != pair[1].uid || pair[0].skill_id != pair[1].skill_id)
-        }).expect("a second-round move that cannot merge cards");
+            moved
+                .windows(2)
+                .all(|pair| pair[0].uid != pair[1].uid || pair[0].skill_id != pair[1].skill_id)
+        })
+        .expect("a second-round move that cannot merge cards");
     let next_move = BeginRoundRequest {
         opers: vec![BeginRoundOper {
-            oper_type: Some(1), param1: Some(from as i32 + 1), param2: Some(to as i32 + 1), ..Default::default()
+            oper_type: Some(1),
+            param1: Some(from as i32 + 1),
+            param2: Some(to as i32 + 1),
+            ..Default::default()
         }],
         ..Default::default()
     };
     let second = battle::dungeon::begin_round(&mut fight, next_move).unwrap();
     assert!(second.round.unwrap().fight_step.iter().any(has_free_move));
-    assert_eq!(fight.entity_info(f.actor).unwrap().ex_point.unwrap_or_default(), before_fight,
-        "later moves without a merge must not grant Moxie");
+    assert_eq!(
+        fight
+            .entity_info(f.actor)
+            .unwrap()
+            .ex_point
+            .unwrap_or_default(),
+        before_fight,
+        "later moves without a merge must not grant Moxie"
+    );
 }
 
 #[tokio::test]

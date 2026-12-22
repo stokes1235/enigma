@@ -5,6 +5,7 @@ use sqlx::{Sqlite, SqliteConnection, SqlitePool, Transaction};
 use super::battle_pass;
 
 pub mod act128;
+pub mod act229;
 mod activity;
 mod event;
 mod weekwalk;
@@ -19,8 +20,8 @@ pub use event::{
     sync_hero_invitation_claims_in_transaction,
 };
 pub use weekwalk::sync_weekwalk_tasks;
-pub use weekwalk_v2::sync_weekwalk_v2_tasks;
 pub(crate) use weekwalk::sync_weekwalk_tasks_in_transaction;
+pub use weekwalk_v2::sync_weekwalk_v2_tasks;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TaskType {
@@ -51,8 +52,11 @@ pub enum TaskType {
     Activity220,
     MiniParty,
     ObserverBox,
+    Activity229,
     Turnback,
     NecrologistStory,
+    SonnetInterchapter,
+    ConcertFlip,
 }
 
 impl TaskType {
@@ -85,8 +89,11 @@ impl TaskType {
             Self::Activity220 => 71,
             Self::MiniParty => 73,
             Self::ObserverBox => 74,
+            Self::Activity229 => 76,
             Self::Turnback => 18,
             Self::NecrologistStory => 65,
+            Self::SonnetInterchapter => 81,
+            Self::ConcertFlip => 83,
         }
     }
 
@@ -121,6 +128,9 @@ impl TaskType {
             71 => Some(Self::Activity220),
             73 => Some(Self::MiniParty),
             74 => Some(Self::ObserverBox),
+            76 => Some(Self::Activity229),
+            81 => Some(Self::SonnetInterchapter),
+            83 => Some(Self::ConcertFlip),
             _ => None,
         }
     }
@@ -154,7 +164,10 @@ impl TaskType {
             Self::Activity220,
             Self::MiniParty,
             Self::ObserverBox,
+            Self::Activity229,
             Self::NecrologistStory,
+            Self::SonnetInterchapter,
+            Self::ConcertFlip,
         ]
     }
 }
@@ -310,8 +323,16 @@ pub(super) async fn ensure_tasks_for_type_in_transaction(
             }
         }
         TaskType::WeekWalkV2 => {
-            for task in tables.task_weekwalk_ver2.iter().filter(|t| t.is_online != 0) {
-                ensure_task(pool, NewTask::new(user_id,task_type.id(),task.id,0,task.min_type_id)).await?;
+            for task in tables
+                .task_weekwalk_ver2
+                .iter()
+                .filter(|t| t.is_online != 0)
+            {
+                ensure_task(
+                    pool,
+                    NewTask::new(user_id, task_type.id(), task.id, 0, task.min_type_id),
+                )
+                .await?;
             }
         }
         TaskType::Activity106 => {
@@ -568,6 +589,41 @@ pub(super) async fn ensure_tasks_for_type_in_transaction(
                 tables.activity226_task.iter().map(|task| {
                     ConfigTask::looped(task.id, task.is_online, task.activity_id, task.loop_type)
                 }),
+            )
+            .await?;
+        }
+        TaskType::Activity229 => {
+            ensure_config_tasks(
+                pool,
+                user_id,
+                task_type.id(),
+                tables.activity229_task.iter().map(|task| {
+                    ConfigTask::online(task.id, task.is_online, task.activity_id)
+                }),
+            )
+            .await?;
+        }
+        TaskType::SonnetInterchapter => {
+            ensure_config_tasks(
+                pool,
+                user_id,
+                task_type.id(),
+                tables
+                    .sonnet_task
+                    .iter()
+                    .map(|t| ConfigTask::online(t.id, t.is_online, 0)),
+            )
+            .await?;
+        }
+        TaskType::ConcertFlip => {
+            ensure_config_tasks(
+                pool,
+                user_id,
+                task_type.id(),
+                tables
+                    .activity246_task
+                    .iter()
+                    .map(|t| ConfigTask::looped(t.id, t.is_online, t.activity_id, t.loop_type)),
             )
             .await?;
         }
@@ -855,6 +911,15 @@ pub async fn reset_daily_tasks(pool: &SqlitePool, user_id: i64) -> sqlx::Result<
         vec![
             (TaskType::Daily.id(), daily_ids),
             (TaskType::BattlePass.id(), bp_daily_ids),
+            (
+                TaskType::ConcertFlip.id(),
+                config::configs::get()
+                    .activity246_task
+                    .iter()
+                    .filter(|t| t.is_online != 0 && t.loop_type == TaskLoopType::Daily.id())
+                    .map(|t| t.id)
+                    .collect(),
+            ),
         ],
     )
     .await?;
@@ -1299,6 +1364,14 @@ fn login_task_targets(bp_id: Option<i32>) -> Vec<LoginTaskTarget> {
             .map(|task| LoginTaskTarget::new(TaskType::ActBp, task.id, task.max_progress)),
     );
 
+    targets.extend(
+        tables
+            .activity246_task
+            .iter()
+            .filter(|t| t.is_online != 0 && t.listener_type == "LoginDays")
+            .map(|t| LoginTaskTarget::new(TaskType::ConcertFlip, t.id, t.max_progress)),
+    );
+
     targets
 }
 
@@ -1548,8 +1621,11 @@ fn max_finish_count(type_id: i32, task_id: i32) -> i32 {
             .get(task_id)
             .map(|task| task.max_finish_count)
             .unwrap_or(1),
-        Some(TaskType::WeekWalkV2) => tables.task_weekwalk_ver2.get(task_id)
-            .map(|task|task.max_finish_count).unwrap_or(1),
+        Some(TaskType::WeekWalkV2) => tables
+            .task_weekwalk_ver2
+            .get(task_id)
+            .map(|task| task.max_finish_count)
+            .unwrap_or(1),
         Some(TaskType::Season) => tables
             .task_season
             .get(task_id)
@@ -1594,8 +1670,14 @@ fn max_finish_count(type_id: i32, task_id: i32) -> i32 {
         Some(TaskType::Activity220) => 1,
         Some(TaskType::MiniParty) => 1,
         Some(TaskType::ObserverBox) => 1,
+        Some(TaskType::Activity229) => tables
+            .activity229_task
+            .get(task_id)
+            .map(|task| task.max_finish_count)
+            .unwrap_or(1),
         Some(TaskType::Turnback) => 1,
         Some(TaskType::NecrologistStory) => 1,
+        Some(TaskType::SonnetInterchapter | TaskType::ConcertFlip) => 1,
         None => 1,
     }
 }

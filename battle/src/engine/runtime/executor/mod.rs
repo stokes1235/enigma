@@ -73,6 +73,8 @@ pub(crate) enum RuleOutcome {
     ExPoint(ExPointChanges),
     HitMoxieAward(crate::engine::skill::buff_act::ex_point_add_by_hit::Settlement),
     Eureka(EurekaChanges),
+    Qte(crate::engine::manager::qte::QteChange),
+    Clue(crate::engine::manager::clue::ClueChange),
     Gauge(GaugeChange),
     RawGaugeContribution,
     RawGaugeBatch(GaugeBatchChanges),
@@ -336,12 +338,16 @@ impl RuleOutcome {
                 )
                 .collect(),
             Self::Shield(changes) => vec![BattleChange::Shield(changes.clone())],
-            Self::HitMoxieAward(settlement) => settlement.marker.into_iter()
+            Self::HitMoxieAward(settlement) => settlement
+                .marker
+                .into_iter()
                 .map(BattleChange::BuffFeatureMarker)
                 .chain(std::iter::once(BattleChange::ExPoint(settlement.change)))
                 .collect(),
             Self::ExPoint(change) => vec![BattleChange::ExPoint(*change)],
             Self::Eureka(change) => vec![BattleChange::Eureka(change.clone())],
+            Self::Qte(change) => vec![BattleChange::Qte(change.clone())],
+            Self::Clue(change) => vec![BattleChange::Clue(change.clone())],
             Self::Gauge(change) => vec![BattleChange::Gauge(*change)],
             Self::RawGaugeContribution => Vec::new(),
             Self::RawGaugeBatch(changes) => vec![BattleChange::Gauge(changes.combined)],
@@ -721,8 +727,12 @@ pub(crate) fn execute_rule_op_with(
             }
             Ok(RuleOutcome::Buff(Box::new(changes)))
         }
-        RuleOp::Command(BattleCommand::GrantWithReducedResistance { grant, ignore_permille }) => {
-            let changes = managers.grant_with_reduced_resistance(grant, ignore_permille, determinism)?;
+        RuleOp::Command(BattleCommand::GrantWithReducedResistance {
+            grant,
+            ignore_permille,
+        }) => {
+            let changes =
+                managers.grant_with_reduced_resistance(grant, ignore_permille, determinism)?;
             for event in changes.events() {
                 events.push(event);
             }
@@ -750,9 +760,11 @@ pub(crate) fn execute_rule_op_with(
             managers.buff.credit_moxie_field(credit);
             Ok(RuleOutcome::StateChanged)
         }
-        RuleOp::Command(BattleCommand::MoxieFieldSample(sample)) => {
-            Ok(managers.buff.sample_moxie_field(sample).map(RuleOutcome::BuffActInfoMarker).unwrap_or(RuleOutcome::StateChanged))
-        }
+        RuleOp::Command(BattleCommand::MoxieFieldSample(sample)) => Ok(managers
+            .buff
+            .sample_moxie_field(sample)
+            .map(RuleOutcome::BuffActInfoMarker)
+            .unwrap_or(RuleOutcome::StateChanged)),
         RuleOp::Command(BattleCommand::RippleAccrual(command)) => {
             let changes = command.commit(managers)?;
             for change in &changes {
@@ -866,8 +878,11 @@ pub(crate) fn execute_rule_op_with(
             Ok(RuleOutcome::ExPoint(changes))
         }
         RuleOp::Command(BattleCommand::HitMoxieAward(award)) => {
-            let settlement = crate::engine::skill::buff_act::ex_point_add_by_hit::execute(managers, award)?;
-            for event in settlement.change.events() { events.push(event); }
+            let settlement =
+                crate::engine::skill::buff_act::ex_point_add_by_hit::execute(managers, award)?;
+            for event in settlement.change.events() {
+                events.push(event);
+            }
             Ok(RuleOutcome::HitMoxieAward(settlement))
         }
         RuleOp::Command(BattleCommand::LowestExPoint(command)) => {
@@ -892,12 +907,24 @@ pub(crate) fn execute_rule_op_with(
             }
             Ok(RuleOutcome::ExPoint(changes))
         }
+        RuleOp::Command(BattleCommand::Clue(command)) => Ok(managers
+            .clue
+            .apply(command)
+            .map(RuleOutcome::Clue)
+            .unwrap_or(RuleOutcome::StateChanged)),
+        RuleOp::Command(BattleCommand::Qte(command)) => Ok(managers
+            .qte
+            .apply(command)
+            .map(RuleOutcome::Qte)
+            .unwrap_or(RuleOutcome::StateChanged)),
         RuleOp::Command(BattleCommand::Eureka(command)) => {
             let changes = managers.execute_eureka(command)?;
             for event in changes.events() {
                 events.push(event);
             }
-            if let Some(resolved) = crate::engine::mechanic::stress::resolution(managers, &changes, determinism) {
+            if let Some(resolved) =
+                crate::engine::mechanic::stress::resolution(managers, &changes, determinism)
+            {
                 events.push(resolved);
             }
             Ok(RuleOutcome::Eureka(changes))
@@ -1277,11 +1304,13 @@ pub(crate) fn execute_rule_op_with(
             Ok(RuleOutcome::ExPoint(changes))
         }
         RuleOp::DebitUltimate { action, cost } => {
-            let changes = moxie_payment::pay(managers, events, action.source_uid, action.skill_id, cost)?;
+            let changes =
+                moxie_payment::pay(managers, events, action.source_uid, action.skill_id, cost)?;
             Ok(RuleOutcome::ExPoint(changes))
         }
         RuleOp::PaySkillAction { action, cost } => {
-            let changes = moxie_payment::pay(managers, events, action.source_uid, action.skill_id, cost)?;
+            let changes =
+                moxie_payment::pay(managers, events, action.source_uid, action.skill_id, cost)?;
             managers
                 .hp
                 .capture_action_start(action.source_uid, action.skill_id);
@@ -1298,8 +1327,12 @@ pub(crate) fn execute_rule_op_with(
             Ok(RuleOutcome::PaidSkillStarted(lifecycle))
         }
         RuleOp::BeginSkillAction { lifecycle, cost } => {
-            let crate::engine::skill::action::SkillLifecycle::PhaseCompleted(action) = &lifecycle else {return Err(RuleExecutionError::UnexpectedSkill);};
-            let changes = moxie_payment::pay(managers, events, action.source_uid, action.skill_id, cost)?;
+            let crate::engine::skill::action::SkillLifecycle::PhaseCompleted(action) = &lifecycle
+            else {
+                return Err(RuleExecutionError::UnexpectedSkill);
+            };
+            let changes =
+                moxie_payment::pay(managers, events, action.source_uid, action.skill_id, cost)?;
             match &lifecycle {
                 crate::engine::skill::action::SkillLifecycle::PhaseCompleted(action) => {
                     managers
@@ -1393,7 +1426,9 @@ pub(crate) fn execute_rule_op_with(
             unreachable!("conditional target expansion is owned by the skill drain")
         }
         RuleOp::FreezeActiveSkillRates => unreachable!("rate freezing is owned by the skill drain"),
-        RuleOp::ProtectionRoundEnd(_) => unreachable!("protection casts are scheduled by the drain"),
+        RuleOp::ProtectionRoundEnd(_) => {
+            unreachable!("protection casts are scheduled by the drain")
+        }
     }
 }
 

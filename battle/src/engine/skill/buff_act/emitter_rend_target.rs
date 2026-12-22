@@ -63,7 +63,7 @@ impl EmitterRendPlan {
                 BuffRemove {
                     origin,
                     target_uid: self.feature.owner_uid,
-                    selector: BuffRemoveSelector::ExactId(self.before_damage_buff_id),
+                    selector: BuffRemoveSelector::IdOrType(self.before_damage_buff_id),
                 },
             ))))
             .into_iter()
@@ -81,7 +81,7 @@ impl EmitterRendPlan {
                 BuffCommand::Remove(BuffRemove {
                     origin,
                     target_uid: *target_uid,
-                    selector: BuffRemoveSelector::ExactId(self.target_buff_id),
+                    selector: BuffRemoveSelector::IdOrType(self.target_buff_id),
                 })
             })
             .collect();
@@ -145,7 +145,9 @@ pub fn resolve(
         .iter()
         .filter(|target| managers.hp.current(target.uid) > 0)
         .filter_map(|target| {
-            let layers = managers.buff.buff_id_amount(target.uid, target_buff_id);
+            // Portrait upgrades retain the configured mark/carrier type while
+            // using a different buff ID. Count and remove the same family.
+            let layers = managers.buff.buff_id_or_type_amount(target.uid, target_buff_id);
             (layers > 0).then_some((target.uid, layers))
         })
         .collect::<Vec<_>>();
@@ -264,7 +266,7 @@ mod tests {
             [RuleOp::Command(BattleCommand::Buff(BuffCommand::Remove(
                 BuffRemove {
                     target_uid: 99_998,
-                    selector: BuffRemoveSelector::ExactId(31_130_134),
+                    selector: BuffRemoveSelector::IdOrType(31_130_134),
                     ..
                 }
             )))]
@@ -281,12 +283,12 @@ mod tests {
             ] if matches!(removals.as_slice(), [
                 BuffCommand::Remove(BuffRemove {
                     target_uid: -1,
-                    selector: BuffRemoveSelector::ExactId(31_130_122),
+                    selector: BuffRemoveSelector::IdOrType(31_130_122),
                     ..
                 }),
                 BuffCommand::Remove(BuffRemove {
                     target_uid: -2,
-                    selector: BuffRemoveSelector::ExactId(31_130_122),
+                    selector: BuffRemoveSelector::IdOrType(31_130_122),
                     ..
                 })
             ])

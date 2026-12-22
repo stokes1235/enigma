@@ -1,79 +1,221 @@
 use super::*;
 
 #[tokio::test]
-async fn weekwalk_current_season_completes_eight_encounters_and_rewards_once() {
-    let db=test_db().await;
-    let schedule=common::config().weekwalk_v2.schedule.last().unwrap();
-    let seed=ensure_at(&db,1,schedule.start_time).await.unwrap();
-    for (index,layer) in seed.layers.iter().enumerate() {
-        for (side,battle) in layer.battles.iter().enumerate() {
-            let context=BattleContext{time_id:22,layer_id:layer.layer_id,element_id:battle.element_id,
-                battle_id:battle.battle_id,hero_ids:vec![3003+side as i32],choose_skill_ids:vec![]};
-            let mut tasks=battle::dungeon::configured_fight_tasks(
-                battle::catalog::BattleCatalog::new(config::get()),
-                &config::get().weekwalk_ver2_cup.iter().filter(|c|c.layer_id==layer.layer_id && c.fight_type==side as i32+1)
-                    .flat_map(|c|c.cup_task.split('|')).map(|s|s.split_once('#').unwrap().1.parse().unwrap()).collect::<Vec<_>>()
-            ).unwrap();
-            for task in &mut tasks.tasks {task.status=Some(3);}
-            let cups=earned_cups(&context,Some(&tasks));
-            assert_eq!(cups.len(),3);
-            let fight=database::db::game::battle::create_fight_instance(&db,
-                database::db::game::battle::NewFightInstance{user_id:1,episode_id:EPISODE_ID,battle_id:battle.battle_id,
-                    multiplication:1,entry_cost:"{}",checkpoint:"{}",created_at:0}).await.unwrap();
-            let stats=sonettobuf::WeekwalkVer2SettleHeroInfo{hero_id:Some(context.hero_ids[0]),all_harm:Some(1200),single_high_harm:Some(700),..Default::default()};
-            complete_battle(&db,1,&context,fight,true,&cups,&[stats]).await.unwrap();
-            assert!(complete_battle(&db,1,&context,fight,true,&cups,&[stats]).await.is_err());
-            let info=weekwalk_v2::get_weekwalk_v2_info(&db,1).await.unwrap();
-            let row=&info.layer_infos[index];
-            assert_eq!(row.element_infos[side].finish,Some(true));
-            assert_eq!(row.all_pass,Some(side==1));
-            if side==0 {assert_eq!(row.element_infos[1].visible,Some(true));}
-            if side==1 && index+1<4 {assert_eq!(info.layer_infos[index+1].unlock,Some(true));}
+async fn weekwalk_40_next_period_rolls_at_boundary_with_all_eight_new_encounters() {
+    let db = test_db().await;
+    let current = common::config()
+        .weekwalk_v2
+        .schedule
+        .iter()
+        .find(|s| s.time_id == 22)
+        .unwrap();
+    let next = common::config()
+        .weekwalk_v2
+        .schedule
+        .iter()
+        .find(|s| s.time_id == 23)
+        .unwrap();
+    assert_eq!(current.end_time + 1, next.start_time);
+    assert_eq!(
+        info_at(&db, 1, current.end_time)
+            .await
+            .unwrap()
+            .info
+            .unwrap()
+            .time_id,
+        Some(22)
+    );
+    let first = info_at(&db, 1, next.start_time)
+        .await
+        .unwrap()
+        .info
+        .unwrap();
+    assert_eq!(first.time_id, Some(23));
+    assert_eq!(
+        first
+            .layer_infos
+            .iter()
+            .map(|l| l.id.unwrap())
+            .collect::<Vec<_>>(),
+        [1077, 1078, 1079, 1080]
+    );
+    assert_eq!(
+        first
+            .layer_infos
+            .iter()
+            .flat_map(|l| &l.battle_infos)
+            .map(|b| b.battle_id.unwrap())
+            .collect::<Vec<_>>(),
+        [
+            120402100, 120402200, 120402300, 120402400, 120402500, 120402600, 120402700, 120402800
+        ]
+    );
+    assert_eq!(
+        info_at(&db, 1, next.start_time)
+            .await
+            .unwrap()
+            .info
+            .unwrap(),
+        first
+    );
+    let archives: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM user_weekwalk_v2_season_archives WHERE user_id=1 AND time_id=22",
+    )
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    assert_eq!(archives, 1);
+    let seed = season_seed(next).unwrap();
+    assert_eq!(seed.layers.iter().filter(|l| l.unlock).count(), 1);
+    for layer in seed.layers {
+        for battle in layer.battles {
+            assert!(config::get().battle.get(battle.battle_id).is_some());
         }
     }
-    database::db::game::tasks::sync_weekwalk_v2_tasks(&db,1).await.unwrap();
-    let manager=crate::task::TaskManager::new(1);
-    // TaskManager has mutable cache state; reward claims below exercise persisted finish_count.
-    let mut manager=manager;
-    let list=manager.get_info(&db,vec![54]).await.unwrap();
-    assert_eq!(list.task_info.len(),24);
-    assert!(list.task_info.iter().all(|t|t.has_finished));
-    manager.finish(&db,2610000).await.unwrap();
-    assert!(manager.finish(&db,2610000).await.is_err());
-    let before=weekwalk_v2::get_weekwalk_v2_info(&db,1).await.unwrap();
-    let reset=reset_layer(&db,1,1073,120393200).await.unwrap();
-    assert_eq!(reset.battle_infos[0].status,Some(1));
-    assert_eq!(reset.battle_infos[1].status,Some(0));
-    assert_eq!(reset.battle_infos[1].cup_infos,before.layer_infos[0].battle_infos[1].cup_infos);
-    assert!(reset.battle_infos[1].hero_ids.is_empty());
-    let summary=settle_info(&db,1).await.unwrap();
-    assert_eq!(summary.harm_hero.unwrap().all_harm,Some(4800));
-    assert_eq!(summary.harm_hero.unwrap().single_high_harm,Some(700));
-    assert_eq!(summary.harm_hero.unwrap().battle_num,Some(4));
 }
 
+#[tokio::test]
+async fn weekwalk_current_season_completes_eight_encounters_and_rewards_once() {
+    let db = test_db().await;
+    let schedule = common::config()
+        .weekwalk_v2
+        .schedule
+        .iter()
+        .find(|s| s.time_id == 22)
+        .unwrap();
+    let seed = ensure_at(&db, 1, schedule.start_time).await.unwrap();
+    for (index, layer) in seed.layers.iter().enumerate() {
+        for (side, battle) in layer.battles.iter().enumerate() {
+            let context = BattleContext {
+                time_id: 22,
+                layer_id: layer.layer_id,
+                element_id: battle.element_id,
+                battle_id: battle.battle_id,
+                hero_ids: vec![3003 + side as i32],
+                choose_skill_ids: vec![],
+            };
+            let mut tasks = battle::dungeon::configured_fight_tasks(
+                battle::catalog::BattleCatalog::new(config::get()),
+                &config::get()
+                    .weekwalk_ver2_cup
+                    .iter()
+                    .filter(|c| c.layer_id == layer.layer_id && c.fight_type == side as i32 + 1)
+                    .flat_map(|c| c.cup_task.split('|'))
+                    .map(|s| s.split_once('#').unwrap().1.parse().unwrap())
+                    .collect::<Vec<_>>(),
+            )
+            .unwrap();
+            for task in &mut tasks.tasks {
+                task.status = Some(3);
+            }
+            let cups = earned_cups(&context, Some(&tasks));
+            assert_eq!(cups.len(), 3);
+            let fight = database::db::game::battle::create_fight_instance(
+                &db,
+                database::db::game::battle::NewFightInstance {
+                    user_id: 1,
+                    episode_id: EPISODE_ID,
+                    battle_id: battle.battle_id,
+                    multiplication: 1,
+                    entry_cost: "{}",
+                    checkpoint: "{}",
+                    created_at: 0,
+                },
+            )
+            .await
+            .unwrap();
+            let stats = sonettobuf::WeekwalkVer2SettleHeroInfo {
+                hero_id: Some(context.hero_ids[0]),
+                all_harm: Some(1200),
+                single_high_harm: Some(700),
+                ..Default::default()
+            };
+            complete_battle(&db, 1, &context, fight, true, &cups, &[stats])
+                .await
+                .unwrap();
+            assert!(
+                complete_battle(&db, 1, &context, fight, true, &cups, &[stats])
+                    .await
+                    .is_err()
+            );
+            let info = weekwalk_v2::get_weekwalk_v2_info(&db, 1).await.unwrap();
+            let row = &info.layer_infos[index];
+            assert_eq!(row.element_infos[side].finish, Some(true));
+            assert_eq!(row.all_pass, Some(side == 1));
+            if side == 0 {
+                assert_eq!(row.element_infos[1].visible, Some(true));
+            }
+            if side == 1 && index + 1 < 4 {
+                assert_eq!(info.layer_infos[index + 1].unlock, Some(true));
+            }
+        }
+    }
+    database::db::game::tasks::sync_weekwalk_v2_tasks(&db, 1)
+        .await
+        .unwrap();
+    let manager = crate::task::TaskManager::new(1);
+    // TaskManager has mutable cache state; reward claims below exercise persisted finish_count.
+    let mut manager = manager;
+    let list = manager.get_info(&db, vec![54]).await.unwrap();
+    assert_eq!(list.task_info.len(), 24);
+    assert!(list.task_info.iter().all(|t| t.has_finished));
+    manager.finish(&db, 2610000).await.unwrap();
+    assert!(manager.finish(&db, 2610000).await.is_err());
+    let before = weekwalk_v2::get_weekwalk_v2_info(&db, 1).await.unwrap();
+    let reset = reset_layer(&db, 1, 1073, 120393200).await.unwrap();
+    assert_eq!(reset.battle_infos[0].status, Some(1));
+    assert_eq!(reset.battle_infos[1].status, Some(0));
+    assert_eq!(
+        reset.battle_infos[1].cup_infos,
+        before.layer_infos[0].battle_infos[1].cup_infos
+    );
+    assert!(reset.battle_infos[1].hero_ids.is_empty());
+    let summary = settle_info(&db, 1).await.unwrap();
+    assert_eq!(summary.harm_hero.unwrap().all_harm, Some(4800));
+    assert_eq!(summary.harm_hero.unwrap().single_high_harm, Some(700));
+    assert_eq!(summary.harm_hero.unwrap().battle_num, Some(4));
+}
 
 #[tokio::test]
 async fn current_39_period_rolls_old_save_to_configured_layers() {
     let db = test_db().await;
     let schedules = &common::config().weekwalk_v2.schedule;
-    info_at(&db,1,schedules[0].start_time).await.unwrap();
-    let now=1_797_004_800_000; // 2026-12-12 00:00 UTC, inside the configured current period.
-    let info=info_at(&db,1,now).await.unwrap().info.unwrap();
-    assert_eq!(info.time_id,Some(22));
+    info_at(&db, 1, schedules[0].start_time).await.unwrap();
+    let now = 1_797_004_800_000; // 2026-12-12 00:00 UTC, inside the configured current period.
+    let info = info_at(&db, 1, now).await.unwrap().info.unwrap();
+    assert_eq!(info.time_id, Some(22));
     assert!((info.start_time.unwrap()..=info.end_time.unwrap()).contains(&now));
-    assert_eq!(info.layer_infos.iter().map(|l|l.id.unwrap()).collect::<Vec<_>>(),[1073,1074,1075,1076]);
-    assert_eq!(info.layer_infos[0].unlock,Some(true));
-    assert_eq!(info.layer_infos[0].battle_infos[0].battle_id,Some(120393100));
-    assert_eq!(info.layer_infos[3].battle_infos[1].battle_id,Some(120393800));
-    assert!(info.layer_infos.iter().all(|l|l.finished==Some(false)));
-    assert_eq!(info_at(&db,1,now).await.unwrap().info.unwrap(),info);
-    let archived: i64=sqlx::query_scalar("SELECT COUNT(*) FROM user_weekwalk_v2_season_archives WHERE user_id=1 AND time_id=21")
-        .fetch_one(&db).await.unwrap();
-    assert_eq!(archived,1);
-    let shallow_rows:i64=sqlx::query_scalar("SELECT COUNT(*) FROM user_weekwalk_info WHERE user_id=1")
-        .fetch_one(&db).await.unwrap();
-    assert_eq!(shallow_rows,0);
+    assert_eq!(
+        info.layer_infos
+            .iter()
+            .map(|l| l.id.unwrap())
+            .collect::<Vec<_>>(),
+        [1073, 1074, 1075, 1076]
+    );
+    assert_eq!(info.layer_infos[0].unlock, Some(true));
+    assert_eq!(
+        info.layer_infos[0].battle_infos[0].battle_id,
+        Some(120393100)
+    );
+    assert_eq!(
+        info.layer_infos[3].battle_infos[1].battle_id,
+        Some(120393800)
+    );
+    assert!(info.layer_infos.iter().all(|l| l.finished == Some(false)));
+    assert_eq!(info_at(&db, 1, now).await.unwrap().info.unwrap(), info);
+    let archived: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM user_weekwalk_v2_season_archives WHERE user_id=1 AND time_id=21",
+    )
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    assert_eq!(archived, 1);
+    let shallow_rows: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM user_weekwalk_info WHERE user_id=1")
+            .fetch_one(&db)
+            .await
+            .unwrap();
+    assert_eq!(shallow_rows, 0);
 }
 
 async fn test_db() -> SqlitePool {
@@ -146,8 +288,13 @@ async fn login_after_season_end_reads_progress_and_rejects_stale_actions() {
 async fn first_login_outside_season_returns_closed_window_without_creating_progress() {
     let db = test_db().await;
     let schedules = &common::config().weekwalk_v2.schedule;
-    for (season, now) in [(&schedules[0], schedules[0].start_time - 1),
-        (schedules.last().unwrap(), schedules.last().unwrap().end_time + 1)] {
+    for (season, now) in [
+        (&schedules[0], schedules[0].start_time - 1),
+        (
+            schedules.last().unwrap(),
+            schedules.last().unwrap().end_time + 1,
+        ),
+    ] {
         let info = info_at(&db, 1, now).await.unwrap().info.unwrap();
         assert_eq!(info.time_id, Some(season.time_id));
         assert!(!(info.start_time.unwrap()..=info.end_time.unwrap()).contains(&now));
@@ -241,7 +388,7 @@ async fn info_seeds_captured_season_and_preserves_progress() {
             .iter()
             .map(|layer| layer.layer_id)
             .collect::<Vec<_>>(),
-        [Some(1061), Some(1062), Some(1063), Some(1064)]
+        [Some(1077), Some(1078), Some(1079), Some(1080)]
     );
 
     sqlx::query(

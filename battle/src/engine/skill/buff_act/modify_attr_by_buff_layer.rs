@@ -9,8 +9,8 @@ pub fn supports(args: &[i32]) -> bool {
         [tracked_buff_id, 1, raw_attr, per_layer, max_layers]
             if *tracked_buff_id > 0
                 && AttrId::from_raw(*raw_attr).is_some()
-                && *per_layer > 0
-                && *max_layers > 0
+                && *per_layer != 0
+                && (*max_layers > 0 || *max_layers == -1)
     )
 }
 
@@ -28,9 +28,22 @@ pub(crate) fn grant_params(
     };
     let value = buffs
         .buff_id_or_type_amount(source_uid, *tracked_buff_id)
-        .clamp(0, *max_layers)
+        .clamp(
+            0,
+            if *max_layers == -1 {
+                i32::MAX
+            } else {
+                *max_layers
+            },
+        )
         .saturating_mul(*per_layer);
-    Some(format!("{act_id}#{}.{}", value / 10, value % 10))
+    let absolute = i64::from(value).abs();
+    Some(format!(
+        "{act_id}#{}{}.{}",
+        if value < 0 { "-" } else { "" },
+        absolute / 10,
+        absolute % 10
+    ))
 }
 
 pub fn attribute_delta(feature: &ActiveBuffFeature, attr_id: AttrId, buffs: &BuffManager) -> i32 {
@@ -55,8 +68,12 @@ fn read_value(params: &str, act_id: i32) -> Option<i32> {
     let [digit @ b'0'..=b'9'] = tenth.as_bytes() else {
         return None;
     };
-    let whole = whole.parse::<i32>().ok().filter(|n| *n >= 0)?;
-    whole.checked_mul(10)?.checked_add(i32::from(*digit - b'0'))
+    let negative = whole.starts_with('-');
+    let whole = whole.trim_start_matches('-').parse::<i32>().ok()?;
+    let value = whole
+        .checked_mul(10)?
+        .checked_add(i32::from(*digit - b'0'))?;
+    Some(if negative { -value } else { value })
 }
 
 #[cfg(test)]

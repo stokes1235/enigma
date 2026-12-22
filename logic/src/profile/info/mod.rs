@@ -82,6 +82,7 @@ impl ProfileManager {
         Ok(HeroInfoListReply {
             heros: hero_infos,
             touch_count_left: touch_count,
+            hide_hero_uids: Vec::new(),
             all_hero_skin: all_skins,
             birthday_infos: birthday_infos
                 .into_iter()

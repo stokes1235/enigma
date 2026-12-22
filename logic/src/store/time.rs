@@ -13,6 +13,9 @@ pub(crate) fn is_time_active(online_time: &str, offline_time: &str, now: i64) ->
 
 pub(crate) fn parse_time_millis(value: &str) -> i64 {
     NaiveDateTime::parse_from_str(value.trim(), "%Y-%m-%d %H:%M:%S")
-        .map(|time| Utc.from_utc_datetime(&time).timestamp_millis())
+        .map(|time| {
+            Utc.from_utc_datetime(&time).timestamp_millis()
+                - common::time::ServerTime::server_utc_offset_ms()
+        })
         .unwrap_or(0)
 }

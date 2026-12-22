@@ -14,6 +14,9 @@ pub(super) async fn use_items(
     ),
     AppError,
 > {
+    if entries.is_empty() || entries.iter().any(|entry| entry.quantity.unwrap_or(1) <= 0) {
+        return Err(AppError::InvalidRequest);
+    }
     if let Some(target_uid) = target_id.filter(|target_id| *target_id != 0) {
         if entries.len() != 1 {
             return Err(AppError::InvalidRequest);
@@ -25,6 +28,25 @@ pub(super) async fn use_items(
             .item
             .get(item_id as i32)
             .ok_or(AppError::InvalidRequest)?;
+        if ItemSubType::is_destiny(item.sub_type) {
+            if quantity != 1 {
+                return Err(AppError::InvalidRequest);
+            }
+            let target = i32::try_from(target_uid).map_err(|_| AppError::InvalidRequest)?;
+            let hero_id = use_destiny_level_item(db, player_id, item, target).await?;
+            return Ok((
+                UseItemReply {
+                    entry: entries,
+                    target_id,
+                },
+                reward::AppliedRewards {
+                    hero_ids: vec![hero_id],
+                    ..Default::default()
+                },
+                vec![item_id],
+                Vec::new(),
+            ));
+        }
         if item.sub_type == ItemSubType::EquipmentLevelUp as i32 {
             if quantity != 1 {
                 return Err(AppError::InvalidRequest);
@@ -53,7 +75,7 @@ pub(super) async fn use_items(
 
     for entry in &entries {
         let item_id = entry.material_id.ok_or(AppError::InvalidRequest)?;
-        let quantity = entry.quantity.unwrap_or(1).max(1);
+        let quantity = entry.quantity.unwrap_or(1);
         let item_rewards = item_rewards(item_id as i32, quantity, target_id)?;
         material_changes.extend(item_rewards.material_changes());
         costs.items.push((item_id, quantity));
@@ -170,46 +192,39 @@ pub(super) fn item_rewards(
         .get(item_id)
         .ok_or(AppError::InvalidRequest)?;
 
+    if quantity <= 0 || ItemSubType::is_destiny(item.sub_type) {
+        return Err(AppError::InvalidRequest);
+    }
     let mut rewards =
         if item.sub_type == ItemSubType::EquipmentLevelUp as i32 && target_id == Some(0) {
             reward::parse(&item.effect)
-        } else if let Some(target_id) = target_id {
-            target_item_rewards(&item.effect, target_id as i32).unwrap_or_else(|| {
-                let mut selected = reward::RewardSet::default();
-                selected.items.push((target_id as u32, 1));
-                selected
-            })
+        } else if item.sub_type == ItemSubType::SkinSelect as i32 {
+            let skin = target_id
+                .and_then(|id| i32::try_from(id).ok())
+                .ok_or(AppError::InvalidRequest)?;
+            let allowed = item
+                .effect
+                .split('|')
+                .next()
+                .unwrap_or_default()
+                .split('#')
+                .any(|id| id.parse::<i32>().ok() == Some(skin));
+            if !allowed || config::configs::get().skin.get(skin).is_none() {
+                return Err(AppError::InvalidRequest);
+            }
+            reward::RewardSet {
+                skins: vec![(skin, 1)],
+                ..Default::default()
+            }
+        } else if let Some(target_id) =
+            target_id.filter(|id| *id > 0 || matches!(item.sub_type, 48 | 49 | 52 | 53 | 75))
+        {
+            let target = i32::try_from(target_id).map_err(|_| AppError::InvalidRequest)?;
+            target_item_rewards(&item.effect, target).ok_or(AppError::InvalidRequest)?
         } else {
             reward::parse(&item.effect)
         };
-
-    for (_, amount) in rewards.items.iter_mut() {
-        *amount *= quantity;
-    }
-    for (_, amount) in rewards.currencies.iter_mut() {
-        *amount *= quantity;
-    }
-    for (_, amount) in rewards.block_packages.iter_mut() {
-        *amount *= quantity;
-    }
-    for (_, amount) in rewards.heroes.iter_mut() {
-        *amount *= quantity;
-    }
-    for (_, amount) in rewards.equips.iter_mut() {
-        *amount *= quantity;
-    }
-    for (_, amount) in rewards.power_items.iter_mut() {
-        *amount *= quantity;
-    }
-    for (_, amount) in rewards.room_buildings.iter_mut() {
-        *amount *= quantity;
-    }
-    for (_, amount) in rewards.special_blocks.iter_mut() {
-        *amount *= quantity;
-    }
-    for (_, amount) in rewards.insight_items.iter_mut() {
-        *amount *= quantity;
-    }
+    rewards.checked_scale(quantity)?;
 
     if rewards.is_empty() {
         Err(AppError::InvalidRequest)

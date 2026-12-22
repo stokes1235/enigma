@@ -34,6 +34,7 @@ pub mod rouge;
 pub mod rouge2;
 pub mod sign_in;
 pub mod social;
+pub mod sonnet;
 pub mod stat;
 pub mod store;
 pub mod story;
@@ -45,6 +46,7 @@ pub mod time;
 pub mod turnback;
 pub mod types;
 pub mod udimo;
+pub mod version4;
 pub mod weekwalk;
 
 pub use error::LogicError;

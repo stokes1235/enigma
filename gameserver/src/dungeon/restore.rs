@@ -20,8 +20,15 @@ pub async fn restore_active_fight(
         return Ok(ActiveFightRestore::Missing);
     };
 
-    if configs::get().episode.get(record.episode_id).is_some_and(|episode| episode.chapter_id == 2901) && database::db::game::rouge::get_run(pool,player_id,1).await?.is_none() {
-        battle::finish_fight_instance(pool,player_id,record.id).await?;
+    if configs::get()
+        .episode
+        .get(record.episode_id)
+        .is_some_and(|episode| episode.chapter_id == 2901)
+        && database::db::game::rouge::get_run(pool, player_id, 1)
+            .await?
+            .is_none()
+    {
+        battle::finish_fight_instance(pool, player_id, record.id).await?;
         return Ok(ActiveFightRestore::Missing);
     }
     let fight_id = record.id;

@@ -376,6 +376,106 @@ fn nautika_enhanced_followup_uses_115_percent_of_the_hp_based_hit() {
 }
 
 #[test]
+fn faith_uploaded_rotation_preserves_shield_between_enemy_attacks() {
+    init_config();
+    let fixture: serde_json::Value = serde_json::from_str(include_str!(
+        "../../tests/fixtures/faith_capture_628.json"
+    )).unwrap();
+    let mut fight: Fight = serde_json::from_value(fixture["fight"].clone()).unwrap();
+    // Tuning readiness is not included in the uploaded team snapshots.
+    let team = fight.attacker.as_mut().unwrap();
+    team.power = Some(99);
+    team.skill_infos = crate::engine::fight::team::Team::get_player_skills(team.cloth_id);
+    let mut runtime = crate::engine::runtime::BattleRuntime::new(
+        crate::catalog::BattleCatalog::new(crate::test_support::game_data()), fight,
+    ).unwrap();
+    runtime.start_round_with_determinism(RoundDeterminism::with_seed(
+        fixture["seed"].as_u64().unwrap()
+    )).unwrap();
+    let mut reports = Vec::new();
+    for command in fixture["commands"].as_array().unwrap() {
+        if command["event"] == "clothSkill" {
+            runtime.use_cloth_skill(serde_json::from_value(command["request"].clone()).unwrap())
+                .unwrap();
+            continue;
+        }
+        let round = command["round"].as_i64().unwrap();
+        runtime.managers.card.resync_hand(serde_json::from_value(
+            command["handBefore"]["cards"].clone()
+        ).unwrap());
+        let reply = runtime.advance_round(serde_json::from_value(command["request"].clone()).unwrap())
+            .unwrap();
+        if round == 9 {
+            fn collect<'a>(steps: &'a [sonettobuf::FightStep], hits: &mut Vec<&'a sonettobuf::FightHurtInfo>) {
+                for step in steps {
+                    for effect in &step.act_effect {
+                        if effect.target_id == Some(20000085)
+                            && let Some(hurt) = effect.hurt_info.as_ref()
+                            && hurt.from_uid == Some(-2) {
+                            hits.push(hurt);
+                        }
+                        if let Some(child) = effect.fight_step.as_ref() {
+                            collect(std::slice::from_ref(child), hits);
+                        }
+                    }
+                }
+            }
+            let mut hits = Vec::new();
+            collect(&reply.fight_step, &mut hits);
+            assert_eq!(hits.len(), 2, "one normal hit and one Chaos hit");
+            let absorbed: i32 = hits.iter().map(|hit| {
+                let map: serde_json::Value = serde_json::from_str(hit.absorb_hurt_param.as_deref().unwrap()).unwrap();
+                map["reduceShieldBuffMap"].as_str().unwrap().split_once('#').unwrap().1
+                    .parse::<i32>().unwrap()
+            }).sum();
+            assert_eq!(absorbed, 20_052, "both attacks consume exactly the pre-existing shield");
+            assert_eq!(hits[0].reduce_hp, Some(0));
+            assert_eq!(hits[1].reduce_hp, Some(-13_410));
+            assert!(hits[1].damage.unwrap() > 13_410,
+                "the post-shield damage is independently lethal; HP loss is clipped to remaining HP");
+        }
+        reports.push(serde_json::json!({"round": round, "reply": reply,
+            "state": runtime.reconnect_state().0}));
+        if let Some(path) = std::env::var_os("ENIGMA_FAITH_CAPTURE_REPORT") {
+            std::fs::write(path, serde_json::to_vec_pretty(&reports).unwrap()).unwrap();
+        }
+        eprintln!("Faith captured round {round}: Heron hp={}, shield={}",
+            runtime.managers.hp.current(20000085), runtime.managers.hp.shield(20000085));
+    }
+}
+
+#[test]
+fn faith_captured_shield_survives_successive_boss_attacks() {
+    init_config();
+    let fixture: serde_json::Value = serde_json::from_str(include_str!(
+        "../../tests/fixtures/faith_capture_628.json"
+    )).unwrap();
+    let fight: Fight = serde_json::from_value(fixture["round9Snapshot"].clone()).unwrap();
+    let pool = TargetPool::from_fight(&fight);
+    let mut managers = BattleManagers::seeded(&fight);
+    let mut catalog = SkillEffectCatalog::from_fight(config::get(), &fight);
+    catalog.extend_roots(config::get(), [118353030], []);
+    let mut rng = RoundDeterminism::with_seed(42);
+    for skill_id in [118353010, 118353030] {
+        let mut cast: SkillInvocation = SkillRequest { source_uid: -2, skill_id }.into();
+        cast.mode = SkillExecutionMode::Active;
+        cast.target = SkillTarget::Explicit(20000087);
+        let before = managers.hp.shield(20000085) + managers.hp.current(20000085);
+        let result = drain::run_action(&mut managers, &pool, &catalog, &mut rng,
+            TargetContext { current_round: 9, ..Default::default() }, [], cast).unwrap();
+        let hits = result.events.iter().filter_map(|e| match e {
+            BattleEvent::Hit(hit) if hit.target_uid == 20000085 => Some(hit), _ => None,
+        }).collect::<Vec<_>>();
+        eprintln!("Faith skill {skill_id}, Heron hp={}, shield={}, hits={hits:?}",
+            managers.hp.current(20000085), managers.hp.shield(20000085));
+        let applied: i32 = hits.iter().map(|hit| hit.amount + hit.shield_absorbed).sum();
+        assert_eq!(before - managers.hp.shield(20000085) - managers.hp.current(20000085), applied);
+    }
+    assert!(managers.hp.current(20000085) > 0,
+        "the captured shield must cover the first hit and part of Chaos and Turmoil");
+}
+
+#[test]
 fn faith_boss_hits_charge_only_the_unshielded_hp_to_the_client() {
     init_config();
     for (skill, echoes, enhanced, raw_damage, shield) in [
@@ -810,13 +910,17 @@ fn neuralgia_uses_all_three_impromptu_hits_even_when_one_target_has_one_hp() {
         .iter()
         .find(|row| row.hero_uid == Some(uid))
         .expect("the result must contain Impromptu as its own damage source");
-    assert_eq!(emitter.harm, Some(i64::from(applied)));
+    assert_eq!(emitter.harm, Some(i64::from(total)));
+    assert_eq!(
+        runtime.managers.hp.total_damage_dealt(uid),
+        i64::from(applied)
+    );
     assert_eq!(stats.len(), 2);
     assert_eq!(
         stats.iter().filter_map(|row| row.harm).sum::<i64>(),
         [-1, -2, -3]
             .into_iter()
-            .map(|target| runtime.managers.hp.total_damage_taken(target))
+            .map(|target| runtime.managers.hp.resolved_damage_taken(target))
             .sum::<i64>()
     );
 }
@@ -942,6 +1046,7 @@ fn broken_timer(runtime: &crate::engine::runtime::BattleRuntime) -> Option<i32> 
 fn joint_reconstruction_skips_same_round_breaks_and_uses_the_real_round_threshold() {
     for (model_id, skill_id) in [
         (120395101, 103360263),
+        (118353111, 118353140),
         (120395201, 118353140),
         (120395301, 103360263),
     ] {
@@ -1022,4 +1127,61 @@ fn faith_extra_player_round_does_not_end_the_current_resilience_break() {
     runtime.advance_round(Default::default()).unwrap();
     assert!(!runtime.managers.toughness.is_broken(-1));
     assert_eq!(runtime.managers.buff.buff_id_amount(-1, 109320111), 1);
+}
+
+#[test]
+fn mane_reconstruction_does_not_gain_layers_during_an_extra_player_round() {
+    let mut runtime = joint_boss_runtime(109400001, 109320109);
+    runtime.advance_round(Default::default()).unwrap();
+    assert_eq!(runtime.current_round(), 2);
+    assert_eq!(runtime.managers.buff.buff_id_amount(-1, 109320111), 1);
+
+    runtime.round_state.grant_extra_round(SkillRequest {
+        source_uid: 10,
+        skill_id: 30030111,
+    });
+    runtime.advance_round(Default::default()).unwrap();
+    assert_eq!(runtime.current_round(), 2);
+    for uid in [-1, -2, -3] {
+        assert_eq!(
+            runtime.managers.buff.buff_id_amount(uid, 109320111),
+            1,
+            "an extra player round must not start another enemy turn, uid {uid}"
+        );
+    }
+
+    runtime.advance_round(Default::default()).unwrap();
+    assert_eq!(runtime.current_round(), 3);
+    assert_eq!(runtime.managers.buff.buff_id_amount(-1, 109320111), 2);
+
+    runtime.managers.buff.add(
+        &runtime.managers.hp,
+        -1,
+        crate::engine::fight::rules::ATTACKER_SIDE_UID,
+        109320002,
+        1,
+    ).unwrap();
+    runtime.advance_round(Default::default()).unwrap();
+    assert_eq!(runtime.current_round(), 4);
+    assert_eq!(runtime.managers.buff.buff_id_amount(-1, 109320111), 2,
+        "a Witness Round must not add Reconstruction");
+    runtime.advance_round(Default::default()).unwrap();
+    assert_eq!(runtime.managers.buff.buff_id_amount(-1, 109320111), 3);
+
+    while runtime.current_round() < 11 {
+        runtime.advance_round(Default::default()).unwrap();
+    }
+    assert_eq!(runtime.managers.buff.buff_id_amount(-1, 109320111), 9);
+    assert_eq!(runtime.managers.buff.buff_id_amount(-1, 109320116), 0);
+    runtime.round_state.grant_extra_round(SkillRequest {
+        source_uid: 10,
+        skill_id: 30030111,
+    });
+    runtime.advance_round(Default::default()).unwrap();
+    assert_eq!(runtime.current_round(), 11);
+    assert_eq!(runtime.managers.buff.buff_id_amount(-1, 109320111), 9);
+    assert_eq!(runtime.managers.buff.buff_id_amount(-1, 109320116), 0);
+    runtime.advance_round(Default::default()).unwrap();
+    assert_eq!(runtime.managers.buff.buff_id_amount(-1, 109320111), 10);
+    assert_eq!(runtime.managers.buff.buff_id_amount(-1, 109320116), 2);
 }

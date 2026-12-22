@@ -525,6 +525,52 @@ fn condition_kind_matches(
     context: TargetContext,
 ) -> bool {
     match kind {
+        ParsedConditionKind::ClueCount { compare, threshold } => managers.is_some_and(|m| {
+            let value = if context.active_skill_source_uid == source_uid {
+                context
+                    .action_start_ex_point
+                    .unwrap_or_else(|| m.ex_point.get(source_uid))
+            } else {
+                m.ex_point.get(source_uid)
+            };
+            m.ex_point.kind(source_uid) == 5 && compare_resource(value, *compare, *threshold)
+        }),
+        ParsedConditionKind::NoUltimateInHand => managers.is_some_and(|m| {
+            !m.card.hand().iter().any(|c| {
+                c.uid == Some(source_uid)
+                    && c.skill_id
+                        .is_some_and(|skill| pool.catalog().skill_is_big(skill))
+            })
+        }),
+        ParsedConditionKind::ActiveNormalSkillIds(ids) => {
+            ids.contains(&context.active_skill_id)
+                && condition_kind_matches(
+                    condition,
+                    &ParsedConditionKind::ActiveAllyUseSkill { slot: 0 },
+                    source_uid,
+                    condition_targets,
+                    managers,
+                    pool,
+                    context,
+                )
+        }
+        ParsedConditionKind::ActiveAllyUseWithOwnerBuff {
+            slot,
+            buff_id,
+            present,
+        } => {
+            condition_kind_matches(
+                condition,
+                &ParsedConditionKind::ActiveAllyUseSkill { slot: *slot },
+                source_uid,
+                condition_targets,
+                managers,
+                pool,
+                context,
+            ) && managers.is_some_and(|m| {
+                m.buff.has_active_buff_id_or_type(source_uid, *buff_id) == *present
+            })
+        }
         ParsedConditionKind::InRouge2 => managers.is_some_and(|managers| managers.in_rouge2),
         ParsedConditionKind::Any(groups) => groups.iter().any(|group| {
             conditions_match(
@@ -878,23 +924,63 @@ fn condition_kind_matches(
                     || buff_ids.contains(&context.added_buff_type_id))
         }
         ParsedConditionKind::OtherEntityBuffAdded(buff_ids) => {
-            let dedicated = condition.opcode == 704100 && managers.is_some_and(|managers| {
-                managers.entity.passive_skills(source_uid).unwrap_or_default().iter().any(|skill| {
-                    managers.catalog().game_data().skill.get(*skill)
-                        .and_then(|row| managers.catalog().game_data().skill_effect.get(row.skill_effect))
-                        .is_some_and(|row| [
-                            &row.condition1, &row.condition2, &row.condition3, &row.condition4,
-                            &row.condition5, &row.condition6, &row.condition7, &row.condition8,
-                            &row.condition9, &row.condition10, &row.condition11, &row.condition12,
-                            &row.condition13, &row.condition14, &row.condition15, &row.condition16,
-                            &row.condition17, &row.condition18, &row.condition19, &row.condition20,
-                        ].iter().any(|raw| raw.split('&').any(|part| {
-                            part.strip_prefix("7042032#").and_then(|id| id.parse::<i32>().ok())
-                                .is_some_and(|id| buff_ids.contains(&id))
-                        })))
-                })
-            });
-            !dedicated && context.added_buff_amount > 0 && context.added_buff_target_uid != 0
+            let dedicated = condition.opcode == 704100
+                && managers.is_some_and(|managers| {
+                    managers
+                        .entity
+                        .passive_skills(source_uid)
+                        .unwrap_or_default()
+                        .iter()
+                        .any(|skill| {
+                            managers
+                                .catalog()
+                                .game_data()
+                                .skill
+                                .get(*skill)
+                                .and_then(|row| {
+                                    managers
+                                        .catalog()
+                                        .game_data()
+                                        .skill_effect
+                                        .get(row.skill_effect)
+                                })
+                                .is_some_and(|row| {
+                                    [
+                                        &row.condition1,
+                                        &row.condition2,
+                                        &row.condition3,
+                                        &row.condition4,
+                                        &row.condition5,
+                                        &row.condition6,
+                                        &row.condition7,
+                                        &row.condition8,
+                                        &row.condition9,
+                                        &row.condition10,
+                                        &row.condition11,
+                                        &row.condition12,
+                                        &row.condition13,
+                                        &row.condition14,
+                                        &row.condition15,
+                                        &row.condition16,
+                                        &row.condition17,
+                                        &row.condition18,
+                                        &row.condition19,
+                                        &row.condition20,
+                                    ]
+                                    .iter()
+                                    .any(|raw| {
+                                        raw.split('&').any(|part| {
+                                            part.strip_prefix("7042032#")
+                                                .and_then(|id| id.parse::<i32>().ok())
+                                                .is_some_and(|id| buff_ids.contains(&id))
+                                        })
+                                    })
+                                })
+                        })
+                });
+            !dedicated
+                && context.added_buff_amount > 0
+                && context.added_buff_target_uid != 0
                 && context.added_buff_target_uid != source_uid
                 && (buff_ids.contains(&context.added_buff_id)
                     || buff_ids.contains(&context.added_buff_type_id))
@@ -1076,11 +1162,13 @@ fn condition_kind_matches(
                 .iter()
                 .any(|uid| compare_value(managers.ex_point.get(*uid), *compare, *threshold))
         }
-        ParsedConditionKind::RoundMoxieGainedAtLeast(threshold) => managers.is_some_and(|managers| {
-            condition_targets.iter().any(|uid| {
-                managers.ex_point.moxie_gained_this_round(*uid) >= *threshold
+        ParsedConditionKind::RoundMoxieGainedAtLeast(threshold) => {
+            managers.is_some_and(|managers| {
+                condition_targets
+                    .iter()
+                    .any(|uid| managers.ex_point.moxie_gained_this_round(*uid) >= *threshold)
             })
-        }),
+        }
         ParsedConditionKind::ExPointFull => managers.is_some_and(|managers| {
             condition_targets
                 .iter()
@@ -1222,16 +1310,18 @@ fn condition_kind_matches(
         ParsedConditionKind::TargetAttacked => {
             context.hit_target_uid != 0 && condition_targets.contains(&context.hit_target_uid)
         }
-        ParsedConditionKind::PerHpLostByHit { interval_permille } => managers.is_some_and(|managers| {
-            context.hit_target_uid != 0
-                && condition_targets.contains(&context.hit_target_uid)
-                && super::hp::hp_lost_by_hit_count(
-                    context.hit_target_uid,
-                    context.hit_hp_loss,
-                    *interval_permille,
-                    managers,
-                ) > 0
-        }),
+        ParsedConditionKind::PerHpLostByHit { interval_permille } => {
+            managers.is_some_and(|managers| {
+                context.hit_target_uid != 0
+                    && condition_targets.contains(&context.hit_target_uid)
+                    && super::hp::hp_lost_by_hit_count(
+                        context.hit_target_uid,
+                        context.hit_hp_loss,
+                        *interval_permille,
+                        managers,
+                    ) > 0
+            })
+        }
         ParsedConditionKind::HitDamagePercentMoreThan { threshold_permille } => managers
             .is_some_and(|managers| {
                 context.hit_resolved_damage > 0
@@ -1410,8 +1500,19 @@ fn condition_kind_matches(
         }
         ParsedConditionKind::UseSkillRank(ranks) => {
             context.active_skill_source_uid == source_uid
-                && context.active_skill_rank != 0
-                && ranks.contains(&context.active_skill_rank)
+                && if ranks.contains(&0) {
+                    context.extra_skill_kind == 0
+                        && matches!(
+                            context.active_skill_mode,
+                            crate::engine::skill::action::SkillExecutionMode::Active
+                                | crate::engine::skill::action::SkillExecutionMode::DirectBig
+                                | crate::engine::skill::action::SkillExecutionMode::Device
+                                | crate::engine::skill::action::SkillExecutionMode::DeviceCard
+                                | crate::engine::skill::action::SkillExecutionMode::Qte
+                        )
+                } else {
+                    context.active_skill_rank != 0 && ranks.contains(&context.active_skill_rank)
+                }
         }
         ParsedConditionKind::UseHurtSkill => {
             context.active_skill_is_attack && active_skill_has_real_source(pool, context)
@@ -1474,6 +1575,11 @@ fn condition_kind_matches(
                 && ranks
                     .iter()
                     .any(|rank| compare_value(context.active_skill_rank, *compare, *rank))
+        }
+        ParsedConditionKind::ActiveQteSkill => {
+            context.active_skill_mode == crate::engine::skill::action::SkillExecutionMode::Qte
+                && context.active_skill_source_uid != 0
+                && condition_targets.contains(&context.active_skill_source_uid)
         }
         ParsedConditionKind::ActiveSkillType(skill_type) => {
             context.active_skill_type != 0 && context.active_skill_type == *skill_type

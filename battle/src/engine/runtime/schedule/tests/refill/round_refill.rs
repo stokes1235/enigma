@@ -972,6 +972,43 @@ fn round_refill_uses_one_normal_slot_for_a_unique_ultimate() {
 }
 
 #[test]
+fn lingering_glow_ultimate_ready_at_round_start_enters_a_full_hand_once() {
+    init_config();
+    let fight = Fight {
+        version: Some(7),
+        attacker: Some(FightTeam {
+            entitys: vec![FightEntityInfo {
+                uid: Some(10), model_id: Some(3127), team_type: Some(1),
+                current_hp: Some(100), ex_point: Some(5), ex_skill: Some(31270135),
+                skill_group2: vec![31270124, 31270125, 31270126],
+                buffs: vec![BuffInfo {
+                    uid: Some(100), buff_id: Some(31390190), from_uid: Some(10),
+                    ..Default::default()
+                }], ..Default::default()
+            }], ..Default::default()
+        }), ..Default::default()
+    };
+    let pool = TargetPool::from_fight(&fight);
+    let catalog = SkillEffectCatalog::from_fight(config::get(), &fight);
+    let mut managers = BattleManagers::seeded(&fight);
+    let card = CardInfo { uid: Some(10), skill_id: Some(31270124), ..Default::default() };
+    managers.card = crate::engine::manager::card::CardManager::with_draw_pile(
+        vec![card.clone()], vec![card],
+    );
+    let mut determinism = RoundDeterminism::with_seed(42);
+    for _ in 0..2 {
+        run_round_start_refill(
+            &mut managers, &pool, &catalog, &mut determinism,
+            TargetContext { current_round: 3, ..Default::default() }, 1, 1,
+        ).unwrap();
+        assert_eq!(managers.card.hand().iter().filter(|card| card.skill_id == Some(31270135))
+            .count(), 1, "a newly ready ultimate exempt from the draw limit must enter this round");
+        assert_eq!(crate::engine::mechanic::card::CardMechanic.refill_hand_len(&managers, &pool), 1);
+        assert_eq!(managers.card.draw_pile().len(), 1, "adding the ultimate must not draw an ordinary card");
+    }
+}
+
+#[test]
 fn round_start_refill_waits_for_a_deficit_before_adding_a_newly_ready_ultimate() {
     init_config();
     let fight = Fight {

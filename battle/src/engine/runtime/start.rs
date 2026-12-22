@@ -266,6 +266,7 @@ impl BattleRuntime {
             fight_step: steps,
             total_step: None,
             fight_step_bytes: None,
+            qte_total_hurt: None,
         })
     }
 

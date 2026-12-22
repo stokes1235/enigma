@@ -15,7 +15,8 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use sonettobuf::{
     ActEffect, BeginRoundRequest, BuffInfo, Fight, FightEntityInfo, FightRound, FightStep,
-    FightTeam, UseClothSkillRequest, effect_type_enum::EffectType, fight_step::ActType,
+    FightTeam, UseClothSkillRequest, UseQteSkillRequest, effect_type_enum::EffectType,
+    fight_step::ActType,
 };
 use sqlx::SqlitePool;
 
@@ -246,6 +247,34 @@ pub(crate) fn cloth_skill(
     )
 }
 
+pub(crate) fn qte_round(
+    active: &ActiveBattle,
+    request: Option<&UseQteSkillRequest>,
+    round: Option<&FightRound>,
+) -> Option<Record> {
+    if !enabled() {
+        return None;
+    }
+    let (fight, _) = active.runtime.reconnect_state();
+    encode(
+        active,
+        if request.is_some() {
+            "qteSkill"
+        } else {
+            "qteEnter"
+        },
+        json!({
+            "round": active.current_round(),
+            "request": request,
+            "qteTotalHurt": round.and_then(|round| round.qte_total_hurt),
+            "timeline": round.map(timeline),
+            "teamsAfter": teams(&fight),
+            "activityScore": active.runtime.activity_score(),
+            "statistics": active.runtime.attack_statistics(),
+        }),
+    )
+}
+
 pub(crate) fn finish(active: &ActiveBattle, aborted: bool) {
     if enabled() {
         write(encode(
@@ -300,6 +329,7 @@ fn team(team: &FightTeam) -> Value {
         "clothId": team.cloth_id,
         "bloodPool": team.blood_pool,
         "indicators": team.indicators,
+        "qteInfo": team.qte_info,
     })
 }
 
@@ -409,7 +439,10 @@ fn effect(effect: &ActEffect) -> Option<Value> {
         "buffAct": effect.buff_act_info,
         "damage": hurt.and_then(|hurt| hurt.damage),
         "hpLost": hurt.and_then(|hurt| hurt.reduce_hp).map(|delta| delta.saturating_neg().max(0)),
-        "shieldLost": hurt.and_then(|hurt| hurt.reduce_shield).map(i32::saturating_abs),
+        "shieldLost": hurt.and_then(|hurt| hurt.reduce_shield).map(i32::saturating_abs)
+            .or_else(|| hurt.and_then(|hurt| absorption_map_loss(hurt, "reduceShieldBuffMap"))),
+        "teamShieldLost": hurt.and_then(|hurt| absorption_map_loss(hurt, "reduceTeamShareShieldBuffMap")),
+        "absorbHurtParam": hurt.and_then(|hurt| hurt.absorb_hurt_param.as_deref()),
         "damageSourceUid": hurt.and_then(|hurt| hurt.from_uid),
         "damageSkillId": hurt.and_then(|hurt| hurt.skill_id).filter(|&id| id != 0),
         "damageFromType": hurt.and_then(|hurt| hurt.damage_from_type),
@@ -422,11 +455,46 @@ fn effect(effect: &ActEffect) -> Option<Value> {
     }))
 }
 
+fn absorption_map_loss(hurt: &sonettobuf::FightHurtInfo, key: &str) -> Option<i32> {
+    let map: Value = serde_json::from_str(hurt.absorb_hurt_param.as_deref()?).ok()?;
+    let entries = map.get(key)?.as_str()?;
+    if entries.is_empty() {
+        return Some(0);
+    }
+    entries.split([';', '|', ',']).try_fold(0i32, |total, entry| {
+        let (_, amount) = entry.split_once('#')?;
+        total.checked_add(amount.parse::<i32>().ok()?.saturating_abs())
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use sonettobuf::{EquipRecord, FightHurtInfo};
 
     use super::*;
+
+    #[test]
+    fn captured_damage_retains_v7_shield_absorption_and_clipped_hp_separately() {
+        let raw = r#"{"consumeFakeHpBuffMap":"","reduceTeamShareShieldBuffMap":"","reduceShieldBuffMap":"1137#9888"}"#;
+        let captured = effect(&ActEffect {
+            target_id: Some(10),
+            effect_type: Some(EffectType::Damage as i32),
+            effect_num: Some(13_491),
+            hurt_info: Some(FightHurtInfo {
+                damage: Some(13_491), reduce_hp: Some(-13_410),
+                reduce_shield: None, absorb_hurt_param: Some(raw.into()),
+                ..Default::default()
+            }), ..Default::default()
+        }).unwrap();
+        assert_eq!(captured["damage"], 13_491);
+        assert_eq!(captured["hpLost"], 13_410);
+        assert_eq!(captured["shieldLost"], 9_888);
+        assert_eq!(captured["teamShieldLost"], 0);
+        assert_eq!(captured["absorbHurtParam"], raw);
+        assert!(absorption_map_loss(&FightHurtInfo {
+            absorb_hurt_param: Some("invalid".into()), ..Default::default()
+        }, "reduceShieldBuffMap").is_none());
+    }
 
     #[test]
     fn round_trace_separates_hit_previews_from_actual_hp_loss() {

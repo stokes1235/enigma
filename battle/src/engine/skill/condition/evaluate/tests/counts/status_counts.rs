@@ -4,19 +4,37 @@ use super::*;
 fn old_answers_threshold_counts_distinct_negative_status_types() {
     init_config();
     let fight = Fight {
-        attacker: Some(FightTeam { entitys: vec![FightEntityInfo {
-            uid: Some(10), current_hp: Some(100), ..Default::default()
-        }], ..Default::default() }),
-        defender: Some(FightTeam { entitys: vec![FightEntityInfo {
-            uid: Some(-1), current_hp: Some(100), ..Default::default()
-        }], ..Default::default() }),
+        attacker: Some(FightTeam {
+            entitys: vec![FightEntityInfo {
+                uid: Some(10),
+                current_hp: Some(100),
+                ..Default::default()
+            }],
+            ..Default::default()
+        }),
+        defender: Some(FightTeam {
+            entitys: vec![FightEntityInfo {
+                uid: Some(-1),
+                current_hp: Some(100),
+                ..Default::default()
+            }],
+            ..Default::default()
+        }),
         ..Default::default()
     };
     let mut managers = BattleManagers::seeded(&fight);
     let pool = TargetPool::from_fight(&fight);
     let evaluate = |raw: &str, managers: &BattleManagers| {
-        let conditions = crate::engine::skill::condition::parse_conditions(config::configs::get(), raw);
-        conditions_fire_count(&conditions, -1, &[-1], Some(managers), &pool, TargetContext::default())
+        let conditions =
+            crate::engine::skill::condition::parse_conditions(config::configs::get(), raw);
+        conditions_fire_count(
+            &conditions,
+            -1,
+            &[-1],
+            Some(managers),
+            &pool,
+            TargetContext::default(),
+        )
     };
     managers.buff.add(&managers.hp, 10, -1, 90271, 5);
     managers.buff.add(&managers.hp, 10, -1, 90231, 1);

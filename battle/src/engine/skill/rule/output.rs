@@ -83,6 +83,8 @@ pub enum BattleCommand {
     ExPoint(ExPointCommand),
     LowestExPoint(LowestExPointChange),
     Eureka(EurekaCommand),
+    Qte(crate::engine::manager::qte::QteCommand),
+    Clue(crate::engine::manager::clue::ClueCommand),
     /// Base Rouge magic; separate from eureka and ordinary cloth power.
     RougePowerChange(i32),
     Gauge(GaugeCommand),
@@ -145,7 +147,9 @@ pub enum RuleOp {
     Command(BattleCommand),
     Publish(crate::engine::event::payload::BattleEvent),
     Skill(SkillInvocation),
-    ProtectionRoundEnd(crate::engine::skill::buff_act::protect_target_use_skill::ProtectionRoundEnd),
+    ProtectionRoundEnd(
+        crate::engine::skill::buff_act::protect_target_use_skill::ProtectionRoundEnd,
+    ),
     SkillLifecycle(SkillLifecycle),
     ActionHandSettlement {
         origin: crate::engine::skill::rule::CommandOrigin,

@@ -18,8 +18,10 @@ async fn weekwalk_v2_real_entry_reconnect_abort_and_control_messages() {
     database::db::starter_data::load_all_starter_data(&db, 1980)
         .await
         .unwrap();
-    let roster = database::models::game::heros::UserHeroModel::new(1980,db.clone());
-    for hero in [3141,3053,3146,3117] {roster.create_hero(hero).await.unwrap();}
+    let roster = database::models::game::heros::UserHeroModel::new(1980, db.clone());
+    for hero in [3141, 3053, 3146, 3117] {
+        roster.create_hero(hero).await.unwrap();
+    }
     let heroes: Vec<i64> =
         sqlx::query_scalar("SELECT uid FROM heroes WHERE user_id=1980 ORDER BY uid LIMIT 4")
             .fetch_all(&db)
@@ -40,7 +42,7 @@ async fn weekwalk_v2_real_entry_reconnect_abort_and_control_messages() {
         params: Some(r#"{"layerId":1073,"elementId":400001,"chooseSkillIds":[2006]}"#.into()),
         ..Default::default()
     };
-    assert_eq!(request.fight_group.as_ref().unwrap().hero_list.len(),4);
+    assert_eq!(request.fight_group.as_ref().unwrap().hero_list.len(), 4);
     dispatch_command(
         &mut ctx,
         ClientPacket {
@@ -48,7 +50,8 @@ async fn weekwalk_v2_real_entry_reconnect_abort_and_control_messages() {
             cmd_id: CmdId::StartDungeonCmd as i16,
             up_tag: 1,
             data: request.encode_to_vec(),
-        }.encode(),
+        }
+        .encode(),
     )
     .await
     .unwrap();

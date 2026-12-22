@@ -100,6 +100,9 @@ async fn replacement_login_waits_for_active_battle_handoff_before_reconnect() {
     assert_eq!(actual, expected);
     assert!(matches!(
         packets.try_recv(),
-        Ok(CommandPacket::Push { cmd_id: CmdId::CardInfoPushCmd, .. })
+        Ok(CommandPacket::Push {
+            cmd_id: CmdId::CardInfoPushCmd,
+            ..
+        })
     ));
 }

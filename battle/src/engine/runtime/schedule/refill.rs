@@ -217,7 +217,12 @@ fn run_card_refill(
         } else {
             Vec::new()
         };
-        let ready_special = if stage == CardRefillStage::AfterActions {
+        // An ultimate exempt from the draw limit can become ready during
+        // round-start effects, after the ordinary hand has already been filled.
+        // It still belongs to this round's hand, without drawing another card.
+        let ready_special = if stage == CardRefillStage::AfterActions
+            || (stage == CardRefillStage::RoundStart && managers.fight_version() == 7)
+        {
             crate::engine::mechanic::card::CardMechanic
                 .special_team_cards(pool, managers, managers.card.hand())
                 .into_iter()

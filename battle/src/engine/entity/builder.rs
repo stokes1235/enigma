@@ -139,6 +139,12 @@ impl EntityBuilder {
             equip_uid: Some(primary_equip_uid),
             trial_equip: Some(EquipRecord::default()),
             ex_skill_level: Some(hero.ex_skill_level),
+            qte_skill_group: game.character_qte_group(
+                hero.hero_id,
+                hero.ex_skill_level,
+                hero.destiny_stone,
+                hero.destiny_rank,
+            ),
             power_infos: Self::hero_power_infos(
                 game,
                 hero.hero_id,
@@ -310,6 +316,12 @@ impl EntityBuilder {
                     break_lv: None,
                 }),
                 ex_skill_level: Some(trial.ex_skill_lv),
+                qte_skill_group: tables.character_qte_group(
+                    trial.hero_id,
+                    trial.ex_skill_lv,
+                    trial.facets_id,
+                    trial.facetslevel,
+                ),
                 power_infos: Self::hero_power_infos(
                     tables,
                     trial.hero_id,

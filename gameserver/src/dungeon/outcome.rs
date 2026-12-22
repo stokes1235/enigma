@@ -11,7 +11,10 @@ pub enum FightResult {
 pub fn act128_score_for_progress(active: &ActiveBattle) -> i32 {
     if configs::get()
         .activity128_battle(active.episode_id, active.battle_id)
-        .is_some_and(|route| route.activity_id == 13916)
+        .is_some_and(|route| {
+            matches!(route.activity_id, 13916)
+                || route.activity_id == config::ACT128_CURRENT_REGULAR_ID
+        })
     {
         let (base, rule) = active.runtime.regular_mane_scores();
         base.saturating_add(rule)
@@ -23,7 +26,8 @@ pub fn act128_score_for_progress(active: &ActiveBattle) -> i32 {
 pub fn act128_score_extra(active: &ActiveBattle) -> Option<String> {
     let route = configs::get().activity128_battle(active.episode_id, active.battle_id)?;
     let score = act128_score_for_progress(active);
-    if route.activity_id == 13916 {
+    if matches!(route.activity_id, 13916) || route.activity_id == config::ACT128_CURRENT_REGULAR_ID
+    {
         let (base, rule) = active.runtime.regular_mane_scores();
         let evaluations = active
             .runtime

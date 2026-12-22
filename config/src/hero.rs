@@ -22,6 +22,50 @@ impl CharacterVoiceType {
 }
 
 impl GameDB {
+    pub fn character_qte_group(
+        &self,
+        hero_id: i32,
+        portrait: i32,
+        facet: i32,
+        facet_rank: i32,
+    ) -> Option<i32> {
+        let mut group = self.character.get(hero_id)?.qte_group_id;
+        if let Some(row) = self
+            .skill_ex_level
+            .iter()
+            .filter(|row| {
+                row.hero_id == hero_id && row.skill_level <= portrait && row.qte_goup_id > 0
+            })
+            .max_by_key(|row| row.skill_level)
+        {
+            group = row.qte_goup_id;
+        }
+        if facet > 0 && facet_rank > 0 {
+            if let Some(row) = self
+                .character_destiny_facets
+                .iter()
+                .filter(|row| row.facets_id == facet && row.level <= facet_rank && row.qte_add > 0)
+                .max_by_key(|row| row.level)
+            {
+                group = row.qte_add;
+            }
+            if let Some(row) = self
+                .destiny_facets_ex_level
+                .iter()
+                .filter(|row| row.hero_id == facet && row.skill_level <= portrait && row.qteid > 0)
+                .max_by_key(|row| row.skill_level)
+            {
+                group = row.qteid;
+            }
+        }
+        (group > 0
+            && self
+                .fight_qte_skillgroup
+                .iter()
+                .any(|row| row.qte_goup_id == group))
+        .then_some(group)
+    }
+
     pub fn max_faith(&self) -> i32 {
         self.friendless.iter().map(|row| row.friendliness).sum()
     }

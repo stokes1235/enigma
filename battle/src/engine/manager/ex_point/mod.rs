@@ -18,6 +18,7 @@ pub enum ExPointKind {
     Synchronization,
     Adrenaline,
     DevicePower,
+    Clue,
     NoExPoint,
 }
 
@@ -29,6 +30,7 @@ impl ExPointKind {
             2 => Self::Synchronization,
             3 => Self::Adrenaline,
             4 => Self::DevicePower,
+            5 => Self::Clue,
             999 => Self::NoExPoint,
             _ => Self::Common,
         }
@@ -41,6 +43,7 @@ impl ExPointKind {
             Self::Synchronization => 2,
             Self::Adrenaline => 3,
             Self::DevicePower => 4,
+            Self::Clue => 5,
             Self::NoExPoint => 999,
         }
     }
@@ -48,6 +51,7 @@ impl ExPointKind {
     pub fn default_max(self) -> i32 {
         match self {
             Self::Common => 5,
+            Self::Clue => 6,
             Self::Faith
             | Self::Synchronization
             | Self::Adrenaline
@@ -86,6 +90,7 @@ pub(crate) fn parse_unique_skill_point(spec: &str) -> anyhow::Result<(ExPointKin
         2 => ExPointKind::Synchronization,
         3 => ExPointKind::Adrenaline,
         4 => ExPointKind::DevicePower,
+        5 => ExPointKind::Clue,
         _ => anyhow::bail!("unknown unique skill point type {raw_kind} in {spec:?}"),
     };
     let maximum = values
@@ -455,7 +460,10 @@ pub struct ExPointManager {
 
 impl ExPointManager {
     pub(crate) fn moxie_gained_this_round(&self, owner_uid: i64) -> i32 {
-        self.round_moxie_gained.get(&owner_uid).copied().unwrap_or_default()
+        self.round_moxie_gained
+            .get(&owner_uid)
+            .copied()
+            .unwrap_or_default()
     }
 
     pub(super) fn clear_round_moxie_gained(&mut self) {

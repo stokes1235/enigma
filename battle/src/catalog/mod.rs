@@ -183,7 +183,31 @@ impl BattleCatalog {
     }
 
     pub(crate) fn cold_saturday_card_groups(self) -> impl Iterator<Item = [i32; 3]> {
-        [31160101, 31160104, 31160201, 31160204].into_iter().map(|first| [first, first+1, first+2])
+        [31160101, 31160104, 31160201, 31160204]
+            .into_iter()
+            .map(|first| [first, first + 1, first + 2])
+    }
+
+    pub(crate) fn contains_character(self, hero_id: i32) -> bool {
+        self.game_data.character.get(hero_id).is_some()
+    }
+
+    pub(crate) fn qte_skills(self, group_id: i32) -> Option<(i32, i32)> {
+        let row = self
+            .game_data
+            .fight_qte_skillgroup
+            .iter()
+            .find(|row| row.qte_goup_id == group_id)?;
+        Some((row.active_id, row.end_id))
+    }
+
+    pub(crate) fn qte_skill_cost(self, skill_id: i32) -> Option<(i32, i32)> {
+        let effect = self
+            .game_data
+            .skill_effect
+            .get(self.game_data.skill.get(skill_id)?.skill_effect)?;
+        let (kind, cost) = effect.qte_power_cost.split_once('#')?;
+        Some((kind.parse().ok()?, cost.parse().ok()?))
     }
 
     pub(crate) fn game_data(self) -> &'static config::GameDB {
@@ -590,6 +614,10 @@ impl BattleCatalog {
         .collect()
     }
 
+    pub(crate) fn cloth_initial_power(self, cloth_id: Option<i32>) -> i32 {
+        self.cloth(cloth_id).map_or(15, |cloth| cloth.initial)
+    }
+
     pub(crate) fn cloth_power(self, fight: &sonettobuf::Fight) -> Option<ClothPower> {
         let cloth = self.cloth(fight.attacker.as_ref()?.cloth_id)?;
         Some(ClothPower::configured(
@@ -832,7 +860,11 @@ impl BattleCatalog {
     }
 
     pub(crate) fn is_regular_mane_episode(self, episode_id: i32) -> bool {
-        self.game_data.activity128_episode.iter().any(|row| row.episode_id == episode_id && row.activity_id == config::ACT128_CURRENT_REGULAR_ID)
+        self.game_data.activity128_episode.iter().any(|row| {
+            row.episode_id == episode_id
+                && (row.activity_id == 13916
+                    || row.activity_id == config::ACT128_CURRENT_REGULAR_ID)
+        })
     }
 
     pub(crate) fn boss_rush_target_models(
@@ -1844,3 +1876,16 @@ impl std::fmt::Debug for BattleCatalog {
 
 #[cfg(test)]
 mod tests;
+
+pub(crate) fn handled_tuning_effect(db: &config::GameDB, skill_id: i32) -> bool {
+    let Some(row) = db.skill_effect.get(skill_id) else {
+        return false;
+    };
+    match skill_id {
+        30010501 => row.behavior1 == "60032#3#1#1" && row.behavior2.is_empty(),
+        30010502 => {
+            row.behavior1 == "60031#2" && row.behavior2 == "60026#10" && row.behavior3.is_empty()
+        }
+        _ => false,
+    }
+}

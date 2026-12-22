@@ -40,9 +40,9 @@ pub fn rule_ops(
     if action.source_uid != subscriber.owner_uid || !catalog.is_big_skill(action.skill_id) {
         return Some(Vec::new());
     }
-    // Noire's rank-three euphoria grants this for the whole fight; the same
-    // opcode on Charon's single-use buff still consumes that buff normally.
-    if subscriber.buff_id == 31110205 {
+    // Only counted discounts are spent on use. Permanent and timed discounts
+    // retain their configured lifetime (including Drake's ritual and Noire).
+    if !managers.catalog().buff_has_effect_count(subscriber.buff_id) {
         return Some(Vec::new());
     }
     let feature = managers
@@ -167,5 +167,32 @@ mod tests {
             ),
             Some(Vec::new())
         );
+    }
+
+    #[test]
+    fn drake_ritual_discount_persists_after_each_ultimate() {
+        crate::test_support::init_config();
+        let fight = Fight {
+            attacker: Some(FightTeam {
+                entitys: vec![FightEntityInfo {
+                    uid: Some(10), current_hp: Some(100),
+                    buffs: vec![BuffInfo {
+                        uid: Some(2), buff_id: Some(31580171), from_uid: Some(10),
+                        ..Default::default()
+                    }], ..Default::default()
+                }], ..Default::default()
+            }), ..Default::default()
+        };
+        let managers = BattleManagers::seeded(&fight);
+        let subscribers = crate::engine::skill::subscriber::for_active_buffs(&managers, EventKind::AllyAction);
+        let subscriber = subscribers.iter().find(|s| s.buff_id == 31580171).unwrap();
+        for skill_id in [31580139, 31580139] {
+            let event = BattleEvent::AllyAction(ActionEvent {
+                source_uid: 10, skill_id, ..Default::default()
+            });
+            assert_eq!(rule_ops(&managers,
+                crate::engine::skill::effect::catalog::global(), subscriber, &event),
+                Some(Vec::new()), "Drake's permanent AP discount must survive an ultimate");
+        }
     }
 }

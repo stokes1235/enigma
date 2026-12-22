@@ -106,6 +106,8 @@ mod tests {
     fn unknown_and_mismatched_requests_use_the_upstream() {
         for (names, versions) in [
             ("res-HD", "109.129"),
+            ("res-HD", "110.0"),
+            ("res-HD", "110.130"),
             ("res-HD,en-HD", "109.130"),
             ("res-HD", "109.130,109.0"),
         ] {

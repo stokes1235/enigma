@@ -103,7 +103,7 @@ pub(super) fn supports_nested_skill(behavior: &ParsedBehavior) -> bool {
 
 pub(super) fn supports_direct_not_extra(behavior: &ParsedBehavior) -> bool {
     supports_nested_skill(behavior)
-        || (matches!(behavior.args.as_slice(), [id, 0] if *id > 0)
+        || (matches!(behavior.args.as_slice(), [id, 0 | 1] if *id > 0)
             && (behavior.raw_args.is_empty() || behavior.raw_args.len() == 2))
 }
 
@@ -123,7 +123,7 @@ pub(super) fn supports_crystal_reuse(behavior: &ParsedBehavior) -> bool {
     matches!(behavior.args.as_slice(), [chance, skill_id, crystal_type]
         if (1..=1000).contains(chance)
             && *skill_id > 0
-            && EmanationKind::from_id(*crystal_type).is_some())
+            && (*crystal_type == 10 || EmanationKind::from_id(*crystal_type).is_some()))
 }
 
 impl BehaviorHandler for Handler {
@@ -551,7 +551,11 @@ impl BehaviorHandler for Handler {
                 let [chance, skill_id, crystal_type] = behavior.args.as_slice() else {
                     return Some(Vec::new());
                 };
-                let Some(kind) = EmanationKind::from_id(*crystal_type) else {
+                let Some(kind) = (if *crystal_type == 10 {
+                    Some(EmanationKind::Blue)
+                } else {
+                    EmanationKind::from_id(*crystal_type)
+                }) else {
                     return Some(Vec::new());
                 };
                 let count = context
@@ -680,7 +684,10 @@ fn per_consume_ex_point_skill(
 
     if behavior.args[2] == 0 {
         invocation.target = SkillTarget::Explicit(context.target_uid);
-        let spend = RuleOp::DebitUltimate { action: invocation.plan, cost: ExPointCommand::Spend(payment) };
+        let spend = RuleOp::DebitUltimate {
+            action: invocation.plan,
+            cost: ExPointCommand::Spend(payment),
+        };
         return Some(vec![RuleOp::Skill(invocation), spend]);
     }
 
@@ -689,7 +696,11 @@ fn per_consume_ex_point_skill(
         cost: payment,
         priority_buff: behavior.args[3],
     });
-    Some((0..current/cost).map(|_| RuleOp::Skill(invocation.clone())).collect())
+    Some(
+        (0..current / cost)
+            .map(|_| RuleOp::Skill(invocation.clone()))
+            .collect(),
+    )
 }
 
 fn direct_big_skill_rule_ops(

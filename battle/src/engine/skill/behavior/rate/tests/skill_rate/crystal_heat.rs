@@ -4,6 +4,9 @@ use super::*;
 fn heat_scale_rate_uses_the_configured_scale_and_limit() {
     assert_eq!(heat_scale_skill_rate(12, &[1000, 20, 9999]), 240);
     assert_eq!(heat_scale_skill_rate(20, &[10000, 350, 9999]), 700);
+    assert_eq!(heat_scale_skill_rate(25, &[10000, 350, 9999]), 700,
+        "per-ten-Glow bonuses count complete ten-point steps");
+    assert_eq!(heat_scale_skill_rate(9, &[10000, 350, 9999]), 0);
 }
 
 #[test]
@@ -167,8 +170,18 @@ fn crystal_focus_prefers_the_first_enemy_tied_for_the_highest_halo() {
     let pool = TargetPool::from_fight(&fight);
 
     assert_eq!(
-        first_enemy_with_highest_buff_amount(&pool, &managers, 10, 31340001),
+        first_enemy_with_highest_buff_amount(&pool, &managers, 10, 31340001, 0),
         Some(-2)
+    );
+    assert_eq!(
+        first_enemy_with_highest_buff_amount(&pool, &managers, 10, 31340001, -3),
+        Some(-3),
+        "the selected main target wins a tie for the highest Halo"
+    );
+    assert_eq!(
+        first_enemy_with_highest_buff_amount(&pool, &managers, 10, 31340001, -1),
+        Some(-2),
+        "selection cannot override a strictly greater Halo count"
     );
 }
 

@@ -87,6 +87,22 @@ impl SkillEffectCatalog {
                 skills.extend(entity.skill_group2.iter().copied());
                 skills.extend(entity.passive_skill.iter().copied());
                 skills.extend(entity.ex_skill);
+                if let Some(group) = entity.qte_skill_group.and_then(|id| {
+                    db.fight_qte_skillgroup
+                        .iter()
+                        .find(|row| row.qte_goup_id == id)
+                }) {
+                    skills.extend(
+                        [
+                            group.active_id,
+                            group.passive_id1,
+                            group.passive_id2,
+                            group.end_id,
+                        ]
+                        .into_iter()
+                        .filter(|id| *id > 0),
+                    );
+                }
                 buffs.extend(
                     entity
                         .buffs
@@ -95,7 +111,14 @@ impl SkillEffectCatalog {
                         .filter_map(|buff| buff.buff_id),
                 );
             }
-            skills.extend(team.skill_infos.iter().filter_map(|skill| skill.skill_id));
+            // Unfinished Tune resolves these effects in the cloth request handler.
+            // Compile unfamiliar definitions normally so data changes remain visible.
+            skills.extend(
+                team.skill_infos
+                    .iter()
+                    .filter_map(|skill| skill.skill_id)
+                    .filter(|id| !crate::catalog::handled_tuning_effect(db, *id)),
+            );
             skills.extend(
                 team.assist_boss_info
                     .iter()

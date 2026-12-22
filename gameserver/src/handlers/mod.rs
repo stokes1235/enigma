@@ -49,3 +49,4 @@ pub mod trade;
 pub mod turnback;
 pub mod udimo;
 pub mod user;
+pub mod version4;

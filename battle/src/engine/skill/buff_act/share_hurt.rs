@@ -72,7 +72,7 @@ pub fn plan(
             hurt: Some(HurtInfoData {
                 from_uid: hurt.from_uid,
                 is_crit: false,
-                career_restraint: false,
+                career_restraint: hurt.career_restraint,
                 reduce_hp: 0,
                 effect_id,
                 skill_id,
@@ -213,6 +213,24 @@ mod tests {
                     .collect()
             })
             .unwrap_or_default()
+    }
+
+    #[test]
+    fn shared_hurt_preserves_the_primary_hits_career_restraint() {
+        for restrained in [false, true] {
+            let mut managers = managers(&[], 3);
+            let mut primary = hit(10, HurtDamageFromType::Skill);
+            primary.hurt.career_restraint = restrained;
+            let changes = managers.execute_hp(HpCommand::Damage(primary)).unwrap();
+            let shared = changes.shared_hurt.unwrap();
+            assert_eq!(shared.shares.len(), 3);
+            for share in shared.shares {
+                let hurt = share.hp.and_then(|hp| hp.hurt).unwrap();
+                assert_eq!(hurt.career_restraint, restrained);
+                assert!(!hurt.is_crit);
+                assert_eq!(hurt.damage_from, HurtDamageFromType::ShareHurt);
+            }
+        }
     }
 
     #[test]

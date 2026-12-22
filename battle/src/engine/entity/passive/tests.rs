@@ -34,7 +34,14 @@ fn all_playable_insights_unlock_at_their_configured_rank() {
             assert!(
                 passives
                     .iter()
-                    .all(|p| p.source.kind != PassiveSourceKind::Extra),
+                    .all(|p| p.source.kind != PassiveSourceKind::Extra
+                        || game
+                            .character_qte_group(hero.id, 0, 0, 0)
+                            .and_then(|id| game
+                                .fight_qte_skillgroup
+                                .iter()
+                                .find(|g| g.qte_goup_id == id))
+                            .is_some_and(|g| [g.passive_id1, g.passive_id2].contains(&p.skill_id))),
                 "activity passive leaked into hero {} rank {}",
                 hero.id,
                 row.rank
@@ -223,7 +230,7 @@ fn five_and_six_star_psychubes_register_every_configured_refinement() {
             checked += 1;
         }
     }
-    assert_eq!(checked, 550);
+    assert_eq!(checked, 570);
 }
 
 #[test]

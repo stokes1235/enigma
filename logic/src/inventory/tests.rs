@@ -5,7 +5,7 @@ use super::{
     use_items, use_power_item,
 };
 use common::time::ServerTime;
-use database::models::game::heros::{InsightUpgrade, UserHeroModel};
+use database::models::game::heros::{HeroModel, InsightUpgrade, UserHeroModel};
 use sonettobuf::M2qEntry;
 use sqlx::SqlitePool;
 use std::path::{Path, PathBuf};
@@ -29,6 +29,205 @@ async fn gm_batch_pool() -> SqlitePool {
     .await
     .unwrap();
     pool
+}
+
+fn use_entry(item: u32, quantity: i32) -> Vec<M2qEntry> {
+    vec![M2qEntry {
+        material_id: Some(item),
+        quantity: Some(quantity),
+        ..Default::default()
+    }]
+}
+
+#[tokio::test]
+async fn version4_item_list_restores_proven_legacy_failed_uses_only_once() {
+    let pool = gm_batch_pool().await;
+    // The old implementation consumed the ticket and inserted its target ID
+    // as an ordinary inventory item in the same transaction.
+    sqlx::query("INSERT INTO items (user_id, item_id, quantity, total_gain_count, last_use_time, last_update_time) VALUES
+        (1, 644001, 0, 1, 1000, 1000), (1, 306601, 1, 1, 0, 1002),
+        (1, 713702, 0, 1, 2000, 2000), (1, 306603, 1, 1, 0, 2002),
+        (2, 306601, 1, 1, 0, 1002)")
+        .execute(&pool).await.unwrap();
+    for _ in 0..2 {
+        let list = super::InventoryManager::new(1)
+            .item_list(&pool)
+            .await
+            .unwrap();
+        for id in [644001, 713702] {
+            assert_eq!(
+                list.items
+                    .iter()
+                    .find(|item| item.item_id == Some(id))
+                    .unwrap()
+                    .quantity,
+                Some(1)
+            );
+        }
+        assert!(
+            !list
+                .items
+                .iter()
+                .any(|item| matches!(item.item_id, Some(306601 | 306603)))
+        );
+    }
+    // An unknown ID without an owned, consumed source ticket is not repaired.
+    let untouched: i32 =
+        sqlx::query_scalar("SELECT quantity FROM items WHERE user_id = 2 AND item_id = 306601")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(untouched, 1);
+}
+
+#[tokio::test]
+async fn version4_37_reverie_item_unlocks_equips_and_persists_the_actual_facet() {
+    let pool = gm_batch_pool().await;
+    let heroes = UserHeroModel::new(1, pool.clone());
+    heroes.create_hero(3066).await.unwrap();
+    sqlx::query("UPDATE heroes SET rank = 4, level = 150, ex_skill_level = 5 WHERE user_id = 1 AND hero_id = 3066")
+        .execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO items (user_id, item_id, quantity) VALUES (1, 644001, 2)")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let (_, applied, consumed, _) = use_items(&pool, 1, use_entry(644001, 1), Some(306601))
+        .await
+        .unwrap();
+    assert_eq!(applied.hero_ids, vec![3066]);
+    assert_eq!(consumed, vec![644001]);
+    let hero = heroes.get(3066).await.unwrap();
+    assert_eq!(
+        (
+            hero.record.destiny_rank,
+            hero.record.destiny_level,
+            hero.record.destiny_stone
+        ),
+        (4, 10, 306601)
+    );
+    assert!(hero.destiny_stone_unlocks.contains(&306601));
+    assert_eq!(
+        config::configs::get().character_qte_group(
+            3066,
+            5,
+            hero.record.destiny_stone,
+            hero.record.destiny_rank
+        ),
+        Some(306605)
+    );
+    // A second use at the cap must leave the remaining owned ticket intact.
+    assert!(
+        use_items(&pool, 1, use_entry(644001, 1), Some(306601))
+            .await
+            .is_err()
+    );
+    let count: i32 =
+        sqlx::query_scalar("SELECT quantity FROM items WHERE user_id = 1 AND item_id = 644001")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(count, 1);
+    let fake: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM items WHERE item_id IN (0, 306601)")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(fake, 0);
+}
+
+#[tokio::test]
+async fn version4_reverie_item_rejects_unowned_wrong_locked_and_empty_targets_without_loss() {
+    let pool = gm_batch_pool().await;
+    let heroes = UserHeroModel::new(1, pool.clone());
+    heroes.create_hero(3066).await.unwrap();
+    heroes.create_hero(3003).await.unwrap();
+    sqlx::query("INSERT INTO items (user_id, item_id, quantity) VALUES (1, 644001, 1)")
+        .execute(&pool)
+        .await
+        .unwrap();
+    for target in [0, 306601, 300301, 300302, 999999] {
+        assert!(
+            use_items(&pool, 1, use_entry(644001, 1), Some(target))
+                .await
+                .is_err()
+        );
+    }
+    assert!(
+        use_items(&pool, 2, use_entry(644001, 1), Some(306601))
+            .await
+            .is_err()
+    );
+    let count: i32 =
+        sqlx::query_scalar("SELECT quantity FROM items WHERE user_id = 1 AND item_id = 644001")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(count, 1);
+    assert_eq!(heroes.get(3066).await.unwrap().record.destiny_rank, 0);
+    assert!(
+        heroes
+            .get(3066)
+            .await
+            .unwrap()
+            .destiny_stone_unlocks
+            .is_empty()
+    );
+}
+
+#[tokio::test]
+async fn version4_skin_selector_unlocks_owned_wardrobe_and_survives_relogin() {
+    let pool = gm_batch_pool().await;
+    let heroes = UserHeroModel::new(1, pool.clone());
+    heroes.create_hero(3066).await.unwrap();
+    sqlx::query("INSERT INTO items (user_id, item_id, quantity) VALUES (1, 713702, 1)")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(
+        use_items(&pool, 1, use_entry(713702, 1), Some(315503))
+            .await
+            .is_err()
+    );
+    let (_, applied, _, changes) = use_items(&pool, 1, use_entry(713702, 1), Some(306603))
+        .await
+        .unwrap();
+    assert_eq!(applied.hero_ids, vec![3066]);
+    assert_eq!(applied.skin_gains[0].skin_id, 306603);
+    assert!(applied.skin_gains[0].first_gain);
+    assert_eq!(changes, vec![(5, 306603, 1)]);
+    assert!(heroes.has_skin(306603).await.unwrap());
+    let hero = UserHeroModel::new(1, pool.clone()).get(3066).await.unwrap();
+    assert!(hero.skin_list.iter().any(|skin| skin.skin == 306603));
+    assert!(
+        !UserHeroModel::new(2, pool.clone())
+            .has_skin(306603)
+            .await
+            .unwrap()
+    );
+    let fake: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM items WHERE item_id = 306603")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(fake, 0);
+}
+
+#[test]
+fn version4_common_gift_target_zero_grants_every_reward_and_preserves_scaling() {
+    init_config();
+    let rewards = item_rewards(501019, 2, Some(0)).unwrap();
+    assert_eq!(
+        rewards.items,
+        vec![
+            (140123, 2),
+            (140125, 2),
+            (140127, 2),
+            (140120, 2),
+            (140130, 2)
+        ]
+    );
+    assert!(item_rewards(501019, 0, Some(0)).is_err());
+    assert!(item_rewards(501019, 1, Some(999999)).is_err());
+    let skins = item_rewards(713702, 2, Some(306603)).unwrap();
+    assert_eq!(skins.skins, vec![(306603, 2)]);
 }
 
 #[tokio::test]

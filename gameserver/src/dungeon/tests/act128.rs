@@ -626,7 +626,8 @@ async fn featured_reconnect_then_end_returns_the_score_and_acknowledges_a_retry(
     .await
     .unwrap();
     let round_limit = configs::get().battle.get(battle_id).unwrap().max_round;
-    let runtime = act128_runtime_with_score(episode_id, battle_id, battle_id, round_limit - 1, 1_000_000);
+    let runtime =
+        act128_runtime_with_score(episode_id, battle_id, battle_id, round_limit - 1, 1_000_000);
     let expected = runtime.activity_score();
     assert!(expected > 0 && !runtime.is_finished());
     let state = Box::leak(Box::new(AppState::new(db, configs::get())));

@@ -27,7 +27,7 @@ async fn main() -> anyhow::Result<()> {
 
     info!(
         executable = ?std::env::current_exe().ok(),
-        "Build: 3.9-handoff-mane-reconnect-20261213"
+        "Build: {}", common::BUILD_ID
     );
 
     let cfg = load_config()?;

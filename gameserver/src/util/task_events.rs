@@ -5,6 +5,38 @@ use std::{collections::BTreeMap, future::Future, pin::Pin};
 
 use super::push;
 
+/// Snapshot-backed achievements also change through commands which do not emit
+/// a recurring-task event (resonance, equipment, room layout, and battle modes).
+pub async fn notify_achievement_progress(ctx: &mut ConnectionContext) -> Result<(), AppError> {
+    let db = ctx.state.db;
+    let Some(update) = ctx
+        .player_mut()?
+        .collection
+        .reconcile_achievement_progress(db)
+        .await?
+    else {
+        return Ok(());
+    };
+    let finished = update
+        .infos
+        .iter()
+        .any(|a| a.has_finish == Some(true) && a.new == Some(true));
+    ctx.notify(CmdId::UpdateAchievementPushCmd, update).await?;
+    if finished {
+        let groups = ctx
+            .player()?
+            .red_dot
+            .infos(
+                db,
+                vec![crate::types::red_dot_id::RedDotId::AchievementFinish.id()],
+            )
+            .await?
+            .red_dot_infos;
+        push::send_red_dot_groups(ctx, groups).await?;
+    }
+    Ok(())
+}
+
 pub async fn notify_tasks(
     ctx: &mut ConnectionContext,
     tasks: Vec<UserTask>,

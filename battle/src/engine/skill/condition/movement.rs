@@ -1,8 +1,8 @@
 use super::{ParsedConditionKind, parse::parse_fixed};
 
-pub fn position(_: i32, _: &str, args: &[String]) -> Option<ParsedConditionKind> {
+pub fn position(opcode: i32, _: &str, args: &[String]) -> Option<ParsedConditionKind> {
     let [index] = parse_fixed(args)?;
-    (1..=4)
+    (1..=if opcode == 624201 { 5 } else { 4 })
         .contains(&index)
         .then_some(ParsedConditionKind::FormationPosition(index))
 }

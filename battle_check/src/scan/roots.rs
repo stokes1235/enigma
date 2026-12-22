@@ -120,6 +120,25 @@ pub(crate) fn collect_hero_build_roots(
                 );
             }
         }
+        if let Some(group) = db
+            .character_qte_group(hero_id, level, destiny_stone, destiny_rank)
+            .and_then(|id| {
+                db.fight_qte_skillgroup
+                    .iter()
+                    .find(|row| row.qte_goup_id == id)
+            })
+        {
+            for id in [
+                group.active_id,
+                group.passive_id1,
+                group.passive_id2,
+                group.end_id,
+            ] {
+                if id > 0 && seen.insert(id) {
+                    enqueue(skills, id, format!("hero {hero_id} > QTE Portrait {level}"));
+                }
+            }
+        }
         for &rank in &ranks {
             let build = battle::tooling::entity::HeroBuildInput {
                 hero_id,

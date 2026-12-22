@@ -111,7 +111,9 @@ fn visible_pools_at(now_sec: i32) -> Vec<database::models::game::summon::SummonP
         .into_iter()
         .filter(|visible| {
             tables.summon_pool.get(visible.pool_id).is_some_and(|pool| {
-                pool.r#type == 1 || summon_version(&pool.prefab_path) == version
+                pool.r#type == 1
+                    || (40111..=40181).contains(&pool.id)
+                    || summon_version(&pool.prefab_path) == version
             })
         })
         .map(|pool| (pool.pool_id, pool))
@@ -165,6 +167,30 @@ fn scheduled_pools() -> Vec<database::models::game::summon::SummonPoolWindow> {
             offline_time,
             discount_time: pool.discount_time10,
         });
+    }
+    // Native 4.0 schedule, including the returning pool whose artwork still
+    // lives under version_3_4. Keep each opening and close with the version.
+    for (pool_id, online_time) in [
+        (40111, 1798538400),
+        (40121, 1799748000),
+        (40131, 1800957600),
+        (40141, 1797501600),
+        (40151, 1797588000),
+        (40161, 1797501600),
+        (40171, 1799316000),
+        (40181, 1798797600),
+    ] {
+        if let Some(pool) = tables.summon_pool.get(pool_id) {
+            by_pool.insert(
+                pool_id,
+                SummonPoolWindow {
+                    pool_id,
+                    online_time,
+                    offline_time: 1801130399,
+                    discount_time: pool.discount_time10,
+                },
+            );
+        }
     }
     by_pool.into_values().collect()
 }

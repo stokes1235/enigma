@@ -198,6 +198,10 @@ impl BehaviorHandler for Handler {
             };
             let count = *feature.values.get(1)?;
             let act_id = feature.act_id()?;
+            let mut record = crate::engine::skill::buff_act::butterfly_record_skill::ready_info(
+                act_id, feature.values.get(1..)?,
+            )?;
+            record.str_param = Some(format!("{count},{}", context.target.recorded_skill_id));
             return Some(vec![RuleOp::Command(BattleCommand::Buff(
                 BuffCommand::SetState(BuffSetState {
                     origin: super::command_origin(behavior)?,
@@ -205,11 +209,7 @@ impl BehaviorHandler for Handler {
                     buff_uid: feature.buff_uid,
                     ex_info: None,
                     params: None,
-                    act_info: Some(vec![sonettobuf::BuffActInfo {
-                        act_id: Some(act_id),
-                        param: vec![count, context.target.recorded_skill_id],
-                        str_param: Some(format!("{count},{}", context.target.recorded_skill_id)),
-                    }]),
+                    act_info: Some(vec![record]),
                 }),
             ))]);
         }
@@ -1963,6 +1963,7 @@ mod tests {
             [RuleOp::Command(BattleCommand::Buff(BuffCommand::SetState(state)))]
                 if state.act_info.as_ref().and_then(|info| info.first())
                     .and_then(|info| info.str_param.as_deref()) == Some("3,31390111")
+                    && state.act_info.as_ref().unwrap()[0].param == [1, 2, 3, 4, 5, 6, 9, 13]
         ));
     }
 }

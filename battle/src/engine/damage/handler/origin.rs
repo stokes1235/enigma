@@ -315,5 +315,13 @@ fn genesis_multiplier(
     } else {
         0
     };
-    modifiers::genesis_multiplier(managers, source_uid, target_uid).saturating_add(local)
+    modifiers::genesis_multiplier(managers, source_uid, target_uid)
+        .saturating_add(local)
+        .saturating_add(
+            crate::engine::skill::buff_act::qte::incantation_genesis_bonus(
+                managers,
+                source_uid,
+                runtime.skill_id,
+            ),
+        )
 }

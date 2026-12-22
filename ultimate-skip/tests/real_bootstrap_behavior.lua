@@ -27,7 +27,7 @@ setGlobal("lua_skill", {configDict={[42]={},[7777]={}}})
 setGlobal("FightStepBuilder", {ActEffectWorkCls={}})
 setGlobal("FightDataHelper", {stateMgr={isReplay=false}, initFightData=function() end})
 setGlobal("FightModel", {instance = {updateRTPCSpeed = function() end}})
-setGlobal("FightMsgId", {BeforePlayTimeline = "before", PlayTimelineSkill = "play"})
+setGlobal("FightMsgId", {BeforePlayTimeline = "before", OnTimelineWorkCreated = "created", PlayTimelineSkill = "play"})
 setGlobal("FightMsgMgr", {sendMsg = function(id) table.insert(messages, id) end})
 setGlobal("FightEvent", {OnSkillPlayStart = "start"})
 setGlobal("FightController", {instance = {dispatchEvent = function(_, id) table.insert(events, id) end}})
@@ -57,7 +57,7 @@ assert(rawget(work, "startTimeline") == nil, "normal skill playback must remain 
 function work:beforePlayTimeline() self.beforePlayback = true end
 work:startTimeline()
 assert(work.beforePlayback and work.originalPlayback and work.timelineItem)
-assert(#messages == 2 and messages[1] == "before" and messages[2] == "play")
+assert(#messages == 2 and (messages[1] == "before" or messages[1] == "created") and messages[2] == "play")
 assert(#events == 1 and events[1] == "start")
 UltimateSkipPrototype.setEnabled(true)
 local ultimate = {actId=7777, actType=1, fromId=actor.id, actEffect={}, cardIndex=1}

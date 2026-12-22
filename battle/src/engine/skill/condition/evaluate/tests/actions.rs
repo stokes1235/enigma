@@ -5,18 +5,35 @@ fn tower_interval_and_living_team_both_gate_the_compound_rule() {
     init_config();
     let fight = Fight {
         attacker: Some(FightTeam {
-            entitys: vec![FightEntityInfo { uid: Some(10), team_type: Some(1), current_hp: Some(100), ..Default::default() }],
+            entitys: vec![FightEntityInfo {
+                uid: Some(10),
+                team_type: Some(1),
+                current_hp: Some(100),
+                ..Default::default()
+            }],
             ..Default::default()
         }),
         ..Default::default()
     };
     let pool = TargetPool::from_fight(&fight);
     let mut managers = BattleManagers::seeded(&fight);
-    let conditions = crate::engine::skill::condition::parse_conditions(config::configs::get(), "24102&45102#2#2");
-    let matches = |round, managers: &BattleManagers| conditions_match(
-        &conditions, 10, &[10], Some(managers), &pool,
-        TargetContext { current_round: round, ..Default::default() },
+    let conditions = crate::engine::skill::condition::parse_conditions(
+        config::configs::get(),
+        "24102&45102#2#2",
     );
+    let matches = |round, managers: &BattleManagers| {
+        conditions_match(
+            &conditions,
+            10,
+            &[10],
+            Some(managers),
+            &pool,
+            TargetContext {
+                current_round: round,
+                ..Default::default()
+            },
+        )
+    };
     assert!(!matches(1, &managers));
     assert!(matches(2, &managers));
     assert!(!matches(3, &managers));

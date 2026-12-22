@@ -80,8 +80,10 @@ fn task_bonus(type_id: i32, task_id: i32) -> Option<String> {
             .task_weekwalk
             .get(task_id)
             .map(|task| task.bonus.clone()),
-        Some(task_db::TaskType::WeekWalkV2) => tables.task_weekwalk_ver2.get(task_id)
-            .map(|task|task.bonus.clone()),
+        Some(task_db::TaskType::WeekWalkV2) => tables
+            .task_weekwalk_ver2
+            .get(task_id)
+            .map(|task| task.bonus.clone()),
         Some(task_db::TaskType::Activity106) => tables
             .activity106_task
             .get(task_id)
@@ -150,6 +152,10 @@ fn task_bonus(type_id: i32, task_id: i32) -> Option<String> {
             .activity226_task
             .get(task_id)
             .map(|task| task.bonus.clone()),
+        Some(task_db::TaskType::Activity229) => tables
+            .activity229_task
+            .get(task_id)
+            .map(|task| task.bonus.clone()),
         Some(task_db::TaskType::Turnback) => tables
             .turnback_task
             .get(task_id)
@@ -158,6 +164,13 @@ fn task_bonus(type_id: i32, task_id: i32) -> Option<String> {
             .hero_story_task
             .get(task_id)
             .map(|task| task.bonus.clone()),
+        Some(task_db::TaskType::SonnetInterchapter) => {
+            tables.sonnet_task.get(task_id).map(|t| t.bonus.clone())
+        }
+        Some(task_db::TaskType::ConcertFlip) => tables
+            .activity246_task
+            .get(task_id)
+            .map(|t| t.bonus.clone()),
         Some(task_db::TaskType::BattlePass)
         | Some(task_db::TaskType::BpOperAct)
         | Some(task_db::TaskType::ActBp)

@@ -156,7 +156,13 @@ pub fn run_before_ai_round_start(
         append_round_phase(
             &mut action_phase,
             run_round_start_side_skill_mechanics(
-                managers, pool, catalog, determinism, context, 2, &owner_uids,
+                managers,
+                pool,
+                catalog,
+                determinism,
+                context,
+                2,
+                &owner_uids,
             )?,
         );
         append_round_phase(
@@ -181,7 +187,13 @@ pub fn run_before_ai_round_start(
         append(
             &mut result,
             run_round_start_side_skill_mechanics(
-                managers, pool, catalog, determinism, context, 2, &owner_uids,
+                managers,
+                pool,
+                catalog,
+                determinism,
+                context,
+                2,
+                &owner_uids,
             )?,
         );
     }
@@ -474,7 +486,13 @@ pub fn run_round_start_after_ai_split(
         append_round_phase(
             &mut sync_phase,
             run_round_start_side_skill_mechanics(
-                managers, pool, catalog, determinism, context, 1, &owner_uids,
+                managers,
+                pool,
+                catalog,
+                determinism,
+                context,
+                1,
+                &owner_uids,
             )?,
         );
     }
@@ -521,7 +539,13 @@ pub fn run_round_start_after_ai_split(
         append(
             &mut fight_steps,
             run_round_start_side_skill_mechanics(
-                managers, pool, catalog, determinism, context, 1, &owner_uids,
+                managers,
+                pool,
+                catalog,
+                determinism,
+                context,
+                1,
+                &owner_uids,
             )?,
         );
         append(&mut fight_steps, card_cleanup);
@@ -744,6 +768,27 @@ pub fn run_start(
 ) -> Result<(DrainResult, Vec<sonettobuf::CardInfo>), DrainError> {
     let mut opening_ultimate_cards: Option<Vec<sonettobuf::CardInfo>> = None;
     let mut result = DrainResult::default();
+    // The client attaches the eye button on QTEPluginCreate, before any
+    // opening passive can send an energy update for the side.
+    let qte_initializations = managers
+        .qte
+        .initialization_commands()
+        .into_iter()
+        .map(|command| RuleOp::Command(BattleCommand::Qte(command)))
+        .collect::<Vec<_>>();
+    if !qte_initializations.is_empty() {
+        append(
+            &mut result,
+            drain::run(
+                managers,
+                pool,
+                catalog,
+                determinism,
+                context,
+                qte_initializations,
+            )?,
+        );
+    }
     let rouge_opening = crate::rouge::opening(managers, pool);
     if !rouge_opening.is_empty() {
         append(
@@ -804,7 +849,13 @@ pub fn run_start(
             append_opening_round_phase(
                 &mut sync,
                 run_round_start_side_skill_mechanics(
-                    managers, pool, catalog, determinism, context, 1, &owner_uids,
+                    managers,
+                    pool,
+                    catalog,
+                    determinism,
+                    context,
+                    1,
+                    &owner_uids,
                 )?,
             );
             append(&mut result, sync);
@@ -1175,7 +1226,13 @@ pub fn run_start(
             append(
                 &mut result,
                 run_round_start_side_skill_mechanics(
-                    managers, pool, catalog, determinism, context, 1, &owner_uids,
+                    managers,
+                    pool,
+                    catalog,
+                    determinism,
+                    context,
+                    1,
+                    &owner_uids,
                 )?,
             );
         }
@@ -1488,7 +1545,10 @@ fn run_round_start_before_duration(
         let setup_context = if stage == SetupStage::RoundStartCondition
             && priority != effect_time::ROUND_START_INITIAL_DURATION
         {
-            TargetContext { current_round: condition_round, ..context }
+            TargetContext {
+                current_round: condition_round,
+                ..context
+            }
         } else {
             context
         };
@@ -1716,8 +1776,14 @@ fn run_round_start_side_skill_mechanics(
         return Ok(DrainResult::default());
     }
     let mut result = drain::run_group_event(
-        managers, pool, catalog, determinism, context, BattleEvent::RoundStart,
-        drain::ReactionLane::Skills, Some(&[side]),
+        managers,
+        pool,
+        catalog,
+        determinism,
+        context,
+        BattleEvent::RoundStart,
+        drain::ReactionLane::Skills,
+        Some(&[side]),
     )?;
     // This is the same RoundStart event already published for the active
     // actors, not a second event. Preserve any events caused by the skill.

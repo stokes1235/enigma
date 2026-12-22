@@ -1,5 +1,48 @@
 use super::*;
 
+#[tokio::test]
+async fn focus_loadout_reads_persisted_skill_and_rejects_other_stage_choices() {
+    let db = database(76, "focus-loadout").await;
+    assert_eq!(act229_selected_skill(&db, 76, 14010, 1).await.unwrap(), 0);
+    for selected in [1010, 1009, 1201] {
+        modify_act229_skill(&db, 76, 14010, 1, vec![selected])
+            .await
+            .unwrap();
+        assert_eq!(
+            act229_selected_skill(&db, 76, 14010, 1).await.unwrap(),
+            selected
+        );
+        let mut built = battle::dungeon::BuiltFight::from_rouge_snapshot(
+            sonettobuf::Fight {
+                episode_id: Some(2290118),
+                attacker: Some(sonettobuf::FightTeam {
+                    entitys: vec![sonettobuf::FightEntityInfo::default()],
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+            1,
+            vec![],
+            vec![],
+            None,
+        );
+        configure_act229_fight(&mut built, 14010, 1, selected).unwrap();
+        if selected != 1010 {
+            assert!(
+                built.fight.attacker.as_ref().unwrap().entitys[0]
+                    .passive_skill
+                    .contains(&if selected == 1009 {
+                        116390009
+                    } else {
+                        116400004
+                    })
+            );
+        }
+        assert!(configure_act229_fight(&mut built, 14010, 1, 1011).is_err());
+        assert!(configure_act229_fight(&mut built, 14010, 2, selected).is_err());
+    }
+}
+
 async fn database(player_id: i64, username: &str) -> SqlitePool {
     let data_dir = format!("{}/../data/excel2json", env!("CARGO_MANIFEST_DIR"));
     let _ = config::init(&data_dir);
@@ -18,11 +61,57 @@ async fn database(player_id: i64, username: &str) -> SqlitePool {
 }
 
 #[tokio::test]
+async fn combat_chain_focus_legacy_owned_skins_do_not_become_assists_or_lock_out_the_team() {
+    let db = database(85, "focus-assist-sentinel").await;
+    database::models::game::heros::UserHeroModel::new(85, db.clone())
+        .create_hero(3048).await.unwrap();
+    let legacy = vec![Act229HeroNo {
+        hero_id: Some(3048), equip_uids: vec![8501], skin_id: Some(304805),
+    }, Act229HeroNo {
+        hero_id: Some(3066), equip_uids: vec![9901], skin_id: Some(306604),
+    }];
+    let original = serde_json::to_string(&legacy).unwrap();
+    sqlx::query("INSERT INTO user_activity229_stages
+        (user_id,activity_id,stage_id,star,max_star,round,min_round,heroes_json)
+        VALUES (85,14010,1,3,3,5,5,?)")
+        .bind(&original).execute(&db).await.unwrap();
+    let info = act229_info(&db, 85, Some(14010)).await.unwrap();
+    let stage = info.stages.iter().find(|s| s.stage_id == Some(1)).unwrap();
+    assert_eq!(stage.heros[0].skin_id.unwrap_or_default(), 0,
+        "nonzero skinId marks an assist in the native AbyssStageMo");
+    assert_eq!(stage.heros[0].equip_uids, vec![8501]);
+    assert_eq!(stage.heros[1].skin_id, Some(306604),
+        "an unowned legacy assist must keep its display skin");
+    assert_eq!((stage.star, stage.max_star, stage.round), (Some(3), Some(3), Some(5)));
+    let mut corrected = legacy.clone(); corrected[0].skin_id = Some(0);
+    act229_heroes_available(&db, 85, 14010, 1, &corrected).await.unwrap();
+    let stored: String = sqlx::query_scalar("SELECT heroes_json FROM user_activity229_stages
+        WHERE user_id=85 AND activity_id=14010 AND stage_id=1")
+        .fetch_one(&db).await.unwrap();
+    assert_eq!(stored, original, "reading a repaired projection must not reset or overwrite progress");
+}
+
+#[tokio::test]
+async fn combat_chain_focus_explicit_assist_identity_survives_even_if_the_hero_is_owned() {
+    let db = database(86, "focus-explicit-assist").await;
+    database::models::game::heros::UserHeroModel::new(86, db.clone())
+        .create_hero(3048).await.unwrap();
+    let assist = Act229HeroNo {
+        hero_id: Some(3048), equip_uids: vec![], skin_id: Some(304805),
+    };
+    finish_act229_battle(&db, 86, 14010, 1, 4, 3, &[assist.clone()]).await.unwrap();
+    let info = act229_info(&db, 86, Some(14010)).await.unwrap();
+    let stage = info.stages.iter().find(|s| s.stage_id == Some(1)).unwrap();
+    assert_eq!(stage.heros, vec![assist]);
+}
+
+#[tokio::test]
 async fn finish_preserves_best_result_and_reset_only_unlocks_the_team() {
     let db = database(7, "act229").await;
     let heroes = vec![Act229HeroNo {
         hero_id: Some(3143),
         equip_uids: vec![49],
+        skin_id: None,
     }];
 
     let first = finish_act229_battle(&db, 7, 138521, 1, 15, 2, &heroes)
@@ -45,6 +134,7 @@ async fn finish_preserves_best_result_and_reset_only_unlocks_the_team() {
             &[Act229HeroNo {
                 hero_id: Some(3149),
                 equip_uids: vec![50],
+                skin_id: None,
             }],
         )
         .await
@@ -88,6 +178,7 @@ async fn malformed_saved_heroes_do_not_unlock_a_roster() {
     let selected = [Act229HeroNo {
         hero_id: Some(3143),
         equip_uids: Vec::new(),
+        skin_id: None,
     }];
 
     assert!(matches!(

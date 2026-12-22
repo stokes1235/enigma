@@ -557,3 +557,95 @@ fn around_rank_change_records_success_and_rank_floor_failure_in_order() {
             if failure.card_index == 7 && failure.card.skill_id == Some(31080121)
     ));
 }
+
+#[test]
+fn tune_appends_after_free_rituals_and_preserves_the_choice_owner() {
+    crate::test_support::init_config();
+    let card = |uid, skill_id| CardInfo {
+        uid: Some(uid),
+        skill_id: Some(skill_id),
+        temp_card: Some(false),
+        ..Default::default()
+    };
+    let mut manager = CardManager::new(vec![card(30, 31460136)]);
+    manager.set_catalog(crate::catalog::BattleCatalog::try_global().unwrap());
+    let rituals = vec![card(10, 31201133), card(20, 31260132)];
+    manager.set_team_cards(rituals.clone());
+    manager.expose_rituals_before_tuning();
+    for skill in [31202114, 312021215] {
+        manager.add_pending_temporary(crate::engine::manager::card::selected_precast_card(
+            10, 3120, skill,
+        ));
+    }
+    assert_eq!(manager.normal_hand_len(), 1);
+    let play = |hand_index, chosen_skill_id| {
+        CardCommand::Play(CardPlay {
+            origin: ORIGIN,
+            hand_index,
+            target_uid: Some(-1),
+            chosen_skill_id,
+            choice: None,
+            recorded_skill: None,
+        })
+    };
+    manager.execute_command(play(0, None)).unwrap();
+    let hand = manager.visible_cards();
+    assert_eq!(&hand[..2], rituals.as_slice());
+    assert_eq!(
+        manager
+            .execute_command(play(1, Some(31201231)))
+            .unwrap_err(),
+        CardCommandError::InvalidPlaySkill
+    );
+    assert_eq!(manager.visible_cards(), hand);
+    let chosen = manager
+        .execute_command(play(3, Some(31201231)))
+        .unwrap()
+        .played
+        .unwrap();
+    assert_eq!((chosen.caster_uid, chosen.skill_id), (10, 31201231));
+    assert_eq!(chosen.card.skill_id, Some(312021215));
+    let ritual = manager
+        .execute_command(play(0, None))
+        .unwrap()
+        .played
+        .unwrap();
+    assert_eq!(ritual.hand_index, None);
+    manager.finish_tuning_selection();
+    assert_eq!(manager.team_cards(), &rituals[1..]);
+    assert_eq!(manager.hand().len(), 1);
+    assert_eq!(manager.hand()[0].skill_id, Some(31202114));
+}
+
+#[test]
+fn ritual_between_identical_cards_blocks_a_spurious_merge_after_play() {
+    let normal = |owner, skill| CardInfo {
+        uid: Some(owner),
+        skill_id: Some(skill),
+        temp_card: Some(false),
+        ..Default::default()
+    };
+    let mut manager = CardManager::new(vec![normal(40, 31090134), normal(30, 31460241)]);
+    manager.register_skill_group(30, &[31460241, 31460242, 31460243]);
+    manager.set_team_cards(vec![normal(20, 31260132)]);
+    manager.expose_rituals_before_tuning();
+    for skill in [31460241, 31460233] {
+        manager.add_pending_temporary(crate::engine::manager::card::selected_precast_card(
+            30, 3146, skill,
+        ));
+    }
+    manager.play_card(0, Some(-1), None, None).unwrap();
+    assert!(manager.compose_adjacent().is_empty());
+    assert_eq!(
+        manager.play_card(3, Some(-1), None, None).unwrap().skill_id,
+        31460233
+    );
+    assert_eq!(
+        manager.play_card(1, Some(-1), None, None).unwrap().skill_id,
+        31260132
+    );
+    assert_eq!(manager.compose_adjacent(), vec![30]);
+    manager.finish_tuning_selection();
+    assert_eq!(manager.hand()[0].skill_id, Some(31460242));
+    assert!(manager.team_cards().is_empty());
+}

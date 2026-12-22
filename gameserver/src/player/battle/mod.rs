@@ -182,8 +182,12 @@ pub struct PendingDungeonRecord {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct CommittedRound {
+    #[serde(default)]
+    tune_after_rituals: bool,
     request: BeginRoundRequest,
     cloth_skill_opers: Vec<UseClothSkillRequest>,
+    #[serde(default)]
+    merge_generated_cards: Vec<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -201,6 +205,8 @@ struct BattleCheckpoint {
     rounds: Vec<CommittedRound>,
     #[serde(default)]
     pending_cloth_skill_opers: Vec<UseClothSkillRequest>,
+    #[serde(default)]
+    pending_merge_generated_cards: Vec<bool>,
     #[serde(default = "legacy_tuning_default")]
     legacy_tuning: bool,
     #[serde(default)]
@@ -227,6 +233,8 @@ pub(crate) struct RougeBattleSnapshot {
 pub struct Act229BattleContext {
     pub activity_id: i32,
     pub stage_id: i32,
+    #[serde(default)]
+    pub skill_id: i32,
 }
 
 #[allow(dead_code)]
@@ -260,6 +268,7 @@ pub struct ActiveBattle {
     pub(crate) weekwalk_v2_context: Option<logic::exploration::weekwalk_v2::BattleContext>,
     pub(crate) rounds: Vec<CommittedRound>,
     pub(crate) pending_cloth_skill_opers: Vec<UseClothSkillRequest>,
+    pub(crate) pending_merge_generated_cards: Vec<bool>,
     pub(crate) legacy_tuning: bool,
     pub(crate) rouge_snapshot: Option<RougeBattleSnapshot>,
     /// Speculative entry state: saved together with the fight instance, never
@@ -300,6 +309,7 @@ impl Default for ActiveBattle {
             weekwalk_v2_context: None,
             rounds: Vec::new(),
             pending_cloth_skill_opers: Vec::new(),
+            pending_merge_generated_cards: Vec::new(),
             legacy_tuning: false,
             rouge_snapshot: None,
             rouge_entry: None,
@@ -324,15 +334,64 @@ impl ActiveBattle {
         self.runtime.plan_auto_round(request)
     }
 
+    pub fn enter_qte_round(&mut self) -> Result<sonettobuf::EnterQteRoundReply, AppError> {
+        let reply = self
+            .runtime
+            .enter_qte_round()
+            .ok_or(AppError::InvalidRequest)?;
+        // Keep control requests in their original order alongside cloth operations,
+        // so checkpoints can replay a phase between two ordinary card rounds.
+        self.pending_merge_generated_cards
+            .resize(self.pending_cloth_skill_opers.len(), false);
+        self.pending_merge_generated_cards.push(false);
+        self.pending_cloth_skill_opers.push(UseClothSkillRequest {
+            r#type: Some(12),
+            ..Default::default()
+        });
+        Ok(reply)
+    }
+
+    pub fn use_qte_skill(
+        &mut self,
+        request: sonettobuf::UseQteSkillRequest,
+    ) -> Result<sonettobuf::UseQteSkillReply, AppError> {
+        let reply = self
+            .runtime
+            .use_qte_skill(request)
+            .ok_or(AppError::InvalidRequest)?;
+        self.pending_merge_generated_cards
+            .resize(self.pending_cloth_skill_opers.len(), false);
+        self.pending_merge_generated_cards.push(false);
+        self.pending_cloth_skill_opers.push(UseClothSkillRequest {
+            r#type: Some(11),
+            from_id: request.from_id,
+            to_id: request.to_id,
+            ..Default::default()
+        });
+        Ok(reply)
+    }
+
     pub fn use_cloth_skill(
         &mut self,
         request: UseClothSkillRequest,
     ) -> Result<(UseClothSkillReply, Option<RedealCardInfoPush>), AppError> {
+        self.use_cloth_skill_for_replay(request, true)
+    }
+
+    fn use_cloth_skill_for_replay(
+        &mut self,
+        request: UseClothSkillRequest,
+        merge_generated_cards: bool,
+    ) -> Result<(UseClothSkillReply, Option<RedealCardInfoPush>), AppError> {
         let mut next = self.clone();
         let reply = next
             .runtime
-            .use_cloth_skill_with_legacy_tuning(request, next.legacy_tuning)
+            .use_cloth_skill_with_tuning_replay(request, next.legacy_tuning, merge_generated_cards)
             .ok_or(AppError::InvalidRequest)?;
+        next.pending_merge_generated_cards
+            .resize(next.pending_cloth_skill_opers.len(), false);
+        next.pending_merge_generated_cards
+            .push(merge_generated_cards);
         next.pending_cloth_skill_opers.push(request);
         let redeal = next.runtime.take_redeal_card_push();
         *self = next;
@@ -528,6 +587,14 @@ impl ActiveBattle {
         act229_context: Option<Act229BattleContext>,
         seed: u64,
     ) -> Result<Self, AppError> {
+        if let Some(context) = act229_context {
+            crate::logic::activity::configure_act229_fight(
+                &mut built,
+                context.activity_id,
+                context.stage_id,
+                context.skill_id,
+            )?;
+        }
         if let Some(entry) = built
             .rouge
             .as_mut()
@@ -595,6 +662,7 @@ impl ActiveBattle {
             weekwalk_v2_context: None,
             rounds: Vec::new(),
             pending_cloth_skill_opers: Vec::new(),
+            pending_merge_generated_cards: Vec::new(),
             legacy_tuning: false,
             rouge_snapshot,
             rouge_entry: None,
@@ -687,8 +755,11 @@ impl ActiveBattle {
         active.weekwalk_context = checkpoint.weekwalk_context;
         active.weekwalk_v2_context = checkpoint.weekwalk_v2_context;
         active.legacy_tuning = checkpoint.legacy_tuning;
-        active
-            .replay_committed_progress(&checkpoint.rounds, &checkpoint.pending_cloth_skill_opers)?;
+        active.replay_committed_progress(
+            &checkpoint.rounds,
+            &checkpoint.pending_cloth_skill_opers,
+            &checkpoint.pending_merge_generated_cards,
+        )?;
         capture::start(&active, pool, player_id, true).await;
         Ok(active)
     }
@@ -704,6 +775,7 @@ impl ActiveBattle {
             weekwalk_v2_context: self.weekwalk_v2_context.clone(),
             rounds: self.rounds.clone(),
             pending_cloth_skill_opers: self.pending_cloth_skill_opers.clone(),
+            pending_merge_generated_cards: self.pending_merge_generated_cards.clone(),
             legacy_tuning: self.legacy_tuning,
             rouge_snapshot: self.rouge_snapshot.clone(),
         })?)
@@ -769,23 +841,45 @@ impl ActiveBattle {
                 Some(Act229HeroNo {
                     hero_id,
                     equip_uids,
+                    // AbyssStageMo uses nonzero skinId as the assist marker,
+                    // rather than as the display skin of an owned character.
+                    skin_id: if *uid != 0 && group.assist_hero_uid == Some(*uid) {
+                        self.runtime.entity_info(*uid)?.skin
+                    } else {
+                        Some(0)
+                    },
                 })
             })
             .collect()
     }
 
     pub fn oper_records(&self) -> Vec<FightRoundOperRecord> {
-        self.rounds
+        let make = |controls: &[UseClothSkillRequest], opers| FightRoundOperRecord {
+            cloth_skill_opers: controls
+                .iter()
+                .filter(|oper| !matches!(oper.r#type, Some(11 | 12)))
+                .map(cloth_skill_oper_record)
+                .collect(),
+            qte_skill_opers: controls
+                .iter()
+                .filter(|oper| oper.r#type == Some(11))
+                .map(|oper| sonettobuf::UseQteSkillOperRecord {
+                    from_id: oper.from_id,
+                    to_id: oper.to_id,
+                })
+                .collect(),
+            opers,
+        };
+        let mut records: Vec<_> = self
+            .rounds
             .iter()
-            .map(|round| FightRoundOperRecord {
-                cloth_skill_opers: round
-                    .cloth_skill_opers
-                    .iter()
-                    .map(cloth_skill_oper_record)
-                    .collect(),
-                opers: round.request.opers.clone(),
-            })
-            .collect()
+            .map(|round| make(&round.cloth_skill_opers, round.request.opers.clone()))
+            .collect();
+        // A QTE finisher can end the battle before the next BeginRound arrives.
+        if !self.pending_cloth_skill_opers.is_empty() {
+            records.push(make(&self.pending_cloth_skill_opers, Vec::new()));
+        }
+        records
     }
 
     pub fn start_reply(&self) -> StartDungeonReply {
@@ -840,8 +934,10 @@ impl ActiveBattle {
 
     fn record_round(&mut self, request: BeginRoundRequest) {
         self.rounds.push(CommittedRound {
+            tune_after_rituals: true,
             request,
             cloth_skill_opers: std::mem::take(&mut self.pending_cloth_skill_opers),
+            merge_generated_cards: std::mem::take(&mut self.pending_merge_generated_cards),
         });
     }
 
@@ -849,29 +945,60 @@ impl ActiveBattle {
         &mut self,
         rounds: &[CommittedRound],
         pending_cloth_skill_opers: &[UseClothSkillRequest],
+        pending_merge_generated_cards: &[bool],
     ) -> Result<(), AppError> {
-        let replay_cloth = |active: &mut Self, request: &UseClothSkillRequest| {
-            active
-                .use_cloth_skill(*request)
-                .map(|_| ())
-                .map_err(|error| {
-                    AppError::InvalidBattleCheckpoint(format!(
-                        "committed cloth-skill replay failed: {error}"
-                    ))
-                })
+        let replay_cloth = |active: &mut Self, request: &UseClothSkillRequest, merge: bool| {
+            let result = match request.r#type {
+                Some(12) => active.enter_qte_round().map(|_| ()),
+                Some(11) => active
+                    .use_qte_skill(sonettobuf::UseQteSkillRequest {
+                        from_id: request.from_id,
+                        to_id: request.to_id,
+                    })
+                    .map(|_| ()),
+                _ => active
+                    .use_cloth_skill_for_replay(*request, merge)
+                    .map(|_| ()),
+            };
+            result.map_err(|error| {
+                AppError::InvalidBattleCheckpoint(format!(
+                    "committed cloth-skill replay failed: {error}"
+                ))
+            })
         };
         for round in rounds {
-            for request in &round.cloth_skill_opers {
-                replay_cloth(self, request)?;
+            for (index, request) in round.cloth_skill_opers.iter().enumerate() {
+                replay_cloth(
+                    self,
+                    request,
+                    round
+                        .merge_generated_cards
+                        .get(index)
+                        .copied()
+                        .unwrap_or(false),
+                )?;
+            }
+            if !round.tune_after_rituals {
+                self.runtime.restore_pre_fix_tuning_order();
             }
             self.begin_round(round.request.clone()).map_err(|error| {
                 AppError::InvalidBattleCheckpoint(format!(
                     "committed begin-round replay failed: {error}"
                 ))
             })?;
+            if let Some(committed) = self.rounds.last_mut() {
+                committed.tune_after_rituals = round.tune_after_rituals;
+            }
         }
-        for request in pending_cloth_skill_opers {
-            replay_cloth(self, request)?;
+        for (index, request) in pending_cloth_skill_opers.iter().enumerate() {
+            replay_cloth(
+                self,
+                request,
+                pending_merge_generated_cards
+                    .get(index)
+                    .copied()
+                    .unwrap_or(false),
+            )?;
         }
         Ok(())
     }
@@ -911,7 +1038,9 @@ fn average_team_level(team: &sonettobuf::FightTeam) -> Option<i32> {
 
 /// Applies client transport framing after the battle reply is complete.
 /// Framing may encode and compress steps but never filter, reorder, or synthesize them.
-pub(crate) fn compress_round_steps(mut reply: BeginRoundReply) -> Result<BeginRoundReply, AppError> {
+pub(crate) fn compress_round_steps(
+    mut reply: BeginRoundReply,
+) -> Result<BeginRoundReply, AppError> {
     let Some(round) = reply.round.as_mut() else {
         return Ok(reply);
     };

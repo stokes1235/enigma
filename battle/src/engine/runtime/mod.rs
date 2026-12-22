@@ -26,6 +26,7 @@ pub mod determinism;
 pub(crate) mod drain;
 pub(crate) mod executor;
 mod objective;
+mod qte;
 pub(crate) mod record;
 mod resync;
 mod round;
@@ -122,6 +123,9 @@ impl BattleRuntime {
         &self,
         request: &sonettobuf::AutoRoundRequest,
     ) -> sonettobuf::AutoRoundReply {
+        if let Some(reply) = self.plan_qte_auto(request) {
+            return reply;
+        }
         crate::engine::auto_battle::plan(
             request,
             &self.fight,
@@ -193,7 +197,9 @@ impl BattleRuntime {
             team.indicators = self.managers.indicator.snapshot();
             if let Some((entity, energy)) = self.emitter_snapshot() {
                 team.emitter = Some(entity);
-                team.emitter_info = Some(sonettobuf::EmitterInfo { energy: Some(energy) });
+                team.emitter_info = Some(sonettobuf::EmitterInfo {
+                    energy: Some(energy),
+                });
             }
         }
         (fight, self.round.clone())
@@ -330,8 +336,18 @@ impl BattleRuntime {
 
     fn emitter_snapshot(&self) -> Option<(sonettobuf::FightEntityInfo, i32)> {
         use crate::engine::{manager::emitter, mechanic::impromptu::inspiration_key};
-        let energy = self.managers.gauge.get(inspiration_key(emitter::UID))?.current;
-        let mut entity = self.fight.attacker.as_ref()?.emitter.clone().unwrap_or_else(emitter::activation_entity);
+        let energy = self
+            .managers
+            .gauge
+            .get(inspiration_key(emitter::UID))?
+            .current;
+        let mut entity = self
+            .fight
+            .attacker
+            .as_ref()?
+            .emitter
+            .clone()
+            .unwrap_or_else(emitter::activation_entity);
         self.managers.buff.sync_entity(&mut entity);
         Some((entity, energy))
     }
@@ -358,21 +374,34 @@ impl BattleRuntime {
         let Some(team) = &self.fight.attacker else {
             return Vec::new();
         };
-        let mut sources: Vec<_> = team.entitys.iter().chain(&team.sub_entitys)
+        let mut sources: Vec<_> = team
+            .entitys
+            .iter()
+            .chain(&team.sub_entitys)
             .filter_map(|entity| entity.uid)
             .collect();
         // Impromptu can be activated after the opening roster was built.
-        let emitter_uid = team.emitter.as_ref().and_then(|entity| entity.uid).or_else(|| {
-            self.managers.emitter.is_enabled().then_some(crate::engine::manager::emitter::UID)
-        });
-        if let Some(uid) = emitter_uid && !sources.contains(&uid) {
+        let emitter_uid = team
+            .emitter
+            .as_ref()
+            .and_then(|entity| entity.uid)
+            .or_else(|| {
+                self.managers
+                    .emitter
+                    .is_enabled()
+                    .then_some(crate::engine::manager::emitter::UID)
+            });
+        if let Some(uid) = emitter_uid
+            && !sources.contains(&uid)
+        {
             sources.push(uid);
         }
 
-        sources.into_iter()
+        sources
+            .into_iter()
             .map(|hero_uid| FightStatistics {
                 hero_uid: Some(hero_uid),
-                harm: Some(self.managers.hp.total_damage_dealt(hero_uid)),
+                harm: Some(self.managers.hp.resolved_damage_dealt(hero_uid)),
                 hurt: Some(self.managers.hp.total_damage_taken(hero_uid)),
                 heal: Some(self.managers.hp.total_healing_done(hero_uid)),
                 cards: self
@@ -390,21 +419,31 @@ impl BattleRuntime {
                     .buff
                     .added_history_for_owner(hero_uid)
                     .to_vec(),
+                qte_skill_use_count: Some(self.managers.qte.use_count(hero_uid)),
             })
             .collect()
     }
 
     pub fn weekwalk_statistics(&self) -> Vec<sonettobuf::WeekwalkVer2SettleHeroInfo> {
-        self.attack_statistics().into_iter().filter_map(|stats| {
-            let uid=stats.hero_uid?;
-            let hero_id=self.managers.entity.snapshot(uid)?.model_id?;
-            self.catalog_data?.game_data().character.get(hero_id)?;
-            Some(sonettobuf::WeekwalkVer2SettleHeroInfo {
-                hero_id:Some(hero_id),all_harm:stats.harm,all_hurt:stats.hurt,all_heal:stats.heal,
-                single_high_harm:Some(self.managers.hp.peak_damage_dealt(uid)),
-                all_healed:Some(self.managers.hp.total_healing_received(uid)),battle_num:Some(1),
+        self.attack_statistics()
+            .into_iter()
+            .filter_map(|stats| {
+                let uid = stats.hero_uid?;
+                let hero_id = self.managers.entity.snapshot(uid)?.model_id?;
+                if !self.catalog_data?.contains_character(hero_id) {
+                    return None;
+                }
+                Some(sonettobuf::WeekwalkVer2SettleHeroInfo {
+                    hero_id: Some(hero_id),
+                    all_harm: stats.harm,
+                    all_hurt: stats.hurt,
+                    all_heal: stats.heal,
+                    single_high_harm: Some(self.managers.hp.peak_resolved_damage(uid)),
+                    all_healed: Some(self.managers.hp.total_healing_received(uid)),
+                    battle_num: Some(1),
+                })
             })
-        }).collect()
+            .collect()
     }
 
     pub fn extend_battle_rule_skills(
@@ -488,7 +527,8 @@ impl BattleRuntime {
         let absorb_hurt_map_layout = crate::engine::fight::versions::absorb_hurt_map_layout(
             fight.version.unwrap_or_default(),
         );
-        let track_regular_mane = catalog.is_regular_mane_episode(fight.episode_id.unwrap_or_default());
+        let track_regular_mane =
+            catalog.is_regular_mane_episode(fight.episode_id.unwrap_or_default());
 
         Ok(Self {
             catalog_data: Some(catalog),

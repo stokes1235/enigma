@@ -125,13 +125,19 @@ pub async fn on_use_item(ctx: &mut ConnectionContext, req: ClientPacket) -> Resu
     .await
 }
 
-pub async fn on_reset(ctx: &mut ConnectionContext, req: ClientPacket) -> Result<(),AppError> {
+pub async fn on_reset(ctx: &mut ConnectionContext, req: ClientPacket) -> Result<(), AppError> {
     sonettobuf::ResetExploreRequest::decode(&req.data[..])?;
     let step = ctx.player()?.exploration.reset(ctx.state.db).await?;
     ctx.notify(CmdId::ExploreStepPushCmd, ExploreStepPush { steps: vec![ExploreStep { param: Some(
         serde_json::json!({"stepType":1,"x":step.x,"y":step.y,"direction":step.direction}).to_string()
     ) }] }).await?;
-    ctx.send_reply(CmdId::ResetExploreCmd,sonettobuf::ResetExploreReply {},0,req.up_tag).await
+    ctx.send_reply(
+        CmdId::ResetExploreCmd,
+        sonettobuf::ResetExploreReply {},
+        0,
+        req.up_tag,
+    )
+    .await
 }
 
 pub async fn on_move(ctx: &mut ConnectionContext, req: ClientPacket) -> Result<(), AppError> {
@@ -342,35 +348,98 @@ pub async fn on_mark_pop_deep_settle(
         .await
 }
 
-
-pub async fn on_weekwalk_ver2_mark_pop_rule(ctx:&mut ConnectionContext,req:ClientPacket)->Result<(),AppError>{
+pub async fn on_weekwalk_ver2_mark_pop_rule(
+    ctx: &mut ConnectionContext,
+    req: ClientPacket,
+) -> Result<(), AppError> {
     sonettobuf::WeekwalkVer2MarkPopRuleRequest::decode(&req.data[..])?;
-    logic::exploration::weekwalk_v2::mark_rule_read(ctx.state.db,ctx.player()?.id).await?;
-    ctx.send_reply(CmdId::WeekwalkVer2MarkPopRuleCmd,sonettobuf::WeekwalkVer2MarkPopRuleReply{},0,req.up_tag).await
+    logic::exploration::weekwalk_v2::mark_rule_read(ctx.state.db, ctx.player()?.id).await?;
+    ctx.send_reply(
+        CmdId::WeekwalkVer2MarkPopRuleCmd,
+        sonettobuf::WeekwalkVer2MarkPopRuleReply {},
+        0,
+        req.up_tag,
+    )
+    .await
 }
-pub async fn on_weekwalk_ver2_mark_pre_settle(ctx:&mut ConnectionContext,req:ClientPacket)->Result<(),AppError>{
+pub async fn on_weekwalk_ver2_mark_pre_settle(
+    ctx: &mut ConnectionContext,
+    req: ClientPacket,
+) -> Result<(), AppError> {
     sonettobuf::WeekwalkVer2MarkPreSettleRequest::decode(&req.data[..])?;
-    logic::exploration::weekwalk_v2::mark_previous_read(ctx.state.db,ctx.player()?.id).await?;
-    ctx.send_reply(CmdId::WeekwalkVer2MarkPreSettleCmd,sonettobuf::WeekwalkVer2MarkPreSettleReply{},0,req.up_tag).await
+    logic::exploration::weekwalk_v2::mark_previous_read(ctx.state.db, ctx.player()?.id).await?;
+    ctx.send_reply(
+        CmdId::WeekwalkVer2MarkPreSettleCmd,
+        sonettobuf::WeekwalkVer2MarkPreSettleReply {},
+        0,
+        req.up_tag,
+    )
+    .await
 }
-pub async fn on_weekwalk_ver2_reset_layer(ctx:&mut ConnectionContext,req:ClientPacket)->Result<(),AppError>{
-    let m=sonettobuf::WeekwalkVer2ResetLayerRequest::decode(&req.data[..])?;
-    let layer=logic::exploration::weekwalk_v2::reset_layer(ctx.state.db,ctx.player()?.id,
-        m.layer_id.ok_or(AppError::InvalidRequest)?,m.battle_id.ok_or(AppError::InvalidRequest)?).await?;
-    ctx.send_reply(CmdId::WeekwalkVer2ResetLayerCmd,sonettobuf::WeekwalkVer2ResetLayerReply{layer_info:Some(layer)},0,req.up_tag).await
+pub async fn on_weekwalk_ver2_reset_layer(
+    ctx: &mut ConnectionContext,
+    req: ClientPacket,
+) -> Result<(), AppError> {
+    let m = sonettobuf::WeekwalkVer2ResetLayerRequest::decode(&req.data[..])?;
+    let layer = logic::exploration::weekwalk_v2::reset_layer(
+        ctx.state.db,
+        ctx.player()?.id,
+        m.layer_id.ok_or(AppError::InvalidRequest)?,
+        m.battle_id.ok_or(AppError::InvalidRequest)?,
+    )
+    .await?;
+    ctx.send_reply(
+        CmdId::WeekwalkVer2ResetLayerCmd,
+        sonettobuf::WeekwalkVer2ResetLayerReply {
+            layer_info: Some(layer),
+        },
+        0,
+        req.up_tag,
+    )
+    .await
 }
-pub async fn on_weekwalk_ver2_get_settle_info(ctx:&mut ConnectionContext,req:ClientPacket)->Result<(),AppError>{
+pub async fn on_weekwalk_ver2_get_settle_info(
+    ctx: &mut ConnectionContext,
+    req: ClientPacket,
+) -> Result<(), AppError> {
     sonettobuf::WeekwalkVer2GetSettleInfoRequest::decode(&req.data[..])?;
-    let info=logic::exploration::weekwalk_v2::settle_info(ctx.state.db,ctx.player()?.id).await?;
-    ctx.send_reply(CmdId::WeekwalkVer2GetSettleInfoCmd,sonettobuf::WeekwalkVer2GetSettleInfoReply{settle_info:Some(info)},0,req.up_tag).await
+    let info = logic::exploration::weekwalk_v2::settle_info(ctx.state.db, ctx.player()?.id).await?;
+    ctx.send_reply(
+        CmdId::WeekwalkVer2GetSettleInfoCmd,
+        sonettobuf::WeekwalkVer2GetSettleInfoReply {
+            settle_info: Some(info),
+        },
+        0,
+        req.up_tag,
+    )
+    .await
 }
-pub async fn on_weekwalk_ver2_hero_recommend(ctx:&mut ConnectionContext,req:ClientPacket)->Result<(),AppError>{
-    let m=sonettobuf::WeekwalkVer2HeroRecommendRequest::decode(&req.data[..])?;
-    let info=ctx.player()?.exploration.weekwalk_v2_info(ctx.state.db).await?.info.ok_or(AppError::InvalidRequest)?;
-    if !info.layer_infos.iter().any(|l|l.id==m.layer_id && l.element_infos.iter().any(|e|e.element_id==m.element_id)){
+pub async fn on_weekwalk_ver2_hero_recommend(
+    ctx: &mut ConnectionContext,
+    req: ClientPacket,
+) -> Result<(), AppError> {
+    let m = sonettobuf::WeekwalkVer2HeroRecommendRequest::decode(&req.data[..])?;
+    let info = ctx
+        .player()?
+        .exploration
+        .weekwalk_v2_info(ctx.state.db)
+        .await?
+        .info
+        .ok_or(AppError::InvalidRequest)?;
+    if !info
+        .layer_infos
+        .iter()
+        .any(|l| l.id == m.layer_id && l.element_infos.iter().any(|e| e.element_id == m.element_id))
+    {
         return Err(AppError::InvalidRequest);
     }
-    ctx.send_reply(CmdId::WeekwalkVer2HeroRecommendCmd,sonettobuf::WeekwalkVer2HeroRecommendReply{racommends:vec![]},0,req.up_tag).await
+    ctx.send_reply(
+        CmdId::WeekwalkVer2HeroRecommendCmd,
+        sonettobuf::WeekwalkVer2HeroRecommendReply { racommends: vec![] },
+        0,
+        req.up_tag,
+    )
+    .await
 }
 
 pub async fn on_weekwalk_ver2_get_info(

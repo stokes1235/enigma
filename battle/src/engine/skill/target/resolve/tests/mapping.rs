@@ -20,25 +20,50 @@ fn target_1019_selects_bedrock_on_the_casters_team() {
     };
     let pool = TargetPool::from_fight(&fight);
     assert_eq!(pool.entity(-2).unwrap().model_label, 19);
-    assert_eq!(resolve_code(1019, -1, &pool, &mut RoundDeterminism::default()), vec![-2]);
-    assert_eq!(resolve_code(1019, 10, &pool, &mut RoundDeterminism::default()), vec![10]);
+    assert_eq!(
+        resolve_code(1019, -1, &pool, &mut RoundDeterminism::default()),
+        vec![-2]
+    );
+    assert_eq!(
+        resolve_code(1019, 10, &pool, &mut RoundDeterminism::default()),
+        vec![10]
+    );
 }
 
 #[test]
 fn old_answers_target_codes_select_the_matching_boss_on_the_same_side() {
     init_config();
     let labeled = |uid, position, model_id| FightEntityInfo {
-        model_id: Some(model_id), ..entity_at(uid, position)
+        model_id: Some(model_id),
+        ..entity_at(uid, position)
     };
     let pool = TargetPool::from_fight(&Fight {
-        attacker: Some(FightTeam { entitys: vec![labeled(10, 1, 801630301)], ..Default::default() }),
-        defender: Some(FightTeam { entitys: vec![entity_at(-1, 1),
-            labeled(-2, 2, 801630301), labeled(-3, 3, 801630302)], ..Default::default() }),
+        attacker: Some(FightTeam {
+            entitys: vec![labeled(10, 1, 801630301)],
+            ..Default::default()
+        }),
+        defender: Some(FightTeam {
+            entitys: vec![
+                entity_at(-1, 1),
+                labeled(-2, 2, 801630301),
+                labeled(-3, 3, 801630302),
+            ],
+            ..Default::default()
+        }),
         ..Default::default()
     });
-    assert_eq!(resolve_code(1022, -1, &pool, &mut RoundDeterminism::default()), vec![-2]);
-    assert_eq!(resolve_code(1023, -1, &pool, &mut RoundDeterminism::default()), vec![-3]);
-    assert_eq!(resolve_code(1022, 10, &pool, &mut RoundDeterminism::default()), vec![10]);
+    assert_eq!(
+        resolve_code(1022, -1, &pool, &mut RoundDeterminism::default()),
+        vec![-2]
+    );
+    assert_eq!(
+        resolve_code(1023, -1, &pool, &mut RoundDeterminism::default()),
+        vec![-3]
+    );
+    assert_eq!(
+        resolve_code(1022, 10, &pool, &mut RoundDeterminism::default()),
+        vec![10]
+    );
 }
 
 #[test]
@@ -188,13 +213,12 @@ fn captured_ally_slot_targets_select_exact_positions() {
     };
     let pool = TargetPool::from_fight(&fight);
 
-    for (code, uid) in [(124, 10), (125, 11), (127, 13)] {
+    for (code, uid) in [(124, 10), (125, 11), (126, 12), (127, 13)] {
         assert_eq!(
             resolve_code(code, 0, &pool, &mut RoundDeterminism::default()),
             vec![uid]
         );
     }
-    assert!(target_rule(126).is_none());
 }
 
 #[test]

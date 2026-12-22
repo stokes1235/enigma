@@ -1,5 +1,108 @@
 use super::*;
 
+pub(super) async fn use_destiny_level_item(
+    db: &SqlitePool,
+    player_id: i64,
+    item: &config::item::Item,
+    stone_id: i32,
+) -> Result<i32, AppError> {
+    let tables = config::configs::get();
+    let parts = item.effect.split('|').collect::<Vec<_>>();
+    let (rank, level) = parts
+        .first()
+        .and_then(|value| value.split_once('#'))
+        .and_then(|(rank, level)| Some((rank.parse::<i32>().ok()?, level.parse::<i32>().ok()?)))
+        .filter(|(rank, level)| *rank > 0 && *level > 0)
+        .ok_or(AppError::InvalidRequest)?;
+    if parts.get(1).is_some_and(|ids| {
+        ids.split('#')
+            .any(|id| id.parse::<i32>().ok() == Some(stone_id))
+    }) {
+        return Err(AppError::InvalidRequest);
+    }
+    let destiny = tables
+        .character_destiny
+        .iter()
+        .find(|row| {
+            row.facets_id
+                .split('#')
+                .any(|id| id.parse::<i32>().ok() == Some(stone_id))
+        })
+        .ok_or(AppError::InvalidRequest)?;
+    let hero_id = destiny.hero_id;
+    if item.sub_type == ItemSubType::NewDestinyLevelUp as i32
+        && !parts.get(2).is_some_and(|ids| {
+            ids.split('#')
+                .any(|id| id.parse::<i32>().ok() == Some(hero_id))
+        })
+    {
+        return Err(AppError::InvalidRequest);
+    }
+    tables
+        .character_destiny_slot(destiny.slots_id, rank, level)
+        .ok_or(AppError::InvalidRequest)?;
+
+    let mut tx = db.begin().await?;
+    // Reserve the owned item first so another simultaneous use cannot grant
+    // an upgrade without also paying its cost.
+    let costs = reward::RewardSet {
+        items: vec![(item.id as u32, 1)],
+        ..Default::default()
+    };
+    reward::consume(&mut tx, player_id, &costs).await?;
+    let (uid, hero_rank, hero_level, current_rank, current_level, equipped): (
+        i64,
+        i32,
+        i32,
+        i32,
+        i32,
+        i32,
+    ) = sqlx::query_as(
+        "SELECT uid, rank, level, destiny_rank, destiny_level, destiny_stone
+         FROM heroes WHERE user_id = ? AND hero_id = ?",
+    )
+    .bind(player_id)
+    .bind(hero_id)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or(AppError::InvalidRequest)?;
+    if !crate::hero::destiny_available(hero_id, hero_rank, hero_level) {
+        return Err(AppError::InvalidRequest);
+    }
+    let heroes = UserHeroModel::new(player_id, db.clone());
+    let unlocked = heroes
+        .unlock_destiny_stone_in_transaction(&mut tx, hero_id, stone_id)
+        .await?;
+    let needs_progress = (current_rank, current_level) < (rank, level);
+    if !unlocked && !needs_progress {
+        return Err(AppError::InvalidRequest);
+    }
+    if needs_progress
+        && !heroes
+            .update_destiny_progress_in_transaction(
+                &mut tx,
+                hero_id,
+                current_rank,
+                current_level,
+                rank,
+                level,
+            )
+            .await?
+    {
+        return Err(AppError::InvalidRequest);
+    }
+    if equipped == 0 {
+        sqlx::query("UPDATE heroes SET destiny_stone = ? WHERE uid = ? AND user_id = ?")
+            .bind(stone_id)
+            .bind(uid)
+            .bind(player_id)
+            .execute(&mut *tx)
+            .await?;
+    }
+    tx.commit().await?;
+    Ok(hero_id)
+}
+
 pub(super) async fn use_equipment_level_item(
     db: &SqlitePool,
     player_id: i64,

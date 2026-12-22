@@ -81,8 +81,12 @@ mod act229;
 mod act236;
 mod act239;
 mod act243;
+pub mod act244;
+pub mod act245;
+pub mod act246;
 mod dice_hero;
 mod party_game;
+pub(crate) mod version4;
 
 pub use act243::total_stars as activity243_total_stars;
 
@@ -92,9 +96,9 @@ use act107::act107_goods_info;
 use act116::{build_trap, info as act116_info, put_trap, upgrade_element};
 use act123::{act123_infos, act153_infos};
 use act125::{act125_infos, finish_act125_episode};
-pub use act128::settle_act128_score_in_transaction;
 pub(crate) use act128::battle_bond_skills;
 pub use act128::mane_formation;
+pub use act128::settle_act128_score_in_transaction;
 use act128::{
     act128_info, change_act_mode, get_act128_exp, get_act128_milestone_bonus,
     get_act128_total_rewards, get_gallery_infos, reset_act128_team, set_act128_team,
@@ -130,9 +134,11 @@ use act220::{act220_info, finish_act220_episode};
 use act221::{act221_info, act221_select, act221_summon};
 use act225::act225_info;
 use act228::{act228_flip_grid, act228_get_final_bonus, act228_info};
+pub use act229::configure_act229_fight;
 use act229::{
-    act229_battle_episode, act229_heroes_available, act229_info, finish_act229_battle,
-    modify_act229_skill, modify_act229_stage_sub_ids, reset_act229_stage, touch_act229_stage_teams,
+    act229_battle_episode, act229_heroes_available, act229_info, act229_selected_skill,
+    finish_act229_battle, modify_act229_skill, modify_act229_stage_sub_ids, reset_act229_stage,
+    touch_act229_stage_teams,
 };
 pub use act236::Act236ChargeUpdate;
 pub(crate) use act236::{act236_charge_update, active_act236_activity_id_at};

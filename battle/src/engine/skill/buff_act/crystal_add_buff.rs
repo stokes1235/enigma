@@ -76,7 +76,7 @@ pub fn rule_ops(
     let source_uid = action.source_uid;
     let origin = super::command_origin(feature).expect("registered crystal buff act");
     let commands = action
-        .target_uids
+        .attacked_target_uids
         .iter()
         .copied()
         .filter(|target_uid| *target_uid != 0)
@@ -216,6 +216,21 @@ mod tests {
     }
 
     #[test]
+    fn crystal_halo_uses_attacked_targets_and_does_not_debuff_the_casting_ally() {
+        let (mut managers, feature, mut event) = fixture();
+        assert!(managers.emanation.select(10, 101));
+        let BattleEvent::SkillAction(action) = &mut event else { unreachable!() };
+        action.target_uids = vec![-1, 11];
+        action.attacked_target_uids = vec![-1];
+        let ops = rule_ops(&managers, &feature, &event).unwrap();
+        let targets = ops.iter().filter_map(|op| match op {
+            RuleOp::Command(BattleCommand::Buff(BuffCommand::Grant(g))) => Some(g.target_uid),
+            _ => None,
+        }).collect::<Vec<_>>();
+        assert_eq!(targets, vec![-1], "the caster's self-buffs are not attack recipients");
+    }
+
+    #[test]
     fn crystal_link_uses_configured_layer_and_acting_source() {
         let (mut managers, feature, event) = fixture();
         assert!(managers.emanation.select(10, 101));
@@ -271,6 +286,7 @@ mod tests {
             unreachable!()
         };
         action.target_uids = vec![-1, -2, -3];
+        action.attacked_target_uids = action.target_uids.clone();
 
         let outputs = rule_ops(&managers, &feature, &event).unwrap();
         let origin = crate::engine::skill::buff_act::command_origin(&feature).unwrap();

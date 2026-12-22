@@ -5,7 +5,7 @@
 
 local Prototype = {
     enabled = false,
-    version = "0.8.0",
+    version = "0.9.0",
 }
 local MODE_KEY = "CodexUltimateSkipModeV1"
 local traceEnabled = os and os.getenv and os.getenv("R1999_ULTIMATE_FIGHT_TRACE") == "1"

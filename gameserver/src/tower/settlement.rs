@@ -256,6 +256,7 @@ impl TowerLayer {
                 hero_id: Some(hero_id),
                 trial_id: Some(trial_id),
                 equip_uid,
+                skin_id: None,
             });
         }
         Ok(EpisodeNo {

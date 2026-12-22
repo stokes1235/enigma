@@ -660,6 +660,7 @@ pub(crate) fn emit_runtime_ops(
 }
 
 behavior_definitions! {
+    [60351] "ShieldOriginDamage" => super::shield_origin::Handler, ShieldOriginDamage, Immediate, destination;
     [60295] "UnnamedStrengthen" => super::sovereign_enhancement::Handler, SovereignEnhancement, SourceOpening, destination;
     [60296] "UnnamedMoveCard" => super::sovereign_boost::Handler, InitialSovereignBoost, Immediate, destination;
     [20002] "AddExPoint" => super::resource::Handler, AddExPoint, AfterDamage, aggregated_destination, arguments::at_least_one;
@@ -677,6 +678,15 @@ behavior_definitions! {
     [60077] "ChangePowerStress" => super::resource::Handler, ChangePowerStress, Immediate, destination, super::resource::supports_stress;
     [50017] "ChangePower" => super::resource::Handler, ChangePower, Immediate, destination, @route(ConditionRouteOverride::Trigger { key: DefinitionKey::new(19201, "HasBuffId"), event: EventKind::SkillEffectStarted, phase: Some(SkillPhase::Immediate) }), super::resource::supports_power_change;
     [50037] "ChangePower" => super::resource::Handler, ChangePower, Immediate, destination;
+    [60346] "AddClue" => super::clue::Handler, AddClue, Immediate, destination, arguments::positive_value;
+    [60347] "ClueToPower" => super::clue::Handler, ClueToPower, Immediate, destination, arguments::positive_value;
+    [60348] "AddClueExPoint" => super::clue::Handler, AddClueExPoint, Immediate, destination, arguments::positive_value;
+    [60349] "DelClueExPoint" => super::clue::Handler, DelClueExPoint, Immediate, destination, arguments::positive_value;
+    [60340] "CreateQTEEnergy" => super::qte::Handler, CreateQteEnergy, Immediate, destination, super::qte::energy_arguments;
+    [60341] "DescendRitualAddProgress" => crate::engine::skill::buff_act::chant::Handler, DescendRitualAddProgress, Immediate, destination, arguments::positive_value;
+    [60342] "ConsumeBuffLayerAddHeatScale" => crate::engine::mechanic::heat_scale::Handler, ConsumeBuffLayerAddHeatScale, Immediate, destination, crate::engine::mechanic::heat_scale::supports_consume_buff;
+    [60343] "ReplaceQTESkill" => super::qte::Handler, ReplaceQteSkill, Immediate, destination, super::qte::skill_argument;
+    [60344] "SkillRateUpByQTEActionCount" => super::qte::Handler, SkillRateUpByQteActionCount, Immediate, modifier, arguments::positive_value;
     [60144] "RecoverPower" => super::resource::Handler, RecoverPower, Immediate, destination, super::resource::supports_recover_power;
     [60125] "RecoverPowerAndDelCardsUseSkill" => super::resource::Handler, RecoverPowerAndDelCardsUseSkill, Immediate, destination, super::resource::supports_recover_power_and_cast_cards;
     [60187] "AddPowerByCritCount" => super::resource::Handler, AddPowerByCritCount, Immediate, destination, super::resource::supports_power_by_critical_count;
@@ -850,7 +860,7 @@ behavior_definitions! {
     [60061] "MoveFront" => super::movement::Handler, MoveFront, Immediate, once_destination;
     [60062] "MoveBack" => super::movement::Handler, MoveBack, Immediate, once_destination;
     [60063] "MoveChangePosition" => super::movement::Handler, MoveChangePosition, Immediate, once_destination;
-    [60090] "IgnoreResistance" => super::movement::Handler, IgnoreResistance, Immediate, once_destination;
+    [60090] "IgnoreResistance" => super::movement::Handler, IgnoreResistance, SourceOpening, once_destination;
     [100036] "SkillChangeAttackCareer" => super::career::Handler, ChangeAttackCareer, Immediate, modifier;
     [60299] "SetCareerRestraint" => super::career::Handler, SetCareerRestraint, Immediate, modifier, arguments::none;
     [40003] "AddAct" => super::action_point::Handler, AddAct, Immediate, round_modifier_only;
@@ -947,7 +957,7 @@ behavior_definitions! {
     [60033] "AttrFixByLoseHp" => super::attr_fix_by_lost_hp::Handler, AttrFixByLoseHp, Immediate, modifier;
     [60246] "HeatScaleUseSkillAddCount" => crate::engine::mechanic::heat_scale::Handler, HeatScaleUseSkillAddCount, Immediate, destination, arguments::at_least_one;
     [60247] "AddCardRankNext" => crate::engine::mechanic::heat_scale::Handler, AddCardRankNext, Immediate, queue_preparation, arguments::exactly_two;
-    [60281] "AddCardRankByEffectTag" => super::card::Handler, AddCardRankByEffectTag, Immediate, queue_preparation, super::card::supports_rank_by_effect_tag;
+    [60281] "AddCardRankByEffectTag" => super::card::Handler, AddCardRankByEffectTag, Immediate, destination, super::card::supports_rank_by_effect_tag;
     [60283] "BufferflyRecordSkill" => super::card::Handler, BufferflyRecordSkill, Immediate, destination, arguments::none;
     [60287] "ToughnessRecover" => super::toughness::Handler, ToughnessRecover, Immediate, destination;
     [60254] "AddHeatScaleFromBuff" => crate::engine::mechanic::heat_scale::Handler, AddHeatScaleFromBuff, Immediate, destination, arguments::none;

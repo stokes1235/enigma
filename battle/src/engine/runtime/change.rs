@@ -34,6 +34,8 @@ pub enum BattleChange {
     Shield(Box<ShieldChanges>),
     ExPoint(ExPointChanges),
     Eureka(EurekaChanges),
+    Qte(crate::engine::manager::qte::QteChange),
+    Clue(crate::engine::manager::clue::ClueChange),
     Gauge(GaugeChange),
     NuoDiKa(crate::engine::mechanic::nuo_di_ka::NuoDiKaChange),
     Emitter(EmitterChange),

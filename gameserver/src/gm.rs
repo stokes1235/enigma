@@ -699,6 +699,11 @@ async fn grant(state: &'static AppState, player_id: i64, args: &[&str]) -> Resul
             let model = UserHeroModel::new(player_id, (*state.db).clone());
             if model.unlock_skin(id).await? {
                 data.changed_skin_ids.push(id);
+                if let Some(skin) = state.tables.skin.get(id)
+                    && model.has_hero(skin.character_id).await?
+                {
+                    data.changed_hero_ids.push(skin.character_id);
+                }
             }
         }
         MaterialKind::PlayerCloth
@@ -927,7 +932,10 @@ async fn send_snapshot_pushes(state: &'static AppState, data: &GrantData) -> Res
             state,
             data.user_id,
             CmdId::HeroHeroUpdatePushCmd,
-            HeroUpdatePush { hero_updates },
+            HeroUpdatePush {
+                hero_updates,
+                hide_hero_uids: Vec::new(),
+            },
         )
         .await?;
         let player_card = crate::logic::profile::ProfileManager::new(data.user_id)
@@ -1345,7 +1353,7 @@ async fn build_hero_upgrade_catalog(
             destiny_stones,
         });
     }
-    heroes.sort_unstable_by(|left, right| left.name.cmp(&right.name).then(left.id.cmp(&right.id)));
+    heroes.sort_unstable_by_key(|hero| hero.id);
 
     Ok(HeroUpgradeCatalog { heroes })
 }
@@ -1395,15 +1403,7 @@ fn catalog_page(mut materials: Vec<CatalogEntry>, query: &MaterialQuery) -> Cata
     }
 
     // A stable order is important for separately requested pages, even for hash-backed tables.
-    let exact_id = q.parse::<i32>().ok();
-    materials.sort_by_key(|entry| {
-        (
-            Some(entry.id) != exact_id,
-            entry.expired,
-            entry.hidden,
-            entry.id,
-        )
-    });
+    materials.sort_unstable_by_key(|entry| entry.id);
     let total = materials.len();
     let offset = query.offset.unwrap_or_default().min(total);
     let limit = query.limit.unwrap_or(200).min(1000);
@@ -2037,6 +2037,131 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn version4_muip_catalog_has_chinese_names_for_every_localized_entry() {
+        let data_dir = format!("{}/../data/excel2json", env!("CARGO_MANIFEST_DIR"));
+        config::init(&data_dir).unwrap();
+        let tables = config::configs::get();
+        for kind in [
+            MaterialKind::Item,
+            MaterialKind::Currency,
+            MaterialKind::Hero,
+            MaterialKind::Skin,
+            MaterialKind::Equipment,
+            MaterialKind::Building,
+            MaterialKind::BlockPackage,
+            MaterialKind::Antique,
+            MaterialKind::PowerItem,
+            MaterialKind::InsightItem,
+            MaterialKind::PlayerCloth,
+            MaterialKind::SpecialBlock,
+        ] {
+            let page = super::catalog_page(
+                entries_for_kind(tables, kind, None),
+                &super::MaterialQuery {
+                    limit: Some(1000),
+                    ..Default::default()
+                },
+            );
+            assert!(page.items.windows(2).all(|pair| pair[0].id < pair[1].id));
+            for entry in page.items {
+                if entry.language_key.starts_with("language_")
+                    && entry.language_key != "language_10000001"
+                {
+                    assert!(
+                        !entry.name_zh.is_empty(),
+                        "missing Chinese name for {}: {}",
+                        entry.id,
+                        entry.language_key
+                    );
+                }
+            }
+        }
+        for (id, zh) in [
+            (1577, "立于风暴脊"),
+            (1578, "宿命之向背"),
+            (1579, "灵知当齐一"),
+        ] {
+            let row = entries_for_kind(tables, MaterialKind::Equipment, None)
+                .into_iter()
+                .find(|entry| entry.id == id)
+                .unwrap();
+            assert_eq!(row.name_zh, zh);
+        }
+    }
+
+    #[tokio::test]
+    async fn version4_muip_owned_hero_catalog_sorts_ids_and_localizes_reveries() {
+        let data_dir = format!("{}/../data/excel2json", env!("CARGO_MANIFEST_DIR"));
+        config::init(&data_dir).unwrap();
+        let pool = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
+        database::run_migrations(&pool).await.unwrap();
+        sqlx::query("INSERT INTO users (id, username, created_at, updated_at) VALUES (1, 'muip-version4', 0, 0)").execute(&pool).await.unwrap();
+        let heroes = UserHeroModel::new(1, pool.clone());
+        for id in [3163, 3158, 3066, 3155] {
+            heroes.create_hero(id).await.unwrap();
+        }
+        heroes.set_rank_and_level(3066, 4, 150).await.unwrap();
+        let state = AppState::new(pool, config::configs::get());
+        let catalog = build_hero_upgrade_catalog(&state, 1).await.unwrap();
+        assert_eq!(
+            catalog
+                .heroes
+                .iter()
+                .map(|hero| hero.id)
+                .collect::<Vec<_>>(),
+            vec![3066, 3155, 3158, 3163]
+        );
+        assert!(catalog.heroes[1].name.contains("狩勋女巫红弩箭"));
+        assert!(catalog.heroes[3].name.contains("格林杜尔"));
+        assert!(
+            catalog.heroes[0].destiny_stones[0]
+                .name
+                .contains("不曾为世界整除")
+        );
+    }
+
+    #[tokio::test]
+    async fn version4_muip_skin_grant_refreshes_the_owned_hero_wardrobe() {
+        use sonettobuf::{CmdId, HeroUpdatePush, prost::Message};
+        let data_dir = format!("{}/../data/excel2json", env!("CARGO_MANIFEST_DIR"));
+        config::init(&data_dir).unwrap();
+        let db = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
+        database::run_migrations(&db).await.unwrap();
+        sqlx::query("INSERT INTO users (id, username, created_at, updated_at) VALUES (1, 'gm-wardrobe', 0, 0)").execute(&db).await.unwrap();
+        UserHeroModel::new(1, db.clone())
+            .create_hero(3155)
+            .await
+            .unwrap();
+        let state = Box::leak(Box::new(AppState::new(db, config::configs::get())));
+        let (sender, mut receiver) = tokio::sync::mpsc::channel(32);
+        state.register_session(1, sender);
+        super::grant(state, 1, &["5", "315503", "1"]).await.unwrap();
+        let mut refreshed = false;
+        while let Ok(packet) = receiver.try_recv() {
+            if let crate::net::outbound::CommandPacket::Push {
+                cmd_id: CmdId::HeroHeroUpdatePushCmd,
+                body,
+                ..
+            } = packet
+            {
+                let update = HeroUpdatePush::decode(&*body).unwrap();
+                let hero = update
+                    .hero_updates
+                    .iter()
+                    .find(|hero| hero.hero_id == 3155)
+                    .unwrap();
+                assert!(
+                    hero.skin_info_list
+                        .iter()
+                        .any(|skin| skin.skin == Some(315503))
+                );
+                refreshed = true;
+            }
+        }
+        assert!(refreshed);
     }
 
     #[tokio::test]

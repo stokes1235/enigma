@@ -127,6 +127,10 @@ async fn gift_chains_are_persisted_and_inlay_transfers_are_not_reacquisitions() 
 #[tokio::test]
 async fn barter_is_gated_priced_persistent_and_refresh_is_bounded() {
     let (db, manager) = started(&[201, 207, 213]).await;
+    // Random stock can grant a capacity-boosting artefact on purchase. Keep
+    // this price/persistence fixture independent of that acquisition effect.
+    sqlx::query("UPDATE user_rouge_run SET seed=1 WHERE user_id=1 AND season=1")
+        .execute(&db).await.unwrap();
     safe_zone(&db, manager, 111).await;
     let map = manager
         .piece_talk_select(&db, 1, 111, 111, 1, 1002)

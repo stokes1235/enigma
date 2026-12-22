@@ -33,6 +33,9 @@ function test_camera_preparation_and_fallback()
     local previousDecode, previousSplit = cjson.decode, string.splitToNumber
     local previousCamera = CameraMgr.instance.getVirtualCameraGO
     local previousPreload, previousFlowStart = FightPreloadOneTimelineRefWork, FightWorkFlowSequence.onStart
+    local previousAsset, previousLoader, previousAdd = FightWorkTimelineAssetItem, FightLoaderComponent, FightWorkItem.addComponent
+    local previousGameResMgr, previousTLHelper = GameResMgr, FightTLHelper
+    local previousScene, previousLoaderMgr = FightGameMgr.sceneLevelMgr, FightGameMgr.loaderMgr
     local root = {transform = {x = 1.25, y = -0.5, z = 3}}
     local metadataReads, cameraMoves = 0, 0
     gohelper = {isNil = function(value) return value == nil end}
@@ -61,6 +64,18 @@ function test_camera_preparation_and_fallback()
         self.owner:setTimelineAssetItem({})
         self:onDone(true)
     end
+    -- 4.0 loads through a loader component instead of the 3.9 preload work.
+    FightLoaderComponent = {}
+    function FightWorkItem:addComponent() return {} end
+    GameResMgr = {IsFromEditorDir = false}
+    FightGameMgr.loaderMgr = {getAsset = function() return {assetItem = {}} end}
+    FightGameMgr.sceneLevelMgr = {levelId = 35201}
+    FightTLHelper = {getTLJsonData = function()
+        metadataReads = metadataReads + 1
+        return {36, {"9,1,-2"}}
+    end}
+    FightWorkTimelineAssetItem = class("CameraTestAsset", FightWorkItem)
+    function FightWorkTimelineAssetItem:onStart() self:onDone(true) end
 
     resetState()
     UltimateSkipPrototype.setEnabled(true)
@@ -127,6 +142,9 @@ function test_camera_preparation_and_fallback()
     cjson.decode, string.splitToNumber = previousDecode, previousSplit
     CameraMgr.instance.getVirtualCameraGO = previousCamera
     FightPreloadOneTimelineRefWork, FightWorkFlowSequence.onStart = previousPreload, previousFlowStart
+    FightWorkTimelineAssetItem, FightLoaderComponent, FightWorkItem.addComponent = previousAsset, previousLoader, previousAdd
+    GameResMgr, FightTLHelper = previousGameResMgr, previousTLHelper
+    FightGameMgr.sceneLevelMgr, FightGameMgr.loaderMgr = previousScene, previousLoaderMgr
 end
 
 function test_damage_heal_once()
@@ -462,6 +480,8 @@ function test_reported_ultimate_variants_and_device_slots()
         {31445131,3144,"falangyan_314403_unique"},
         {302554312,3025,"xingti2hao_302501_unique"},
         {31450135,3145,"huishengyao_314503_unique"},
+        {31555131,3155,"sxnwhnj_315501_unique"},
+        {31580139,3158,"deleike_315801_unique1"},
     }
     for i, data in ipairs(cases) do
         local skillId, modelId, variant, device = unpack(data)

@@ -13,6 +13,49 @@ pub struct BuiltFight {
 }
 
 impl BuiltFight {
+    /// Activity loadouts encode `rule type#skill`, unlike battle rules' `side#rule`.
+    pub fn apply_attacker_skill_rules(
+        &mut self,
+        tables: &config::GameDB,
+        rules: &str,
+    ) -> Result<()> {
+        use crate::engine::fight::rules::{ATTACKER_SIDE_UID, OwnedBattleSkill};
+        let entries = rules
+            .split('|')
+            .filter(|entry| !entry.is_empty())
+            .map(|entry| {
+                let (kind, skill) = entry
+                    .split_once('#')
+                    .ok_or_else(|| anyhow::anyhow!("invalid activity skill rule {entry}"))?;
+                let kind: i32 = kind.parse()?;
+                let skill: i32 = skill.parse()?;
+                anyhow::ensure!(
+                    matches!(kind, 1 | 6) && tables.skill.get(skill).is_some(),
+                    "unsupported activity skill rule {entry}"
+                );
+                Ok((kind, skill))
+            })
+            .collect::<Result<Vec<_>>>()?;
+        for (kind, skill_id) in entries {
+            if kind == 6 {
+                let skill = OwnedBattleSkill {
+                    owner_uid: ATTACKER_SIDE_UID,
+                    skill_id,
+                };
+                if !self.battle_rule_skills.contains(&skill) {
+                    self.battle_rule_skills.push(skill);
+                }
+            } else if let Some(team) = self.fight.attacker.as_mut() {
+                for hero in team.entitys.iter_mut().chain(&mut team.sub_entitys) {
+                    if !hero.passive_skill.contains(&skill_id) {
+                        hero.passive_skill.push(skill_id);
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
     pub fn apply_attacker_rules(&mut self, tables: &config::GameDB, rules: &[i32]) -> Result<()> {
         use crate::engine::fight::rules::{ATTACKER_SIDE_UID, AdditionRuleType, OwnedBattleSkill};
         for id in rules {

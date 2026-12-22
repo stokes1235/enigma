@@ -83,6 +83,9 @@ pub struct TargetContext {
     pub battle_id: i32,
     pub current_round: i32,
     pub runtime_target_uid: i64,
+    /// The enemy selected by the current player card, retained by reactions
+    /// even when the card itself resolves on its caster or the allied team.
+    pub selected_enemy_target_uid: i64,
     pub causing_skill_target_uid: i64,
     pub event_source_uid: i64,
     pub logic_target: i32,

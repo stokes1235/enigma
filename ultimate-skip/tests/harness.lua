@@ -231,6 +231,8 @@ function makeEntity(id, hp, mySide, modelId)
     function entity.buff:delBuff() self.removed = self.removed + 1 end
     function entity:getMO() return self.mo end
     function entity:isMySide() return mySide end
+    function entity:resetSpineMat() end
+    function entity:resetAnimState() end
     entities[id] = entity
     return entity
 end

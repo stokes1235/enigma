@@ -231,7 +231,78 @@ impl ServerConfig {
         }
 
         let content = std::fs::read_to_string(path)?;
-        Ok(toml::from_str(&content)?)
+        let mut config: Self = toml::from_str(&content)?;
+        config.apply_version_activity_schedule();
+        Ok(config)
+    }
+
+    /// Upgrade existing 3.9 external configs as well as newly created configs.
+    /// The 4.0 release uses one closing time for every newly added activity.
+    fn apply_version_activity_schedule(&mut self) {
+        let was_sorted = self
+            .activity
+            .schedule
+            .windows(2)
+            .all(|rows| rows[0].id < rows[1].id);
+        for row in Self::template()
+            .activity
+            .schedule
+            .into_iter()
+            .filter(|row| (14001..=14043).contains(&row.id) || row.id == 14228)
+        {
+            if let Some(existing) = self.activity.schedule.iter_mut().find(|r| r.id == row.id) {
+                existing.end_time = row.end_time;
+                // The client derives each Mane boss's opening from this timestamp.
+                if row.id == 14009 || existing.start_time >= existing.end_time {
+                    existing.start_time = row.start_time;
+                }
+                if row.id == 14009 {
+                    existing.is_unlock = true;
+                }
+            } else {
+                self.activity.schedule.push(row);
+            }
+        }
+        if was_sorted {
+            self.activity.schedule.sort_by_key(|row| row.id);
+        }
+        // Extend existing external configurations without replacing custom periods.
+        if !self
+            .weekwalk_v2
+            .schedule
+            .iter()
+            .any(|row| row.time_id == 23)
+        {
+            self.weekwalk_v2.schedule.push(
+                Self::template()
+                    .weekwalk_v2
+                    .schedule
+                    .into_iter()
+                    .find(|row| row.time_id == 23)
+                    .expect("4.0 next Weekwalk v2 period"),
+            );
+            self.weekwalk_v2.schedule.sort_by_key(|row| row.time_id);
+        }
+        let story = Self::template()
+            .activity
+            .hero_story_schedule
+            .into_iter()
+            .find(|row| row.story_id == 34)
+            .expect("4.0 hero story schedule");
+        if let Some(existing) = self
+            .activity
+            .hero_story_schedule
+            .iter_mut()
+            .find(|row| row.story_id == 34)
+        {
+            existing.end_time = story.end_time;
+            existing.start_time_resident = story.start_time_resident;
+        } else {
+            self.activity.hero_story_schedule.push(story);
+            self.activity
+                .hero_story_schedule
+                .sort_by_key(|row| row.story_id);
+        }
     }
 
     pub fn resolve_paths(&mut self, config_dir: &Path) {
@@ -414,7 +485,7 @@ mod tests {
         assert_eq!(cfg.rouge2.initial_attributes.len(), 61);
         assert_eq!(cfg.rouge2.initial_update_order.len(), 16);
         assert!(cfg.activity.schedule.iter().any(|row| row.id == 13930));
-        assert_eq!(cfg.activity.hero_story_schedule.len(), 33);
+        assert_eq!(cfg.activity.hero_story_schedule.len(), 34);
 
         std::fs::remove_dir_all(dir).unwrap();
     }
@@ -426,6 +497,146 @@ mod tests {
 
         let config: ServerConfig = template.try_into().unwrap();
         assert_eq!(config.weekwalk_v2.schedule[0].time_id, 21);
+    }
+
+    #[test]
+    fn version4_migrates_existing_schedules_and_keeps_openings() {
+        let mut config = ServerConfig::template();
+        config.activity.schedule.retain(|row| row.id < 14000);
+        config
+            .activity
+            .hero_story_schedule
+            .retain(|row| row.story_id != 34);
+        config.apply_version_activity_schedule();
+        let rows: Vec<_> = config
+            .activity
+            .schedule
+            .iter()
+            .filter(|row| (14001..=14043).contains(&row.id) || row.id == 14228)
+            .collect();
+        assert_eq!(rows.len(), 36);
+        assert!(
+            rows.iter()
+                .all(|row| row.end_time == 1801130399000 && row.start_time < row.end_time)
+        );
+        assert!(rows.iter().all(|row| row.id != 14040));
+        let start = config
+            .activity
+            .schedule
+            .iter()
+            .find(|row| row.id == 14021)
+            .unwrap()
+            .start_time;
+        config
+            .activity
+            .schedule
+            .iter_mut()
+            .find(|row| row.id == 14021)
+            .unwrap()
+            .end_time = start + 100;
+        config.apply_version_activity_schedule();
+        let row = config
+            .activity
+            .schedule
+            .iter()
+            .find(|row| row.id == 14021)
+            .unwrap();
+        assert_eq!((row.start_time, row.end_time), (start, 1801130399000));
+        assert_eq!(
+            config
+                .activity
+                .hero_story_schedule
+                .iter()
+                .find(|row| row.story_id == 34)
+                .unwrap()
+                .end_time,
+            1801130399
+        );
+        assert!(
+            config
+                .activity
+                .schedule
+                .windows(2)
+                .all(|rows| rows[0].id < rows[1].id)
+        );
+    }
+
+    #[test]
+    fn version4_external_config_opens_mane_extends_lilya_and_adds_next_weekwalk() {
+        let mut old = ServerConfig::template();
+        let mane = old
+            .activity
+            .schedule
+            .iter_mut()
+            .find(|row| row.id == 14009)
+            .unwrap();
+        mane.start_time = 1797501600000;
+        mane.is_unlock = false;
+        old.activity
+            .schedule
+            .iter_mut()
+            .find(|row| row.id == 14013)
+            .unwrap()
+            .end_time = 1798711199000;
+        old.weekwalk_v2.schedule.retain(|row| row.time_id != 23);
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("enigma-config-upgrade-{stamp}"));
+        std::fs::create_dir_all(&dir).unwrap();
+        old.paths.excel_data = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .unwrap()
+            .join("data/excel2json");
+        old.database.path = dir.join("db/sonetto.db");
+        let path = dir.join("config.toml");
+        let original = toml::to_string(&old).unwrap();
+        std::fs::write(&path, &original).unwrap();
+        let mut upgraded = ServerConfig::load_or_create(&path).unwrap();
+        upgraded.validate_paths().unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
+        let mane = upgraded
+            .activity
+            .schedule
+            .iter()
+            .find(|row| row.id == 14009)
+            .unwrap();
+        assert!(mane.is_unlock);
+        assert_eq!(mane.start_time + 14 * 86400000, 1797501600000);
+        assert_eq!(mane.end_time, 1801130399000);
+        assert_eq!(
+            upgraded
+                .activity
+                .schedule
+                .iter()
+                .find(|row| row.id == 14013)
+                .unwrap()
+                .end_time,
+            1801130399000
+        );
+        let next = upgraded
+            .weekwalk_v2
+            .schedule
+            .iter_mut()
+            .find(|row| row.time_id == 23)
+            .unwrap();
+        assert_eq!(next.start_time, 1798797600000);
+        next.pop_rule = false;
+        let customized_start = next.start_time + 86400000;
+        next.start_time = customized_start;
+        std::fs::write(&path, toml::to_string(&upgraded).unwrap()).unwrap();
+        let reloaded = ServerConfig::load_or_create(&path).unwrap();
+        let periods: Vec<_> = reloaded
+            .weekwalk_v2
+            .schedule
+            .iter()
+            .filter(|row| row.time_id == 23)
+            .collect();
+        assert_eq!(periods.len(), 1);
+        assert_eq!(periods[0].start_time, customized_start);
+        assert!(!periods[0].pop_rule);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
@@ -507,7 +718,7 @@ mod tests {
     fn missing_hero_story_schedule_uses_embedded_default() {
         let activity: ActivityConfig = toml::from_str("schedule = []").unwrap();
 
-        assert_eq!(activity.hero_story_schedule.len(), 33);
+        assert_eq!(activity.hero_story_schedule.len(), 34);
     }
 
     #[test]

@@ -11,7 +11,7 @@ use sonettobuf::{AutoRoundRequest, FightGroup, FightStep};
 
 const OWNER: i64 = 30_000_001;
 
-fn opening(hero: HeroBuildInput) -> Result<BattleRuntime, String> {
+pub(super) fn opening(hero: HeroBuildInput) -> Result<BattleRuntime, String> {
     let catalog = BattleCatalog::new(crate::test_support::game_data());
     let roster = BattleRoster {
         user_id: 1,

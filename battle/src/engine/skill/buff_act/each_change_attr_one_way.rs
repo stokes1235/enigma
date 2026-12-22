@@ -26,6 +26,7 @@ pub fn supports(args: &[i32]) -> bool {
                         | AttrId::MentalDef
                         | AttrId::CriticalTechnique
                         | AttrId::CriticalDmg
+                        | AttrId::DmgBonus
                 )
             ) && *rate >= 0 && *cap >= 0
     )
@@ -215,7 +216,8 @@ mod tests {
         assert!(supports(&[AttrId::Hp.id(), 100, 1_550]));
         assert!(supports(&[AttrId::CriticalDmg.id(), 200, 480]));
         assert!(!supports(&[AttrId::Attack.id(), 80]));
-        assert!(!supports(&[AttrId::DmgBonus.id(), 80, 250]));
+        assert!(supports(&[AttrId::DmgBonus.id(), 80, 250]));
+        assert!(!supports(&[AttrId::CriticalRate.id(), 80, 250]));
     }
 
     fn grant(managers: &mut BattleManagers, buff_id: i32) -> BattleEvent {

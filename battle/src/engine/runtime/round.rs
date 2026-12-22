@@ -199,6 +199,8 @@ impl BattleRuntime {
         let context = crate::engine::skill::target::TargetContext {
             battle_id: self.fight.battle_id.unwrap_or_default(),
             current_round: self.round_state.cur_round,
+            selected_enemy_target_uid: selected_enemy_target(&commands_from_opers(&request.opers), &pool)
+                .unwrap_or_default(),
             ..Default::default()
         };
         let settlement_context = crate::engine::skill::target::TargetContext {
@@ -496,19 +498,28 @@ impl BattleRuntime {
             )?);
         }
         if runs_phase_two {
-            let wave_entry_condition_uids = std::mem::take(&mut self.wave_entry_condition_uids);
-            let before_ai = schedule::run_before_ai_round_start(
-                &mut self.managers,
-                &pool,
-                catalog,
-                &mut self.determinism,
-                context,
-                active_round,
-                &wave_entry_condition_uids,
-                (uses_action_phase_power_clear && !wave_defeated_after_attacker_settlement)
-                    .then_some(2),
-            )
-            .map_err(|error| format!("{error:?}"))?;
+            // An extra player round skips the enemy turn, including its start
+            // passives and duration ticks. Starting it here would add another
+            // Reconstruction layer without advancing the actual round number.
+            // Enemy post-settlement reactions (e.g. Mane dog summons) still run
+            // below, after either type of player round.
+            let before_ai = if is_extra_round {
+                Default::default()
+            } else {
+                let wave_entry_condition_uids = std::mem::take(&mut self.wave_entry_condition_uids);
+                schedule::run_before_ai_round_start(
+                    &mut self.managers,
+                    &pool,
+                    catalog,
+                    &mut self.determinism,
+                    context,
+                    active_round,
+                    &wave_entry_condition_uids,
+                    (uses_action_phase_power_clear && !wave_defeated_after_attacker_settlement)
+                        .then_some(2),
+                )
+                .map_err(|error| format!("{error:?}"))?
+            };
             ai_turn.observe(&before_ai);
             fight_steps.extend(project_result(
                 before_ai,

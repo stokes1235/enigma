@@ -5701,6 +5701,8 @@ pub struct Act182AutoChessGameInfo {
     pub boss_id: ::core::option::Option<i32>,
     #[prost(int32, optional, tag = "10")]
     pub cardpack_id: ::core::option::Option<i32>,
+    #[prost(int32, optional, tag = "11")]
+    pub mutation_id: ::core::option::Option<i32>,
 }
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -8853,6 +8855,8 @@ pub struct Act229HeroNo {
     pub hero_id: ::core::option::Option<i32>,
     #[prost(int64, repeated, packed = "false", tag = "2")]
     pub equip_uids: ::prost::alloc::vec::Vec<i64>,
+    #[prost(int32, optional, tag = "3")]
+    pub skin_id: ::core::option::Option<i32>,
 }
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -9809,6 +9813,10 @@ pub struct ActEffect {
     pub device_area_info: ::core::option::Option<FightDeviceAreaInfo>,
     #[prost(string, optional, tag = "28")]
     pub json_param: ::core::option::Option<::prost::alloc::string::String>,
+    #[prost(message, optional, tag = "29")]
+    pub qte_info: ::core::option::Option<FightQteInfo>,
+    #[prost(message, optional, tag = "30")]
+    pub clue_position: ::core::option::Option<FightCluePosition>,
 }
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -11395,6 +11403,8 @@ pub struct AssistHeroInfo {
     pub destiny_stone: ::core::option::Option<i32>,
     #[prost(string, optional, tag = "22")]
     pub extra_str: ::core::option::Option<::prost::alloc::string::String>,
+    #[prost(int32, repeated, packed = "false", tag = "23")]
+    pub role_badge_ids: ::prost::alloc::vec::Vec<i32>,
 }
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -12306,6 +12316,10 @@ pub struct AutoChessMaster {
     pub buff_container: ::core::option::Option<AutoChessBuffContainer>,
     #[prost(int32, repeated, packed = "false", tag = "7")]
     pub collection_ids: ::prost::alloc::vec::Vec<i32>,
+    #[prost(int32, repeated, packed = "false", tag = "8")]
+    pub mutation_ids: ::prost::alloc::vec::Vec<i32>,
+    #[prost(int32, optional, tag = "9")]
+    pub lose_streak: ::core::option::Option<i32>,
 }
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -12410,8 +12424,10 @@ pub struct AutoChessScene {
     pub fight: ::core::option::Option<AutoChessFight>,
     #[prost(message, optional, tag = "3")]
     pub mall: ::core::option::Option<AutoChessMall>,
-    #[prost(message, optional, tag = "6")]
+    #[prost(message, optional, tag = "4")]
     pub base_info: ::core::option::Option<AutoChessBaseInfo>,
+    #[prost(string, optional, tag = "5")]
+    pub ext_info: ::core::option::Option<::prost::alloc::string::String>,
 }
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -13233,7 +13249,7 @@ pub struct BuyDoubleBonusRequest {
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[serde(default)]
-#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct BuyGoodsReply {
     #[prost(int32, required, tag = "1")]
     pub store_id: i32,
@@ -13243,11 +13259,13 @@ pub struct BuyGoodsReply {
     pub num: i32,
     #[prost(int32, optional, tag = "4")]
     pub select_cost: ::core::option::Option<i32>,
+    #[prost(int32, repeated, packed = "false", tag = "5")]
+    pub deduction_item_indices: ::prost::alloc::vec::Vec<i32>,
 }
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[serde(default)]
-#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct BuyGoodsRequest {
     #[prost(int32, required, tag = "1")]
     pub store_id: i32,
@@ -13257,6 +13275,8 @@ pub struct BuyGoodsRequest {
     pub num: i32,
     #[prost(int32, optional, tag = "4")]
     pub select_cost: ::core::option::Option<i32>,
+    #[prost(int32, repeated, packed = "false", tag = "5")]
+    pub deduction_item_indices: ::prost::alloc::vec::Vec<i32>,
 }
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -18631,6 +18651,8 @@ pub struct FightEntityInfo {
     pub is_broken: ::core::option::Option<bool>,
     #[prost(int32, optional, tag = "45")]
     pub ex_point_max: ::core::option::Option<i32>,
+    #[prost(int32, optional, tag = "46")]
+    pub qte_skill_group: ::core::option::Option<i32>,
 }
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -19056,6 +19078,8 @@ pub struct FightRound {
     pub total_step: ::core::option::Option<i32>,
     #[prost(bytes = "vec", optional, tag = "19")]
     pub fight_step_bytes: ::core::option::Option<::prost::alloc::vec::Vec<u8>>,
+    #[prost(int32, optional, tag = "20")]
+    pub qte_total_hurt: ::core::option::Option<i32>,
 }
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -19066,6 +19090,8 @@ pub struct FightRoundOperRecord {
     pub cloth_skill_opers: ::prost::alloc::vec::Vec<UseClothSkillOperRecord>,
     #[prost(message, repeated, tag = "2")]
     pub opers: ::prost::alloc::vec::Vec<BeginRoundOper>,
+    #[prost(message, repeated, tag = "3")]
+    pub qte_skill_opers: ::prost::alloc::vec::Vec<UseQteSkillOperRecord>,
 }
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -19128,6 +19154,8 @@ pub struct FightStatistics {
     pub cards: ::prost::alloc::vec::Vec<UseCardStatistics>,
     #[prost(int32, repeated, packed = "false", tag = "6")]
     pub get_buffs: ::prost::alloc::vec::Vec<i32>,
+    #[prost(int32, optional, tag = "7")]
+    pub qte_skill_use_count: ::core::option::Option<i32>,
 }
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -19297,6 +19325,10 @@ pub struct FightTeam {
     pub device_card_deck_size: ::core::option::Option<i32>,
     #[prost(message, optional, tag = "25")]
     pub device_area: ::core::option::Option<FightDeviceAreaInfo>,
+    #[prost(message, optional, tag = "26")]
+    pub qte_info: ::core::option::Option<FightQteInfo>,
+    #[prost(message, optional, tag = "27")]
+    pub clue_area: ::core::option::Option<FightClueAreaInfo>,
 }
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -21984,6 +22016,10 @@ pub struct GetAct182RandomMasterReply {
     pub activity_id: ::core::option::Option<i32>,
     #[prost(int32, repeated, packed = "false", tag = "2")]
     pub master_id: ::prost::alloc::vec::Vec<i32>,
+    #[prost(int32, repeated, packed = "false", tag = "3")]
+    pub cardpack_ids: ::prost::alloc::vec::Vec<i32>,
+    #[prost(int32, optional, tag = "4")]
+    pub mutation_id: ::core::option::Option<i32>,
 }
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -25605,6 +25641,8 @@ pub struct HeroInfoListReply {
     pub all_hero_skin: ::prost::alloc::vec::Vec<i32>,
     #[prost(message, repeated, tag = "4")]
     pub birthday_infos: ::prost::alloc::vec::Vec<HeroBirthdayInfo>,
+    #[prost(int64, repeated, packed = "false", tag = "5")]
+    pub hide_hero_uids: ::prost::alloc::vec::Vec<i64>,
 }
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -25738,6 +25776,8 @@ pub struct HeroNo {
     pub equip_uid: ::prost::alloc::vec::Vec<i64>,
     #[prost(int32, optional, tag = "3")]
     pub trial_id: ::core::option::Option<i32>,
+    #[prost(int32, optional, tag = "4")]
+    pub skin_id: ::core::option::Option<i32>,
 }
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -25800,7 +25840,7 @@ pub struct HeroRedDotReadRequest {
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[serde(default)]
-#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct HeroSimpleInfo {
     #[prost(int32, required, tag = "1")]
     pub hero_id: i32,
@@ -25812,6 +25852,8 @@ pub struct HeroSimpleInfo {
     pub ex_skill_level: ::core::option::Option<i32>,
     #[prost(int32, optional, tag = "5")]
     pub skin: ::core::option::Option<i32>,
+    #[prost(message, repeated, tag = "6")]
+    pub wears: ::prost::alloc::vec::Vec<RoleBadgeWear>,
 }
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -25904,6 +25946,10 @@ pub struct HeroSpAttribute {
     pub play_drop_rate2: ::core::option::Option<i32>,
     #[prost(int32, optional, tag = "37")]
     pub device_skill_rate: ::core::option::Option<i32>,
+    #[prost(int32, optional, tag = "38")]
+    pub qte_skill_dmg_add: ::core::option::Option<i32>,
+    #[prost(int32, optional, tag = "39")]
+    pub qte_skill_dmg_reduce: ::core::option::Option<i32>,
 }
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -26264,6 +26310,8 @@ pub struct HeroUnit {
 pub struct HeroUpdatePush {
     #[prost(message, repeated, tag = "1")]
     pub hero_updates: ::prost::alloc::vec::Vec<HeroInfo>,
+    #[prost(int64, repeated, packed = "false", tag = "2")]
+    pub hide_hero_uids: ::prost::alloc::vec::Vec<i64>,
 }
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -40733,7 +40781,7 @@ pub struct TowerComposeGetInfoRequest {
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[serde(default)]
-#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+#[derive(Clone, PartialEq, ::prost::Message)]
 pub struct TowerComposeHero {
     #[prost(int32, optional, tag = "1")]
     pub pos: ::core::option::Option<i32>,
@@ -40743,6 +40791,8 @@ pub struct TowerComposeHero {
     pub trial_id: ::core::option::Option<i32>,
     #[prost(int64, optional, tag = "4")]
     pub mind_id: ::core::option::Option<i64>,
+    #[prost(message, optional, tag = "5")]
+    pub assist_hero_info: ::core::option::Option<AssistHeroInfo>,
 }
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -41010,6 +41060,8 @@ pub struct TowerDeepHero {
     pub hero_id: ::core::option::Option<i32>,
     #[prost(int32, optional, tag = "2")]
     pub trial_id: ::core::option::Option<i32>,
+    #[prost(int32, optional, tag = "3")]
+    pub skin_id: ::core::option::Option<i32>,
 }
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -46947,6 +46999,110 @@ pub enum CmdId {
     MinorLimitLoginTimePushCmd = 26459,
     /// / Original: MinorPlayTimeOutPush
     MinorPlayTimeOutPushCmd = 31345,
+
+    // Added from the 4.0 client command table.
+    /// Original: Act244SettleEpisodeRequest / Act244SettleEpisodeReply
+    Act244SettleEpisodeCmd = -31644,
+    /// Original: CollegeWorldMapSlotOperRequest / CollegeWorldMapSlotOperReply
+    CollegeWorldMapSlotOperCmd = -26779,
+    /// Original: RoleBadgeWearRequest / RoleBadgeWearReply
+    RoleBadgeWearCmd = -26299,
+    /// Original: CollegeCharacterUpgradeRequest / CollegeCharacterUpgradeReply
+    CollegeCharacterUpgradeCmd = -26116,
+    /// Original: SonnetGetInfoRequest / SonnetGetInfoReply
+    SonnetGetInfoCmd = -25813,
+    /// Original: CollegeBuildingLockEntryRequest / CollegeBuildingLockEntryReply
+    CollegeBuildingLockEntryCmd = -23152,
+    /// Original: CollegeBuildingConfirmEntryRequest / CollegeBuildingConfirmEntryReply
+    CollegeBuildingConfirmEntryCmd = -22891,
+    /// Original: CollegeEventOptionRequest / CollegeEventOptionReply
+    CollegeEventOptionCmd = -22878,
+    /// Original: CollegeBuildingUpgradeRequest / CollegeBuildingUpgradeReply
+    CollegeBuildingUpgradeCmd = -19715,
+    /// Original: SonnetConsumeWordRequest / SonnetConsumeWordReply
+    SonnetConsumeWordCmd = -15691,
+    /// Original: Act246ScratchRequest / Act246ScratchReply
+    Act246ScratchCmd = -14154,
+    /// Original: CollegePushs
+    CollegePushsCmd = -13222,
+    /// Original: CollegeMilestoneActiveNodeRequest / CollegeMilestoneActiveNodeReply
+    CollegeMilestoneActiveNodeCmd = -11751,
+    /// Original: Act244ModifyTeamIndexRequest / Act244ModifyTeamIndexReply
+    Act244ModifyTeamIndexCmd = -10127,
+    /// Original: CollegeClientDataUpdateRequest / CollegeClientDataUpdateReply
+    CollegeClientDataUpdateCmd = -9565,
+    /// Original: RoleBadgeUpdatePush
+    RoleBadgeUpdatePushCmd = -9543,
+    /// Original: ItemSubTypeUsePush
+    ItemSubTypeUsePushCmd = -8056,
+    /// Original: GetAct244InfoRequest / GetAct244InfoReply
+    GetAct244InfoCmd = -8010,
+    /// Original: Act244ResetTalentRequest / Act244ResetTalentReply
+    Act244ResetTalentCmd = -3275,
+    /// Original: CollegeSceneInfoRequest / CollegeSceneInfoReply
+    CollegeSceneInfoCmd = -2079,
+    /// Original: UseQTESkillRequest / UseQTESkillReply
+    UseQteSkillCmd = -327,
+    /// Original: CollegeCharacterDismissRequest / CollegeCharacterDismissReply
+    CollegeCharacterDismissCmd = 240,
+    /// Original: SonnetWordPush
+    SonnetWordPushCmd = 1231,
+    /// Original: Act244ReceiveStarBonusRequest / Act244ReceiveStarBonusReply
+    Act244ReceiveStarBonusCmd = 4622,
+    /// Original: Act244StartEpisodeRequest / Act244StartEpisodeReply
+    Act244StartEpisodeCmd = 5953,
+    /// Original: AssistRecordGetInfoRequest / AssistRecordGetInfoReply
+    AssistRecordGetInfoCmd = 7987,
+    /// Original: CollegeEndRoundRequest / CollegeEndRoundReply
+    CollegeEndRoundCmd = 10598,
+    /// Original: Act244ReceiveChallengeBonusRequest / Act244ReceiveChallengeBonusReply
+    Act244ReceiveChallengeBonusCmd = 11255,
+    /// Original: EnterQTERoundRequest / EnterQTERoundReply
+    EnterQteRoundCmd = 12115,
+    /// Original: GetPayDiamondInfoRequest / GetPayDiamondInfoReply
+    GetPayDiamondInfoCmd = 12557,
+    /// Original: Act245SummonRequest / Act245SummonReply
+    Act245SummonCmd = 13387,
+    /// Original: RoleBadgeGetInfoRequest / RoleBadgeGetInfoReply
+    RoleBadgeGetInfoCmd = 15010,
+    /// Original: Act244ModifyTeamRequest / Act244ModifyTeamReply
+    Act244ModifyTeamCmd = 16249,
+    /// Original: GetAct246InfoRequest / GetAct246InfoReply
+    GetAct246InfoCmd = 16442,
+    /// Original: CollegeBuildingSlotOperRequest / CollegeBuildingSlotOperReply
+    CollegeBuildingSlotOperCmd = 16525,
+    /// Original: Act245GetInfoRequest / Act245GetInfoReply
+    Act245GetInfoCmd = 17304,
+    /// Original: Act244EpisodePush
+    Act244EpisodePushCmd = 17511,
+    /// Original: CollegeBuildingRecruitmentRequest / CollegeBuildingRecruitmentReply
+    CollegeBuildingRecruitmentCmd = 17575,
+    /// Original: AssistRecordGetDungeonRecordRequest / AssistRecordGetDungeonRecordReply
+    AssistRecordGetDungeonRecordCmd = 17622,
+    /// Original: CollegeHotfix1Request / CollegeHotfix1Reply
+    CollegeHotfix1Cmd = 21994,
+    /// Original: CollegeHotfix2Request / CollegeHotfix2Reply
+    CollegeHotfix2Cmd = 21995,
+    /// Original: CollegeHotfix3Request / CollegeHotfix3Reply
+    CollegeHotfix3Cmd = 21996,
+    /// Original: Act244ActiveTalentRequest / Act244ActiveTalentReply
+    Act244ActiveTalentCmd = 21998,
+    /// Original: MainSceneLoadCompleteRequest / MainSceneLoadCompleteReply
+    MainSceneLoadCompleteCmd = 22890,
+    /// Original: SonnetUseWordRequest / SonnetUseWordReply
+    SonnetUseWordCmd = 27144,
+    /// Original: CollegeBuildingRecruitmentConfirmRequest / CollegeBuildingRecruitmentConfirmReply
+    CollegeBuildingRecruitmentConfirmCmd = 27381,
+    /// Original: CollegeBuildingRefinedRequest / CollegeBuildingRefinedReply
+    CollegeBuildingRefinedCmd = 27986,
+    /// Original: Act244ItemPush
+    Act244ItemPushCmd = 28493,
+    /// Original: CollegeMilestoneClaimRequest / CollegeMilestoneClaimReply
+    CollegeMilestoneClaimCmd = 30461,
+    /// Original: CollegeMilestoneReadStateRequest / CollegeMilestoneReadStateReply
+    CollegeMilestoneReadStateCmd = 31252,
+    /// Original: Act244UpgradeHeroRequest / Act244UpgradeHeroReply
+    Act244UpgradeHeroCmd = 32608,
 }
 impl CmdId {
     /// String value of the enum field names used in the ProtoBuf definition.
@@ -46955,6 +47111,58 @@ impl CmdId {
     /// (if the ProtoBuf definition does not change) and safe for programmatic use.
     pub fn as_str_name(&self) -> &'static str {
         match self {
+            Self::Act244SettleEpisodeCmd => "Act244SettleEpisodeCmd",
+            Self::CollegeWorldMapSlotOperCmd => "CollegeWorldMapSlotOperCmd",
+            Self::RoleBadgeWearCmd => "RoleBadgeWearCmd",
+            Self::CollegeCharacterUpgradeCmd => "CollegeCharacterUpgradeCmd",
+            Self::SonnetGetInfoCmd => "SonnetGetInfoCmd",
+            Self::CollegeBuildingLockEntryCmd => "CollegeBuildingLockEntryCmd",
+            Self::CollegeBuildingConfirmEntryCmd => "CollegeBuildingConfirmEntryCmd",
+            Self::CollegeEventOptionCmd => "CollegeEventOptionCmd",
+            Self::CollegeBuildingUpgradeCmd => "CollegeBuildingUpgradeCmd",
+            Self::SonnetConsumeWordCmd => "SonnetConsumeWordCmd",
+            Self::Act246ScratchCmd => "Act246ScratchCmd",
+            Self::CollegePushsCmd => "CollegePushsCmd",
+            Self::CollegeMilestoneActiveNodeCmd => "CollegeMilestoneActiveNodeCmd",
+            Self::Act244ModifyTeamIndexCmd => "Act244ModifyTeamIndexCmd",
+            Self::CollegeClientDataUpdateCmd => "CollegeClientDataUpdateCmd",
+            Self::RoleBadgeUpdatePushCmd => "RoleBadgeUpdatePushCmd",
+            Self::ItemSubTypeUsePushCmd => "ItemSubTypeUsePushCmd",
+            Self::GetAct244InfoCmd => "GetAct244InfoCmd",
+            Self::Act244ResetTalentCmd => "Act244ResetTalentCmd",
+            Self::CollegeSceneInfoCmd => "CollegeSceneInfoCmd",
+            Self::UseQteSkillCmd => "UseQteSkillCmd",
+            Self::CollegeCharacterDismissCmd => "CollegeCharacterDismissCmd",
+            Self::SonnetWordPushCmd => "SonnetWordPushCmd",
+            Self::Act244ReceiveStarBonusCmd => "Act244ReceiveStarBonusCmd",
+            Self::Act244StartEpisodeCmd => "Act244StartEpisodeCmd",
+            Self::AssistRecordGetInfoCmd => "AssistRecordGetInfoCmd",
+            Self::CollegeEndRoundCmd => "CollegeEndRoundCmd",
+            Self::Act244ReceiveChallengeBonusCmd => "Act244ReceiveChallengeBonusCmd",
+            Self::EnterQteRoundCmd => "EnterQteRoundCmd",
+            Self::GetPayDiamondInfoCmd => "GetPayDiamondInfoCmd",
+            Self::Act245SummonCmd => "Act245SummonCmd",
+            Self::RoleBadgeGetInfoCmd => "RoleBadgeGetInfoCmd",
+            Self::Act244ModifyTeamCmd => "Act244ModifyTeamCmd",
+            Self::GetAct246InfoCmd => "GetAct246InfoCmd",
+            Self::CollegeBuildingSlotOperCmd => "CollegeBuildingSlotOperCmd",
+            Self::Act245GetInfoCmd => "Act245GetInfoCmd",
+            Self::Act244EpisodePushCmd => "Act244EpisodePushCmd",
+            Self::CollegeBuildingRecruitmentCmd => "CollegeBuildingRecruitmentCmd",
+            Self::AssistRecordGetDungeonRecordCmd => "AssistRecordGetDungeonRecordCmd",
+            Self::CollegeHotfix1Cmd => "CollegeHotfix1Cmd",
+            Self::CollegeHotfix2Cmd => "CollegeHotfix2Cmd",
+            Self::CollegeHotfix3Cmd => "CollegeHotfix3Cmd",
+            Self::Act244ActiveTalentCmd => "Act244ActiveTalentCmd",
+            Self::MainSceneLoadCompleteCmd => "MainSceneLoadCompleteCmd",
+            Self::SonnetUseWordCmd => "SonnetUseWordCmd",
+            Self::CollegeBuildingRecruitmentConfirmCmd => "CollegeBuildingRecruitmentConfirmCmd",
+            Self::CollegeBuildingRefinedCmd => "CollegeBuildingRefinedCmd",
+            Self::Act244ItemPushCmd => "Act244ItemPushCmd",
+            Self::CollegeMilestoneClaimCmd => "CollegeMilestoneClaimCmd",
+            Self::CollegeMilestoneReadStateCmd => "CollegeMilestoneReadStateCmd",
+            Self::Act244UpgradeHeroCmd => "Act244UpgradeHeroCmd",
+
             Self::LoginCmd => "LoginCmd",
             Self::ReconnectCmd => "ReconnectCmd",
             Self::ForceLogoutCmd => "ForceLogoutCmd",
@@ -48669,6 +48877,58 @@ impl CmdId {
     /// Creates an enum from field names used in the ProtoBuf definition.
     pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
         match value {
+            "Act244SettleEpisodeCmd" => Some(Self::Act244SettleEpisodeCmd),
+            "CollegeWorldMapSlotOperCmd" => Some(Self::CollegeWorldMapSlotOperCmd),
+            "RoleBadgeWearCmd" => Some(Self::RoleBadgeWearCmd),
+            "CollegeCharacterUpgradeCmd" => Some(Self::CollegeCharacterUpgradeCmd),
+            "SonnetGetInfoCmd" => Some(Self::SonnetGetInfoCmd),
+            "CollegeBuildingLockEntryCmd" => Some(Self::CollegeBuildingLockEntryCmd),
+            "CollegeBuildingConfirmEntryCmd" => Some(Self::CollegeBuildingConfirmEntryCmd),
+            "CollegeEventOptionCmd" => Some(Self::CollegeEventOptionCmd),
+            "CollegeBuildingUpgradeCmd" => Some(Self::CollegeBuildingUpgradeCmd),
+            "SonnetConsumeWordCmd" => Some(Self::SonnetConsumeWordCmd),
+            "Act246ScratchCmd" => Some(Self::Act246ScratchCmd),
+            "CollegePushsCmd" => Some(Self::CollegePushsCmd),
+            "CollegeMilestoneActiveNodeCmd" => Some(Self::CollegeMilestoneActiveNodeCmd),
+            "Act244ModifyTeamIndexCmd" => Some(Self::Act244ModifyTeamIndexCmd),
+            "CollegeClientDataUpdateCmd" => Some(Self::CollegeClientDataUpdateCmd),
+            "RoleBadgeUpdatePushCmd" => Some(Self::RoleBadgeUpdatePushCmd),
+            "ItemSubTypeUsePushCmd" => Some(Self::ItemSubTypeUsePushCmd),
+            "GetAct244InfoCmd" => Some(Self::GetAct244InfoCmd),
+            "Act244ResetTalentCmd" => Some(Self::Act244ResetTalentCmd),
+            "CollegeSceneInfoCmd" => Some(Self::CollegeSceneInfoCmd),
+            "UseQteSkillCmd" => Some(Self::UseQteSkillCmd),
+            "CollegeCharacterDismissCmd" => Some(Self::CollegeCharacterDismissCmd),
+            "SonnetWordPushCmd" => Some(Self::SonnetWordPushCmd),
+            "Act244ReceiveStarBonusCmd" => Some(Self::Act244ReceiveStarBonusCmd),
+            "Act244StartEpisodeCmd" => Some(Self::Act244StartEpisodeCmd),
+            "AssistRecordGetInfoCmd" => Some(Self::AssistRecordGetInfoCmd),
+            "CollegeEndRoundCmd" => Some(Self::CollegeEndRoundCmd),
+            "Act244ReceiveChallengeBonusCmd" => Some(Self::Act244ReceiveChallengeBonusCmd),
+            "EnterQteRoundCmd" => Some(Self::EnterQteRoundCmd),
+            "GetPayDiamondInfoCmd" => Some(Self::GetPayDiamondInfoCmd),
+            "Act245SummonCmd" => Some(Self::Act245SummonCmd),
+            "RoleBadgeGetInfoCmd" => Some(Self::RoleBadgeGetInfoCmd),
+            "Act244ModifyTeamCmd" => Some(Self::Act244ModifyTeamCmd),
+            "GetAct246InfoCmd" => Some(Self::GetAct246InfoCmd),
+            "CollegeBuildingSlotOperCmd" => Some(Self::CollegeBuildingSlotOperCmd),
+            "Act245GetInfoCmd" => Some(Self::Act245GetInfoCmd),
+            "Act244EpisodePushCmd" => Some(Self::Act244EpisodePushCmd),
+            "CollegeBuildingRecruitmentCmd" => Some(Self::CollegeBuildingRecruitmentCmd),
+            "AssistRecordGetDungeonRecordCmd" => Some(Self::AssistRecordGetDungeonRecordCmd),
+            "CollegeHotfix1Cmd" => Some(Self::CollegeHotfix1Cmd),
+            "CollegeHotfix2Cmd" => Some(Self::CollegeHotfix2Cmd),
+            "CollegeHotfix3Cmd" => Some(Self::CollegeHotfix3Cmd),
+            "Act244ActiveTalentCmd" => Some(Self::Act244ActiveTalentCmd),
+            "MainSceneLoadCompleteCmd" => Some(Self::MainSceneLoadCompleteCmd),
+            "SonnetUseWordCmd" => Some(Self::SonnetUseWordCmd),
+            "CollegeBuildingRecruitmentConfirmCmd" => Some(Self::CollegeBuildingRecruitmentConfirmCmd),
+            "CollegeBuildingRefinedCmd" => Some(Self::CollegeBuildingRefinedCmd),
+            "Act244ItemPushCmd" => Some(Self::Act244ItemPushCmd),
+            "CollegeMilestoneClaimCmd" => Some(Self::CollegeMilestoneClaimCmd),
+            "CollegeMilestoneReadStateCmd" => Some(Self::CollegeMilestoneReadStateCmd),
+            "Act244UpgradeHeroCmd" => Some(Self::Act244UpgradeHeroCmd),
+
             "LoginCmd" => Some(Self::LoginCmd),
             "ReconnectCmd" => Some(Self::ReconnectCmd),
             "ForceLogoutCmd" => Some(Self::ForceLogoutCmd),

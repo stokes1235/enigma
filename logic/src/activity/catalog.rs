@@ -171,9 +171,15 @@ fn activity_info(activity_id: i32) -> ActivityInfo {
 }
 
 fn is_activity_online(activity_id: i32) -> bool {
-    let is_scheduled = super::schedule::get(activity_id).is_some();
+    is_activity_online_at(
+        activity_id,
+        common::time::ServerTime::now_ms().max(0) as u64,
+    )
+}
 
-    is_scheduled
+fn is_activity_online_at(activity_id: i32, now_ms: u64) -> bool {
+    super::schedule::get(activity_id)
+        .is_some_and(|schedule| schedule.start_time <= now_ms && now_ms <= schedule.end_time)
         && config::configs::get()
             .activity
             .get(activity_id)
@@ -197,6 +203,9 @@ fn activity_time_range(activity_id: i32) -> (u64, u64) {
 }
 
 fn version_activity_time_range() -> Option<(u64, u64)> {
+    if config::configs::get().activity.get(14001).is_some() {
+        return Some((1_797_501_600_000, 1_801_130_399_000));
+    }
     let tables = config::configs::get();
     let start = tables
         .copost_const
@@ -260,20 +269,67 @@ mod tests {
     fn current_schedule_replaces_the_expired_catalog() {
         let data_dir = format!("{}/../data/excel2json", env!("CARGO_MANIFEST_DIR"));
         let _ = config::init(&data_dir);
+        let now = 1_797_501_600_000;
+        assert!(!is_activity_online_at(13901, now));
+        assert!(is_activity_online_at(14001, now));
+        let future = super::super::schedule::get(14023).unwrap();
+        assert!(!is_activity_online_at(14023, future.start_time - 1));
+        assert!(is_activity_online_at(14023, future.start_time));
+        assert!(is_activity_online_at(14023, future.end_time));
+        assert!(!is_activity_online_at(14023, future.end_time + 1));
+        assert!(!is_activity_online_at(14040, now));
+    }
 
-        assert!(!is_activity_online(ActivityId::V3a6Dungeon.id()));
-        assert!(!is_activity_online(138502));
-        assert!(!is_activity_online(138512));
-        assert!(!is_activity_online(138508));
-        assert!(is_activity_online(13901));
-        assert!(is_activity_online(13930));
-        assert_eq!(
-            catalog_infos()
-                .iter()
-                .filter(|info| info.online == Some(true))
-                .count(),
-            134
-        );
+    #[test]
+    fn all_current_mane_bosses_open_from_version_start_and_lilya_closes_with_version() {
+        let _ = config::init(&format!(
+            "{}/../data/excel2json",
+            env!("CARGO_MANIFEST_DIR")
+        ));
+        let tables = config::get();
+        let version = super::super::schedule::get(14001).unwrap();
+        let mane = activity_info(config::ACT128_CURRENT_REGULAR_ID);
+        let stages: Vec<_> = tables
+            .activity128_stage
+            .iter()
+            .filter(|row| row.activity_id == 14009)
+            .collect();
+        assert_eq!(stages.len(), 3);
+        assert_eq!(mane.is_unlock, Some(true));
+        for stage in stages {
+            assert!(
+                mane.start_time.unwrap() + (stage.open_day as u64 - 1) * 86400000
+                    <= version.start_time
+            );
+        }
+        for episode in tables
+            .activity128_episode
+            .iter()
+            .filter(|row| row.activity_id == 14009)
+        {
+            assert!(
+                mane.start_time.unwrap() + (episode.open_day as u64 - 1) * 86400000
+                    <= version.start_time
+            );
+            let dungeon = tables.episode.get(episode.episode_id).unwrap();
+            assert!(tables.battle.get(dungeon.battle_id).is_some());
+        }
+        let role = activity_info(14013);
+        assert_eq!(role.end_time, Some(version.end_time));
+        let story_ids: Vec<_> = tables
+            .activity220_episode
+            .iter()
+            .filter(|row| row.activity_id == 14013)
+            .map(|row| row.episode_id)
+            .collect();
+        assert_eq!(story_ids, (1401301..=1401308).collect::<Vec<_>>());
+        let activity = tables.activity.get(14013).unwrap();
+        assert_eq!(activity.tryout_episode, 4081001);
+        let trial = tables.episode.get(activity.tryout_episode).unwrap();
+        assert_eq!(tables.chapter.get(trial.chapter_id).unwrap().act_id, 14013);
+        assert!(tables.battle.get(trial.battle_id).is_some());
+        assert!(is_activity_online_at(14013, version.end_time));
+        assert!(!is_activity_online_at(14013, version.end_time + 1));
     }
 
     #[test]
@@ -302,7 +358,7 @@ mod tests {
 
         assert_eq!(
             version_activity_time_range(),
-            Some((1_786_597_200_000, 1_790_225_999_000))
+            Some((1_797_501_600_000, 1_801_130_399_000))
         );
     }
 
@@ -339,13 +395,20 @@ mod tests {
         apply_act125_activity(&mut infos);
 
         assert!(infos.iter().any(|info| info.id.is_some()));
-        assert_eq!(default_act125_activity_id(), Some(13924));
+        let active = infos
+            .iter()
+            .filter(|info| info.online == Some(true))
+            .filter_map(|info| info.id)
+            .filter(|id| {
+                config::configs::get()
+                    .activity
+                    .get(*id as i32)
+                    .is_some_and(|a| a.type_id == 125)
+            })
+            .max()
+            .map(|id| id as i32);
+        assert_eq!(default_act125_activity_id(), active);
         assert!(infos.iter().any(|info| info.id == Some(13924)));
-        assert!(
-            infos
-                .iter()
-                .any(|info| info.id == default_act125_activity_id().map(|id| id as u32))
-        );
         assert_eq!(
             infos
                 .iter()

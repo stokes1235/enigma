@@ -1,0 +1,328 @@
+{
+  "provenance": "Visible first burst rotation from BV1fLaw6QEFd (0-84s). Initial base attributes/equipment from user battle 622; video does not expose resonance, base/derived attributes, exact crit rolls or draw seed. This is a same-order simulation, not an exact official numeric replay. At 57.5s the queued Lilya skill 1 clearly has two lit stars; the other selected attacks show one. Rhiannon empowered skill 1 uses rank 1. Exactly seven selected cards are visible at 47s; the following blue card is Rhiannon generated pursuit 31460183, not an eighth selected 37 card. Final first burst display is 97823759 at 83s (57850323 at 80s excludes finisher).",
+  "seed": 7179786283208193665,
+  "heroes": [
+    {
+      "attributes": {
+        "attack": 2484,
+        "defense": 847,
+        "hp": 9889,
+        "mdefense": 847,
+        "multiHpIdx": 0,
+        "multiHpNum": 0,
+        "technic": 571
+      },
+      "buffs": [],
+      "career": 2,
+      "destinyRank": 0,
+      "destinyStone": 0,
+      "equipUid": 30000369,
+      "equips": [
+        {
+          "breakLv": null,
+          "equipId": 1577,
+          "equipLv": 60,
+          "equipUid": 30000369,
+          "refineLv": 5
+        }
+      ],
+      "hp": 9889,
+      "level": 180,
+      "maxHp": 9889,
+      "modelId": 3155,
+      "moxie": 0,
+      "passiveSkillIds": [
+        31554141,
+        31550142,
+        31554143,
+        31551140,
+        437715,
+        31555154,
+        31555155,
+        109400121,
+        109400122
+      ],
+      "portraitLevel": 5,
+      "position": 1,
+      "powers": [],
+      "shield": 0,
+      "skillGroup1": [
+        31554111,
+        31554112,
+        31554113
+      ],
+      "skillGroup2": [
+        31554121,
+        31554122,
+        31554123
+      ],
+      "skinId": 315502,
+      "trialEquip": {
+        "breakLv": null,
+        "equipId": null,
+        "equipLv": null,
+        "equipUid": null,
+        "refineLv": null
+      },
+      "trialId": 0,
+      "uid": 20000133,
+      "ultimateSkillId": 31555131
+    },
+    {
+      "attributes": {
+        "attack": 2447,
+        "defense": 911,
+        "hp": 9876,
+        "mdefense": 1027,
+        "multiHpIdx": 0,
+        "multiHpNum": 0,
+        "technic": 436
+      },
+      "buffs": [],
+      "career": 2,
+      "destinyRank": 4,
+      "destinyStone": 306601,
+      "equipUid": 30000368,
+      "equips": [
+        {
+          "breakLv": null,
+          "equipId": 1579,
+          "equipLv": 60,
+          "equipUid": 30000368,
+          "refineLv": 5
+        }
+      ],
+      "hp": 9876,
+      "level": 180,
+      "maxHp": 9876,
+      "modelId": 3066,
+      "moxie": 0,
+      "passiveSkillIds": [
+        306641491,
+        30660151,
+        306611621,
+        306601961,
+        437915,
+        306651521,
+        306601531,
+        109400121,
+        109400122
+      ],
+      "portraitLevel": 5,
+      "position": 2,
+      "powers": [
+        {
+          "max": 5,
+          "num": 0,
+          "powerId": 1
+        }
+      ],
+      "shield": 0,
+      "skillGroup1": [
+        306641111,
+        306641121,
+        306641131
+      ],
+      "skillGroup2": [
+        306631211,
+        306631221,
+        306631231
+      ],
+      "skinId": 306605,
+      "trialEquip": {
+        "breakLv": null,
+        "equipId": null,
+        "equipLv": null,
+        "equipUid": null,
+        "refineLv": null
+      },
+      "trialId": 0,
+      "uid": 20000031,
+      "ultimateSkillId": 306651321
+    },
+    {
+      "attributes": {
+        "attack": 2597,
+        "defense": 818,
+        "hp": 12174,
+        "mdefense": 838,
+        "multiHpIdx": 0,
+        "multiHpNum": 0,
+        "technic": 420
+      },
+      "buffs": [],
+      "career": 4,
+      "destinyRank": 0,
+      "destinyStone": 0,
+      "equipUid": 30000145,
+      "equips": [
+        {
+          "breakLv": null,
+          "equipId": 1568,
+          "equipLv": 60,
+          "equipUid": 30000145,
+          "refineLv": 5
+        }
+      ],
+      "hp": 12174,
+      "level": 180,
+      "maxHp": 12174,
+      "modelId": 3146,
+      "moxie": 0,
+      "passiveSkillIds": [
+        31460153,
+        31460161,
+        31460173,
+        31460143,
+        436815,
+        109400121,
+        109400122
+      ],
+      "portraitLevel": 5,
+      "position": 3,
+      "powers": [],
+      "shield": 0,
+      "skillGroup1": [
+        31460117,
+        31460118,
+        31460119
+      ],
+      "skillGroup2": [
+        31460191,
+        31460192,
+        31460193
+      ],
+      "skinId": 314602,
+      "trialEquip": {
+        "breakLv": null,
+        "equipId": null,
+        "equipLv": null,
+        "equipUid": null,
+        "refineLv": null
+      },
+      "trialId": 0,
+      "uid": 20000086,
+      "ultimateSkillId": 31460136
+    },
+    {
+      "attributes": {
+        "attack": 2066,
+        "defense": 988,
+        "hp": 11656,
+        "mdefense": 978,
+        "multiHpIdx": 0,
+        "multiHpNum": 0,
+        "technic": 515
+      },
+      "buffs": [],
+      "career": 4,
+      "destinyRank": 4,
+      "destinyStone": 309401,
+      "equipUid": 30000156,
+      "equips": [
+        {
+          "breakLv": null,
+          "equipId": 1521,
+          "equipLv": 60,
+          "equipUid": 30000156,
+          "refineLv": 5
+        }
+      ],
+      "hp": 11656,
+      "level": 180,
+      "maxHp": 11656,
+      "modelId": 3094,
+      "moxie": 0,
+      "passiveSkillIds": [
+        30941143,
+        30940151,
+        30941162,
+        30941181,
+        432115,
+        109400121,
+        109400122
+      ],
+      "portraitLevel": 5,
+      "position": 4,
+      "powers": [],
+      "shield": 0,
+      "skillGroup1": [
+        30941111,
+        30941112,
+        30941113
+      ],
+      "skillGroup2": [
+        30941124,
+        30941125,
+        30941126
+      ],
+      "skinId": 309402,
+      "trialEquip": {
+        "breakLv": null,
+        "equipId": null,
+        "equipLv": null,
+        "equipUid": null,
+        "refineLv": null
+      },
+      "trialId": 0,
+      "uid": 20000033,
+      "ultimateSkillId": 30941132
+    }
+  ],
+  "reference": {
+    "beforeQteScore": 2315082,
+    "beforeFinisherDisplay": 57850323,
+    "afterFinisherDisplay": 97823759,
+    "afterQteScore": 26633251
+  },
+  "rounds": [
+    [
+      [
+        3146,
+        31460136
+      ],
+      [
+        3066,
+        306651321
+      ],
+      [
+        3155,
+        31554121
+      ],
+      [
+        3094,
+        30941124
+      ]
+    ],
+    [
+      [
+        3146,
+        31460233
+      ],
+      [
+        3146,
+        31460241
+      ],
+      [
+        3155,
+        31554121
+      ],
+      [
+        3066,
+        306641111
+      ],
+      [
+        3094,
+        30941124
+      ],
+      [
+        3155,
+        31554112
+      ],
+      [
+        3155,
+        31554121
+      ]
+    ]
+  ]
+}

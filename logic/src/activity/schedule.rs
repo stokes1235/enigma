@@ -17,7 +17,7 @@ mod tests {
     fn configured_schedule_is_sorted_unique_and_current() {
         crate::init_test_server_config();
         let rows = common::activity_schedule();
-        assert_eq!(rows.len(), 134);
+        assert_eq!(rows.len(), 170);
         assert!(rows.windows(2).all(|rows| rows[0].id < rows[1].id));
 
         let current = [
@@ -53,5 +53,12 @@ mod tests {
             assert!(row.is_unlock);
         }
         assert!(get(13922).is_none());
+        let new: Vec<_> = rows
+            .iter()
+            .filter(|row| (14001..=14043).contains(&row.id) || row.id == 14228)
+            .collect();
+        assert_eq!(new.len(), 36);
+        assert!(new.iter().all(|row| row.end_time == 1801130399000));
+        assert!(get(14040).is_none());
     }
 }

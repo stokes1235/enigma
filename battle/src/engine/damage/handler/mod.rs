@@ -27,8 +27,9 @@ mod resolve;
 use affinity::{critical_technique_bonus, regular_multiplier};
 pub(crate) use affinity::{restrains_target, restrains_target_either};
 pub(crate) use critical::{
-    CriticalHealMultiplier, chance as crit_chance, damage_multiplier as crit_damage_multiplier,
-    chance_with_attack_attributes as crit_chance_with_attack_attributes, excess_conversion_rate,
+    CriticalHealMultiplier, chance as crit_chance,
+    chance_with_attack_attributes as crit_chance_with_attack_attributes,
+    damage_multiplier as crit_damage_multiplier, excess_conversion_rate,
     excess_rate as excess_crit_rate, heal_multiplier as crit_heal_multiplier,
     split_excess_crit_conversion,
 };
@@ -474,6 +475,13 @@ impl BehaviorHandler for Handler {
             (30005 | 30006 | 30018 | 60288, BehaviorKind::LostLife)
             | (60310, BehaviorKind::ToughnessOverflowDamage) => {
                 let amount = loss::amount(target_uid, context.managers, behavior)?;
+                // Native break damage displays the full configured loss even
+                // when its final HP reduction is clipped by the remaining HP.
+                let displayed = if behavior.spec.kind == BehaviorKind::ToughnessOverflowDamage {
+                    Some(loss::requested_amount(target_uid, context.managers, behavior)?)
+                } else {
+                    None
+                };
                 if amount <= 0 {
                     return Some(Vec::new());
                 }
@@ -495,7 +503,7 @@ impl BehaviorHandler for Handler {
                             buff_act_id: 0,
                             buff_uid: 0,
                             hurt_effect_type: 0,
-                            display_amount: None,
+                            display_amount: displayed,
                         }),
                     },
                 )))]);
@@ -768,8 +776,8 @@ pub(crate) fn supports_butterfly_damage(behavior: &ParsedBehavior) -> bool {
 pub(crate) fn supports_heal(behavior: &ParsedBehavior) -> bool {
     match behavior.args.as_slice() {
         [amount] => *amount >= 0,
-        [mode @ (0 | 1), raw_attr, rate] => {
-            *mode <= 1 && AttrId::from_raw(*raw_attr).is_some() && *rate >= 0
+        [mode @ (0 | 1 | 103), raw_attr, rate] => {
+            matches!(*mode, 0 | 1 | 103) && AttrId::from_raw(*raw_attr).is_some() && *rate >= 0
         }
         _ => false,
     }

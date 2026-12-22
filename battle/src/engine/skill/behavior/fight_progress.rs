@@ -45,15 +45,25 @@ impl BehaviorHandler for ChangeHandler {
     const VALIDATES_ARGUMENTS: bool = true;
 
     fn supports(behavior: &ParsedBehavior) -> bool {
-        matches!(behavior.args.as_slice(), [1, delta, progress_id] if *delta != 0 && *progress_id > 0)
+        matches!(behavior.args.as_slice(), [0 | 1, value, progress_id] if *progress_id > 0 && (behavior.args[0] == 0 || *value != 0))
     }
 
-    fn emit_ops(_: BehaviorOpContext<'_>, behavior: &ParsedBehavior) -> Option<Vec<RuleOp>> {
+    fn emit_ops(context: BehaviorOpContext<'_>, behavior: &ParsedBehavior) -> Option<Vec<RuleOp>> {
         Self::supports(behavior).then(|| {
             vec![RuleOp::Command(BattleCommand::FightProgressValue(
                 FightProgressValueCommand {
                     origin: super::command_origin(behavior).expect("registered behavior"),
-                    delta: behavior.args[1],
+                    delta: if behavior.args[0] == 0 {
+                        behavior.args[1].saturating_sub(
+                            context
+                                .managers
+                                .fight_progress
+                                .get(behavior.args[2])
+                                .map_or(0, |p| p.value),
+                        )
+                    } else {
+                        behavior.args[1]
+                    },
                     progress_id: behavior.args[2],
                 },
             ))]

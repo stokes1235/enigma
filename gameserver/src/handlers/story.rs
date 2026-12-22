@@ -155,3 +155,33 @@ pub async fn on_finish_necrologist_story_mode(
     ctx.send_reply(CmdId::FinishNecrologistStoryModeCmd, reply, 0, req.up_tag)
         .await
 }
+
+pub async fn on_hero_story_common_task(
+    ctx: &mut ConnectionContext,
+    req: ClientPacket,
+) -> Result<(), AppError> {
+    let msg = sonettobuf::HeroStoryCommonTaskRequest::decode(&req.data[..])?;
+    let user = ctx.player()?.id;
+    if msg.id != Some(3401)
+        || msg.num != Some(1)
+        || !database::db::game::stories::is_hero_story_unlocked(ctx.state.db, user, 34).await?
+    {
+        return Err(AppError::InvalidRequest);
+    }
+    task_events::notify(
+        ctx,
+        user,
+        logic::task::TaskEvent::HeroStoryCommon { id: 3401, count: 1 },
+    )
+    .await?;
+    ctx.send_reply(
+        CmdId::HeroStoryCommonTaskCmd,
+        sonettobuf::HeroStoryCommonTaskReply {
+            id: msg.id,
+            num: msg.num,
+        },
+        0,
+        req.up_tag,
+    )
+    .await
+}

@@ -374,8 +374,11 @@ impl TargetResolver {
                 lowest_hp_percentage(pool.enemies(source_uid, false))
             }
             TargetRule::HighestExPointEnemy => {
-                let enemies=pool.enemies(source_uid,true);
-                enemies.first().map(|first| highest_ex_point(enemies,first.uid,managers)).unwrap_or_default()
+                let enemies = pool.enemies(source_uid, true);
+                enemies
+                    .first()
+                    .map(|first| highest_ex_point(enemies, first.uid, managers))
+                    .unwrap_or_default()
             }
             TargetRule::HighestAttackEnemy => {
                 highest_attack(pool.enemies(source_uid, false), managers)
@@ -409,13 +412,23 @@ impl TargetResolver {
                 }
             }
             TargetRule::AlliesWithConfiguredBuff => match request.raw.as_slice() {
-                &[buff_id] if buff_id > 0 => pool.main_allies(source_uid).iter()
-                    .filter(|ally| managers.map_or_else(|| ally.has_buff_id(buff_id), |state| state.buff.has_active_buff_id(ally.uid, buff_id)))
-                    .map(|ally| ally.uid).collect(),
+                &[buff_id] if buff_id > 0 => pool
+                    .main_allies(source_uid)
+                    .iter()
+                    .filter(|ally| {
+                        managers.map_or_else(
+                            || ally.has_buff_id(buff_id),
+                            |state| state.buff.has_active_buff_id(ally.uid, buff_id),
+                        )
+                    })
+                    .map(|ally| ally.uid)
+                    .collect(),
                 _ => Vec::new(),
             },
             TargetRule::PriorityEnemyWithBuffType => match request.raw.as_slice() {
-                &[type_id] if type_id > 0 => priority_enemy_with_buff_type(pool, source_uid, type_id),
+                &[type_id] if type_id > 0 => {
+                    priority_enemy_with_buff_type(pool, source_uid, type_id)
+                }
                 _ => Vec::new(),
             },
             TargetRule::EnemyWithMostConfiguredBuffLayers => {
@@ -658,8 +671,12 @@ pub(crate) fn provoke_target(
 }
 
 pub fn is_supported_target(request: &TargetRequest) -> bool {
-    target_rule(request.code).is_some_and(|rule| !matches!(rule, TargetRule::AlliesWithConfiguredBuff | TargetRule::PriorityEnemyWithBuffType)
-        || matches!(request.raw.as_slice(), [buff_id] if *buff_id > 0))
+    target_rule(request.code).is_some_and(|rule| {
+        !matches!(
+            rule,
+            TargetRule::AlliesWithConfiguredBuff | TargetRule::PriorityEnemyWithBuffType
+        ) || matches!(request.raw.as_slice(), [buff_id] if *buff_id > 0)
+    })
 }
 
 pub fn is_mapped_target_code(code: i32) -> bool {
@@ -786,6 +803,7 @@ fn target_rule(code: i32) -> Option<TargetRule> {
         },
         124 => TargetRule::AllyPosition(1),
         125 => TargetRule::AllyPosition(2),
+        126 => TargetRule::AllyPosition(3),
         127 => TargetRule::AllyPosition(4),
         132 => TargetRule::AlliesWithBattleTag,
         1003 => TargetRule::AlliesWithMonsterLabel(3),

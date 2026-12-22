@@ -1,0 +1,20 @@
+4.0 客户端资源收集
+
+将 collect-client-data.cmd 和 collect-client-data.ps1 放在同一个目录。
+把包含 reverse1999.exe 的游戏目录拖到 CMD 上；也可以双击 CMD，再粘贴游戏目录。
+生成的 client-data-4.0-日期时间.zip 位于脚本旁，将它发回当前对话即可。
+
+收集的位置：
+  reverse1999_Data\StreamingAssets\PersistentRoot\configs
+  reverse1999_Data\StreamingAssets\Windows\configs
+  reverse1999_Data\StreamingAssets\PersistentRoot\luabytes
+  reverse1999_Data\StreamingAssets\Windows\luabytes
+  reverse1999_version.ini
+  reverse1999_Data\StreamingAssets\PersistentRoot\localhash
+
+Windows 和 PersistentRoot 下的资源分开保存，以便核对基础包和更新包。
+脚本只复制资源文件，不修改客户端或服务端，不收集账号、日志、存档和音视频。
+如果找不到 luabytes，仍可先提供生成的 ZIP 或 configs.rar；缺少的位置会记入 inventory.json。
+
+已确认的限制：本地旧客户端包含 Windows\luabytes；不能据此保证 4.0 的目录布局相同。
+当前抓包能确认新增角色编号及活动档期，不能代替完整技能、狂想节点、洞知与奖励配置。

@@ -1017,7 +1017,10 @@ fn direct_damage_trace(
             .sum::<i32>()
     };
     let ultimate_might = crate::engine::skill::buff_act::moxie_might_field::team_might(
-        buffs, hp, source.uid, AttrId::UltimateMight,
+        buffs,
+        hp,
+        source.uid,
+        AttrId::UltimateMight,
     ) + attributes.get(source.uid, AttrId::UltimateMight)
         + attribute_delta(source, AttrId::UltimateMight)
         + attack_attr(AttrId::UltimateMight)
@@ -1034,8 +1037,32 @@ fn direct_damage_trace(
         + attribute_delta(source, AttrId::IncantationMight)
         + attack_attr(AttrId::IncantationMight)
         + attack_local_attribute(AttrId::IncantationMight);
+    let is_qte = runtime
+        .pool
+        .catalog()
+        .game_data()
+        .skill
+        .get(skill_id)
+        .and_then(|skill| {
+            runtime
+                .pool
+                .catalog()
+                .game_data()
+                .skill_effect
+                .get(skill.skill_effect)
+        })
+        .is_some_and(|effect| effect.r#type == 3);
     let might = conduit_might
-        + if is_ultimate {
+        + if is_qte {
+            // QTE resistance offsets QTE damage bonus in this multiplier;
+            // ordinary damage reduction remains in the regular multiplier.
+            1000 + attributes.get(source.uid, AttrId::QteMight)
+                + attribute_delta(source, AttrId::QteMight)
+                + attack_attr(AttrId::QteMight)
+                + attack_local_attribute(AttrId::QteMight)
+                - attributes.get(target.uid, AttrId::QteDmgReduction)
+                - attribute_delta(target, AttrId::QteDmgReduction)
+        } else if is_ultimate {
             let ultimate_multiplier = attributes.get(source.uid, AttrId::UltimateMightMultiplier)
                 + attribute_delta(source, AttrId::UltimateMightMultiplier)
                 + attack_attr(AttrId::UltimateMightMultiplier)
@@ -1045,10 +1072,12 @@ fn direct_damage_trace(
                 + attribute_delta(source, AttrId::UltimateIncantationMightMultiplier)
                 + attack_attr(AttrId::UltimateIncantationMightMultiplier)
                 + attack_local_attribute(AttrId::UltimateIncantationMightMultiplier);
-            1000 + ultimate_might + ultimate_might * ultimate_multiplier / 1000
+            1000 + ultimate_might
+                + ultimate_might * ultimate_multiplier / 1000
                 + incantation_might * cross_multiplier / 1000
         } else {
-            let incantation_multiplier = attributes.get(source.uid, AttrId::IncantationMightMultiplier)
+            let incantation_multiplier = attributes
+                .get(source.uid, AttrId::IncantationMightMultiplier)
                 + attribute_delta(source, AttrId::IncantationMightMultiplier)
                 + attack_attr(AttrId::IncantationMightMultiplier)
                 + attack_local_attribute(AttrId::IncantationMightMultiplier);
@@ -1057,7 +1086,8 @@ fn direct_damage_trace(
                 + attribute_delta(source, AttrId::IncantationSkillUltMightMultiplier)
                 + attack_attr(AttrId::IncantationSkillUltMightMultiplier)
                 + attack_local_attribute(AttrId::IncantationSkillUltMightMultiplier);
-            1000 + incantation_might + incantation_might * incantation_multiplier / 1000
+            1000 + incantation_might
+                + incantation_might * incantation_multiplier / 1000
                 + ultimate_might * cross_multiplier / 1000
         };
     let extra_kind =

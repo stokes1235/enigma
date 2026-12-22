@@ -33,6 +33,18 @@ pub enum ConduitActivationScope {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ParsedConditionKind {
+    ActiveQteSkill,
+    ClueCount {
+        compare: i32,
+        threshold: i32,
+    },
+    NoUltimateInHand,
+    ActiveNormalSkillIds(Vec<i32>),
+    ActiveAllyUseWithOwnerBuff {
+        slot: i32,
+        buff_id: i32,
+        present: bool,
+    },
     Any(Vec<Vec<ParsedCondition>>),
     Not(Box<ParsedConditionKind>),
     Lifecycle(LifecycleMode),
@@ -709,7 +721,8 @@ pub(super) fn mental_damage(_: i32, _: &str, raw_args: &[String]) -> Option<Pars
 }
 
 pub(super) fn attack_all_crit(_: i32, _: &str, args: &[String]) -> Option<ParsedConditionKind> {
-    args.is_empty().then_some(ParsedConditionKind::AttackAllCrit)
+    args.is_empty()
+        .then_some(ParsedConditionKind::AttackAllCrit)
 }
 
 pub(super) fn single_attack_crit(_: i32, _: &str, args: &[String]) -> Option<ParsedConditionKind> {

@@ -299,7 +299,7 @@ impl Attacker {
             entitys,
             sub_entitys,
             player_entity,
-            Some(15),
+            Some(catalog.cloth_initial_power(fight_group.cloth_id)),
             fight_group.cloth_id,
             skill_infos,
         );

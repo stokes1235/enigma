@@ -54,6 +54,7 @@ async fn act229_victory_uses_only_act229_settlement() {
         act229_context: Some(Act229BattleContext {
             activity_id: 138521,
             stage_id: 1,
+            skill_id: 0,
         }),
         ..Default::default()
     };
@@ -90,6 +91,7 @@ async fn act229_victory_uses_only_act229_settlement() {
     assert_eq!(
         commands,
         [
+            CmdId::UpdateTaskPushCmd,
             CmdId::Act229BattleFinishPushCmd,
             CmdId::FightEndFightPushCmd,
             CmdId::FightEndFightCmd,
@@ -103,6 +105,99 @@ async fn act229_victory_uses_only_act229_settlement() {
     .await
     .unwrap();
     assert_eq!(star, 1);
+    let progress: (i32, bool) = sqlx::query_as(
+        "SELECT progress, has_finished FROM user_tasks WHERE user_id=35 AND task_id=760036",
+    )
+    .fetch_one(ctx.state.db)
+    .await
+    .unwrap();
+    assert_eq!(progress, (1, true));
+}
+
+#[tokio::test]
+async fn act229_info_pushes_backfilled_twelve_star_rewards_before_the_panel_reply() {
+    use crate::{
+        handlers::activity::on_get_act229_info,
+        net::{
+            app::AppState, context::ConnectionContext, outbound::CommandPacket,
+            packet::ClientPacket,
+        },
+        player::{Player, PlayerState},
+    };
+    use prost::Message;
+    use sonettobuf::{CmdId, GetAct229InfoReply, GetAct229InfoRequest, UpdateTaskPush};
+    use tokio::sync::mpsc;
+
+    let data_dir = format!("{}/../data/excel2json", env!("CARGO_MANIFEST_DIR"));
+    let _ = config::init(&data_dir);
+    let pool = sqlx::sqlite::SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect("sqlite::memory:")
+        .await
+        .unwrap();
+    database::run_migrations(&pool).await.unwrap();
+    sqlx::query("INSERT INTO users (id,username,created_at,updated_at) VALUES (38,'focus-reward-panel',0,0)")
+        .execute(&pool).await.unwrap();
+    for stage in 1..=3 {
+        sqlx::query("INSERT INTO user_activity229_stages (user_id,activity_id,stage_id,star,max_star) VALUES (38,14010,?,4,4)")
+            .bind(stage).execute(&pool).await.unwrap();
+    }
+    let state = Box::leak(Box::new(AppState::new(pool, configs::get())));
+    let (outbound, mut packets) = mpsc::channel(8);
+    let mut ctx = ConnectionContext::new(outbound, state);
+    ctx.player = Some(Player::new(38, PlayerState::new(38, 0)));
+    on_get_act229_info(
+        &mut ctx,
+        ClientPacket {
+            sequence: 0,
+            cmd_id: CmdId::GetAct229InfoCmd as i16,
+            up_tag: 11,
+            data: GetAct229InfoRequest {
+                activity_id: Some(14010),
+            }
+            .encode_to_vec(),
+        },
+    )
+    .await
+    .unwrap();
+    match packets.try_recv().unwrap() {
+        CommandPacket::Push {
+            cmd_id: CmdId::UpdateTaskPushCmd,
+            body,
+            ..
+        } => {
+            let push = UpdateTaskPush::decode(body.as_slice()).unwrap();
+            assert_eq!(push.task_info.len(), 10);
+            assert!(
+                push.task_info
+                    .iter()
+                    .all(|task| task.r#type == Some(76) && task.has_finished)
+            );
+            assert_eq!(
+                push.task_info
+                    .iter()
+                    .find(|task| task.id == 760049)
+                    .unwrap()
+                    .progress,
+                12
+            );
+        }
+        _ => panic!("reward progress must arrive before the activity reply"),
+    }
+    match packets.try_recv().unwrap() {
+        CommandPacket::Reply {
+            cmd_id: CmdId::GetAct229InfoCmd,
+            body,
+            up_tag: 11,
+            ..
+        } => {
+            let reply = GetAct229InfoReply::decode(body.as_slice()).unwrap();
+            assert_eq!(reply.stages.len(), 3);
+            assert!(reply.stages.iter().all(|stage| stage.star == Some(4)));
+        }
+        _ => panic!("missing activity panel reply"),
+    }
+    assert!(packets.try_recv().is_err());
 }
 
 #[tokio::test]
@@ -168,6 +263,7 @@ async fn act229_star_errors_leave_the_fight_active() {
         act229_context: Some(Act229BattleContext {
             activity_id: 138521,
             stage_id: 1,
+            skill_id: 0,
         }),
         ..Default::default()
     };

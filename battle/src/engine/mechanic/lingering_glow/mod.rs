@@ -22,11 +22,13 @@ use crate::engine::{
     },
     skill::{
         action::{SkillExecutionMode, SkillInvocation, SkillRequest},
+        behavior::classify::BehaviorKind,
         buff_act::{self, registry::BuffActKind},
         condition::extra::skill_kind_from_is_extra,
         effect::SkillEffectCatalog,
         rule::output::{BattleCommand, RuleOp},
         subscriber::BuffActSubscriber,
+        target::TargetPool,
     },
 };
 
@@ -71,6 +73,53 @@ pub const fn key(team: i32) -> GaugeKey {
         kind: GaugeKind::LingeringGlow,
         owner: GaugeOwner::Team(team),
     }
+}
+
+/// Automatic crystal attacks focus the living enemy with the most Halo.
+/// The player's selection only breaks ties; it must not override more Halo.
+pub fn crystal_focus_target(
+    managers: &crate::engine::manager::BattleManagers,
+    catalog: &SkillEffectCatalog,
+    pool: &TargetPool,
+    source_uid: i64,
+    skill_id: i32,
+    selected_enemy_uid: i64,
+) -> Option<i64> {
+    let effect = catalog.get(skill_id)?;
+    if !effect.slots.iter().any(|slot| {
+        slot.target.code == 233 && slot.behavior.spec.kind == BehaviorKind::SkillRateUp
+    }) || !effect.slots.iter().any(|slot| {
+        matches!(
+            slot.behavior.spec.kind,
+            BehaviorKind::CrystalAddSkillRate | BehaviorKind::CrystalAddCardRank
+        )
+    })
+    {
+        return None;
+    }
+    let current = pool.runtime_view(managers);
+    let enemies = current.enemies(source_uid, false);
+    let halo_id = managers
+        .buff
+        .active_features_for_owner(&managers.hp, source_uid)
+        .into_iter()
+        .filter(|feature| buff_act::is_kind(feature, BuffActKind::HeatScaleUseSkill))
+        .find_map(|feature| feature.raw.split('#').nth(3)?.parse::<i32>().ok())?;
+    enemies
+        .into_iter()
+        .map(|enemy| {
+            (enemy.uid, managers.buff.buff_id_or_type_amount(enemy.uid, halo_id))
+        })
+        .reduce(|best, candidate| {
+            if candidate.1 > best.1
+                || (candidate.1 == best.1 && candidate.0 == selected_enemy_uid)
+            {
+                candidate
+            } else {
+                best
+            }
+        })
+        .map(|(uid, _)| uid)
 }
 
 pub fn enable_rule_ops(

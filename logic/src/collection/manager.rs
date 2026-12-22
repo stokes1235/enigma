@@ -14,6 +14,7 @@ use std::collections::{HashMap, HashSet};
 pub struct CollectionManager {
     pub(super) player_id: i64,
     achievements: HashMap<i32, Achievement>,
+    achievement_info_loaded: bool,
     dialogs: HashSet<i32>,
 }
 
@@ -22,6 +23,7 @@ impl CollectionManager {
         Self {
             player_id,
             achievements: HashMap::new(),
+            achievement_info_loaded: false,
             dialogs: HashSet::new(),
         }
     }
@@ -31,7 +33,10 @@ impl CollectionManager {
         db: &SqlitePool,
         event: TaskEvent,
     ) -> Result<Vec<Achievement>, AppError> {
-        let achievements = achievements::sync_event(db, self.player_id, event).await?;
+        let mut achievements = achievements::sync_event(db, self.player_id, event).await?;
+        if !self.achievement_info_loaded {
+            achievements = achievements::event_updates(event, achievements);
+        }
         self.track(&achievements);
         Ok(achievements)
     }
@@ -47,6 +52,38 @@ impl CollectionManager {
         Some(UpdateAchievementPush {
             infos: achievements.into_iter().map(Into::into).collect(),
         })
+    }
+
+    pub async fn reconcile_achievement_progress(
+        &mut self,
+        db: &SqlitePool,
+    ) -> Result<Option<UpdateAchievementPush>, AppError> {
+        // Login requests arrive in parallel. Do not push the new catalog before
+        // the client has received its initial achievement-info reply.
+        if !self.achievement_info_loaded {
+            return Ok(None);
+        }
+        achievements::reconcile_snapshot(db, self.player_id).await?;
+        let current = achievements::get_achievements(db, self.player_id).await?;
+        let changed = current
+            .iter()
+            .filter(|a| {
+                self.achievements.get(&a.achievement_id).map_or(
+                    a.progress > 0 || a.has_finish,
+                    |old| {
+                        old.progress != a.progress
+                            || old.has_finish != a.has_finish
+                            || old.is_new != a.is_new
+                            || old.finish_time != a.finish_time
+                    },
+                )
+            })
+            .cloned()
+            .collect::<Vec<_>>();
+        self.track(&current);
+        Ok((!changed.is_empty()).then(|| UpdateAchievementPush {
+            infos: changed.into_iter().map(Into::into).collect(),
+        }))
     }
 
     fn track(&mut self, achievements: &[Achievement]) {
@@ -67,6 +104,7 @@ impl CollectionManager {
             .iter()
             .map(|achievement| (achievement.achievement_id, achievement.clone()))
             .collect();
+        self.achievement_info_loaded = true;
 
         Ok(GetAchievementInfoReply {
             infos: achievements.into_iter().map(Into::into).collect(),

@@ -59,6 +59,9 @@ pub enum CastChannelState {
 pub struct CardManager {
     deck: CardDeck,
     team_cards: Vec<CardInfo>,
+    // MASTERADDHANDCARD appends after all visible cards, including free rituals.
+    // Keep their identity across moves without charging them a normal draw.
+    inline_rituals: Vec<CardInstanceId>,
     deck_num: i32,
     deck_capacity: i32,
     ai_queue: Vec<CardInfo>,
@@ -165,6 +168,7 @@ impl CardManager {
         Self {
             deck: CardDeck::new(hand),
             team_cards: Vec::new(),
+            inline_rituals: Vec::new(),
             deck_num: 0,
             deck_capacity: 0,
             ai_queue: Vec::new(),
@@ -194,6 +198,7 @@ impl CardManager {
         Self {
             deck: CardDeck::with_draw_pile(hand, draw_pile),
             team_cards: Vec::new(),
+            inline_rituals: Vec::new(),
             deck_num: 0,
             deck_capacity: 0,
             ai_queue: Vec::new(),
@@ -252,7 +257,12 @@ impl CardManager {
     pub fn normal_hand_len(&self) -> usize {
         self.hand()
             .iter()
-            .filter(|card| !card.temp_card.unwrap_or_default() && !Self::is_preserved(card))
+            .enumerate()
+            .filter(|(i, card)| {
+                !self.inline_ritual(*i)
+                    && !card.temp_card.unwrap_or_default()
+                    && !Self::is_preserved(card)
+            })
             .count()
     }
 
@@ -291,13 +301,50 @@ impl CardManager {
     /// Full client-visible hand, including the separate team-card lane (such
     /// as currently available ritual cards).
     pub fn visible_cards(&self) -> Vec<CardInfo> {
-        self.hand().iter().chain(self.team_cards()).cloned().collect()
+        self.hand()
+            .iter()
+            .chain(self.team_cards())
+            .cloned()
+            .collect()
     }
 
     pub(crate) fn visible_card(&self, index: usize) -> Option<&CardInfo> {
         self.hand()
             .get(index)
             .or_else(|| self.team_cards.get(index.checked_sub(self.hand().len())?))
+    }
+
+    pub(crate) fn expose_rituals_before_tuning(&mut self) {
+        for card in std::mem::take(&mut self.team_cards) {
+            let id = self
+                .deck
+                .insert_hand(self.deck.hand().len(), card)
+                .expect("appending a team card is always in bounds");
+            self.inline_rituals.push(id);
+        }
+    }
+
+    fn inline_ritual(&self, index: usize) -> bool {
+        !self.inline_rituals.is_empty()
+            && self
+                .deck
+                .hand_id(index)
+                .is_some_and(|id| self.inline_rituals.contains(&id))
+    }
+
+    /// Full hand pushes and the end of selection use the regular two lanes.
+    pub(crate) fn finish_tuning_selection(&mut self) {
+        if self.inline_rituals.is_empty() {
+            return;
+        }
+        let mut remaining = Vec::new();
+        for index in (0..self.hand().len()).rev() {
+            if self.inline_ritual(index) {
+                remaining.push(self.deck.take_for_play(index).expect("live ritual index"));
+            }
+        }
+        self.inline_rituals.clear();
+        self.team_cards.extend(remaining.into_iter().rev());
     }
 
     fn set_team_cards(&mut self, cards: Vec<CardInfo>) {
@@ -415,6 +462,7 @@ impl CardManager {
             self.deck = std::mem::take(&mut self.deck).with_catalog(catalog);
         }
         self.team_cards.clear();
+        self.inline_rituals.clear();
         self.prepared_ai_skills.clear();
         self.deck_num = deck_num;
         self.deck_capacity = deck_num;
@@ -1053,6 +1101,7 @@ impl CardManager {
                 skill_id = next;
             }
             replacement.skill_id = Some(skill_id);
+            replacement.energy = card.energy;
             *card = replacement;
         }
     }
@@ -1470,9 +1519,16 @@ impl CardManager {
             return None;
         }
         if self.played.is_empty() {
-            self.committed_hand = self.hand().to_vec();
+            self.committed_hand = self
+                .hand()
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| !self.inline_ritual(*i))
+                .map(|(_, card)| card.clone())
+                .collect();
         }
         let hand_index = match source {
+            PlaySource::Hand(index) if self.inline_ritual(index) => None,
             PlaySource::Hand(index) => self
                 .committed_hand
                 .iter()
@@ -1482,7 +1538,11 @@ impl CardManager {
                         .iter()
                         .all(|played| played.hand_index != Some(*index))
                 })
-                .nth(index)
+                .nth(if self.inline_rituals.is_empty() {
+                    index
+                } else {
+                    (0..index).filter(|i| !self.inline_ritual(*i)).count()
+                })
                 .map(|(index, _)| index),
             PlaySource::Team(_) => None,
         };

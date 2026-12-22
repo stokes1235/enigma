@@ -124,7 +124,9 @@ impl CardMechanic {
         }
         let kind = ExPointKind::from_wire(managers.ex_point.kind(entity.uid));
         let required = self.required_ultimate_cost(managers, entity);
-        let resource_ready = if kind == ExPointKind::Common || required > 0 {
+        let resource_ready = if kind == ExPointKind::Clue {
+            managers.ex_point.get(entity.uid) >= 2
+        } else if kind == ExPointKind::Common || required > 0 {
             managers.ex_point.get(entity.uid) >= required
         } else {
             managers.ex_point.is_full(entity.uid)
@@ -240,9 +242,21 @@ impl CardMechanic {
     }
 
     pub(crate) fn excludes_normal_draw(&self, managers: &BattleManagers, card: &CardInfo) -> bool {
-        if card.temp_card==Some(true) { return false; }
-        card.uid.is_some_and(|uid| managers.buff.active_features_for_owner(&managers.hp,uid).iter().any(|f|
-            crate::engine::skill::buff_act::is_kind(f,crate::engine::skill::buff_act::registry::BuffActKind::ReDealCardExclude)))
+        if card.temp_card == Some(true) {
+            return false;
+        }
+        card.uid.is_some_and(|uid| {
+            managers
+                .buff
+                .active_features_for_owner(&managers.hp, uid)
+                .iter()
+                .any(|f| {
+                    crate::engine::skill::buff_act::is_kind(
+                        f,
+                        crate::engine::skill::buff_act::registry::BuffActKind::ReDealCardExclude,
+                    )
+                })
+        })
     }
 
     pub fn normal_ultimate_cards(

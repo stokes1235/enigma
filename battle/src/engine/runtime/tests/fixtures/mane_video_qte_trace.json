@@ -1,0 +1,124 @@
+{
+  "source": "BV1fLaw6QEFd firstQTE, dense70..81s at4fps plus83s finisher. Video visually exposes source, gauge zero, cost0, and cumulativecounter; exact stats/RNG stillunavailable.",
+  "casts": [
+    {
+      "index": 1,
+      "source": 3155,
+      "time": 70.75,
+      "total": 1209441
+    },
+    {
+      "index": 2,
+      "source": 3155,
+      "time": 71.25,
+      "total": 2450161
+    },
+    {
+      "index": 3,
+      "source": 3066,
+      "time": 72.0,
+      "total": 4029160
+    },
+    {
+      "index": 4,
+      "source": 3155,
+      "time": 72.75,
+      "total": 17399002
+    },
+    {
+      "index": 5,
+      "source": 3155,
+      "time": 73.5,
+      "total": 18399919
+    },
+    {
+      "index": 6,
+      "source": 3155,
+      "time": 74.25,
+      "total": 19424295
+    },
+    {
+      "index": 7,
+      "source": 3066,
+      "time": 74.75,
+      "total": 20814523
+    },
+    {
+      "index": 8,
+      "source": 3155,
+      "time": 75.25,
+      "total": 33969227
+    },
+    {
+      "index": 9,
+      "source": 3066,
+      "time": 76.0,
+      "total": 35359455
+    },
+    {
+      "index": 10,
+      "source": 3155,
+      "time": 76.5,
+      "total": 36701308
+    },
+    {
+      "index": 11,
+      "source": 3066,
+      "time": 77.0,
+      "total": 38091536
+    },
+    {
+      "index": 12,
+      "source": 3155,
+      "time": 77.5,
+      "total": 39489691
+    },
+    {
+      "index": 13,
+      "source": 3066,
+      "time": 78.25,
+      "total": 40879919
+    },
+    {
+      "index": 14,
+      "source": 3155,
+      "time": 78.75,
+      "total": 55762979
+    },
+    {
+      "index": 15,
+      "source": 3155,
+      "time": 79.25,
+      "total": 56483691
+    },
+    {
+      "index": 16,
+      "source": 3066,
+      "time": 79.75,
+      "total": 57850323
+    },
+    {
+      "index": 17,
+      "source": 3155,
+      "time": 83.0,
+      "total": 97823759
+    }
+  ],
+  "confirmed": [
+    "Native starts L,L,37, then L3area; previous ASAFP37 pattern was not native.",
+    "At79.0 paid energy is0 but37 portrait remains0cost and usable;37sixthcast at79.5, finisher follows.",
+    "TenLpaid+six37free+Lfinisher=17 requests, not previous16."
+  ],
+  "waiverSuccessesForLilya": [
+    true,
+    false,
+    true,
+    false,
+    false,
+    true,
+    true,
+    true,
+    false,
+    true
+  ]
+}

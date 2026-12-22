@@ -86,7 +86,7 @@ fn direct_use_skill_not_extra_keeps_the_nested_cast_out_of_extra_reactions() {
         &ParsedBehavior::new(60223, "DirectUseSkillNotExtra", vec![30841712, 0])
     ));
     assert!(!crate::engine::skill::behavior::is_supported(
-        &ParsedBehavior::new(60223, "DirectUseSkillNotExtra", vec![31473162, 1])
+        &ParsedBehavior::new(60223, "DirectUseSkillNotExtra", vec![31473162, 2])
     ));
     let managers = crate::engine::manager::BattleManagers::default();
     let pool = TargetPool::default();

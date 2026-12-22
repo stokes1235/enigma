@@ -1,6 +1,12 @@
 use super::*;
 
 #[test]
+fn pressure_channel_subscribes_to_both_turn_boundaries_without_effect_time() {
+    assert!(subscribes_to_event(1174, "ChantAddBuffAndReplace", 0, EventKind::RoundEnd));
+    assert!(subscribes_to_event(1174, "ChantAddBuffAndReplace", 0, EventKind::RoundStart));
+}
+
+#[test]
 fn field_replacement_record_keeps_its_round_end_runtime_and_add_only_wire_contract() {
     use super::super::super::wire::WirePhase;
     use sonettobuf::effect_type_enum::EffectType;

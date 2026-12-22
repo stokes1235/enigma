@@ -44,6 +44,10 @@ impl TryFrom<i32> for ClothSkillType {
 }
 
 impl BattleRuntime {
+    pub(crate) fn restore_pre_fix_tuning_order(&mut self) {
+        self.managers.card.finish_tuning_selection();
+    }
+
     pub fn use_cloth_skill(&mut self, request: UseClothSkillRequest) -> Option<UseClothSkillReply> {
         self.use_cloth_skill_with_legacy_tuning(request, false)
     }
@@ -53,8 +57,17 @@ impl BattleRuntime {
         request: UseClothSkillRequest,
         legacy_tuning: bool,
     ) -> Option<UseClothSkillReply> {
+        self.use_cloth_skill_with_tuning_replay(request, legacy_tuning, true)
+    }
+
+    pub fn use_cloth_skill_with_tuning_replay(
+        &mut self,
+        request: UseClothSkillRequest,
+        legacy_tuning: bool,
+        merge_generated_cards: bool,
+    ) -> Option<UseClothSkillReply> {
         let mut next = self.clone();
-        let reply = next.use_cloth_skill_inner(request, legacy_tuning)?;
+        let reply = next.use_cloth_skill_inner(request, legacy_tuning, merge_generated_cards)?;
         *self = next;
         Some(reply)
     }
@@ -63,6 +76,7 @@ impl BattleRuntime {
         &mut self,
         request: UseClothSkillRequest,
         legacy_tuning: bool,
+        merge_generated_cards: bool,
     ) -> Option<UseClothSkillReply> {
         self.pending_redeal = None;
         let skill_type = ClothSkillType::try_from(request.r#type?).ok()?;
@@ -103,6 +117,7 @@ impl BattleRuntime {
                         &pool,
                         fight_version,
                         absorb_hurt_map_layout,
+                        merge_generated_cards,
                     )?),
                     30010701 | 30010702 if !legacy_tuning => Some(self.atonal_sequence_steps(
                         skill_id,
@@ -588,7 +603,10 @@ impl BattleRuntime {
             round.ex_point_info = self.managers.ex_point_info(&self.fight);
         }
         let hero_sp_attributes = self.managers.hero_sp_attributes(&self.fight);
-        if skill_type != ClothSkillType::Rouge
+        if skill_type == ClothSkillType::ClothSkill && fight_version == 7 {
+            self.round_state.hero_sp_attributes = hero_sp_attributes.clone();
+            round.hero_sp_attributes.extend(hero_sp_attributes);
+        } else if skill_type != ClothSkillType::Rouge
             && hero_sp_attributes == self.round_state.hero_sp_attributes
         {
             round.hero_sp_attributes.clear();
@@ -728,6 +746,7 @@ impl BattleRuntime {
         pool: &crate::engine::skill::target::TargetPool,
         version: i32,
         layout: crate::engine::fight::versions::AbsorbHurtMapLayout,
+        merge_generated_cards: bool,
     ) -> Option<Vec<FightStep>> {
         use crate::engine::manager::card::{CardAddPrecast, CardCommand, selected_precast_card};
         use crate::engine::skill::rule::{CommandOrigin, DefinitionKey, RuleDomain};
@@ -753,6 +772,8 @@ impl BattleRuntime {
                     first_rank(&target.skill_group1)?,
                     first_rank(&target.skill_group2)?,
                 ];
+                self.managers.card.expose_rituals_before_tuning();
+                let mut steps = Vec::new();
                 for id in ids {
                     let added = self
                         .managers
@@ -761,11 +782,49 @@ impl BattleRuntime {
                             card: selected_precast_card(target_uid, target.model_id, id),
                         }))
                         .ok()?;
-                    changes.push(change::BattleChange::Card(Box::new(added)));
+                    steps.extend(
+                        project_changes(
+                            [change::BattleChange::Card(Box::new(added))],
+                            version,
+                            layout,
+                        )
+                        .ok()?,
+                    );
+                    if !merge_generated_cards {
+                        continue;
+                    }
+                    // Resolve the hand after each generated card. A later
+                    // card operation must not be needed to trigger this merge,
+                    // and the second generated card must see the merged hand.
+                    let settlement = drain::run_command_group(
+                        &mut self.managers,
+                        pool,
+                        &self.catalog,
+                        &mut self.determinism,
+                        crate::engine::skill::target::TargetContext {
+                            battle_id: self.fight.battle_id.unwrap_or_default(),
+                            current_round: self.round_state.cur_round,
+                            runtime_target_uid: target_uid,
+                            ..Default::default()
+                        },
+                        [
+                            crate::engine::skill::rule::output::RuleOp::ActionHandSettlement {
+                                origin: origin(60032, "AddSkillCard"),
+                            },
+                        ],
+                    )
+                    .inspect_err(|error| {
+                        tracing::warn!(?error, "Unfinished Tune card merge failed")
+                    })
+                    .ok()?;
+                    steps.extend(project_result(settlement, version, layout).ok()?);
                 }
+                return Some(steps);
             }
             30010502 => {
                 let catalog = self.catalog_data?;
+                // Dissolve sends a full CARDSPUSH, so the client sees the lane order again.
+                self.managers.card.finish_tuning_selection();
                 // The client renders the first internal card at the right edge.
                 let index = self.managers.card.hand().iter().position(|card| {
                     let skill = card.skill_id.unwrap_or_default();

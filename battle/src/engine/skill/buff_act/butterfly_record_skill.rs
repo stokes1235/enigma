@@ -82,11 +82,7 @@ pub fn rule_ops(
             buff_uid: subscriber.buff_uid,
             ex_info: None,
             params: None,
-            act_info: Some(vec![sonettobuf::BuffActInfo {
-                act_id: Some(act_id),
-                param: Vec::new(),
-                str_param: Some(String::new()),
-            }]),
+            act_info: Some(vec![ready_info(act_id, &subscriber.args)?]),
         },
     ))));
     Some(ops)

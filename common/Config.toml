@@ -8,7 +8,7 @@ skip_tutorial = false
 [muip]
 host = "0.0.0.0"
 port = 21100
-token = "1999"
+token = "CHANGE_ME_BEFORE_USE"
 gm_host = "127.0.0.1"
 gm_port = 21101
 
@@ -47,6 +47,12 @@ schedule = [
     { layer_id = 1074, front_element_id = 400006, rear_element_id = 400007 },
     { layer_id = 1075, front_element_id = 400011, rear_element_id = 400012 },
     { layer_id = 1076, front_element_id = 400016, rear_element_id = 400017 },
+  ] },
+  { time_id = 23, start_time = 1798797600000, end_time = 1801475999999, pop_rule = true, layers = [
+    { layer_id = 1077, front_element_id = 400001, rear_element_id = 400002 },
+    { layer_id = 1078, front_element_id = 400006, rear_element_id = 400007 },
+    { layer_id = 1079, front_element_id = 400011, rear_element_id = 400012 },
+    { layer_id = 1080, front_element_id = 400016, rear_element_id = 400017 },
   ] },
 ]
 
@@ -152,6 +158,7 @@ hero_story_schedule = [
   { story_id = 31, start_time = 1787392800, end_time = 1788602399, start_time_resident = 1790244000, end_time_resident = 2145934800 },
   { story_id = 32, start_time = 1790589600, end_time = 1791799199, start_time_resident = 1793872800, end_time_resident = 2145934800 },
   { story_id = 33, start_time = 1794564000, end_time = 1795773599, start_time_resident = 1797501600, end_time_resident = 2145934800 },
+  { story_id = 34, start_time = 1798106400, end_time = 1801130399, start_time_resident = 1801130400, end_time_resident = 2145934800 },
 ]
 schedule = [
   { id = 10003, start_time = 1672549200000, end_time = 2145934800000, is_unlock = true },
@@ -287,5 +294,42 @@ schedule = [
   { id = 13923, start_time = 1796378400000, end_time = 1797501599000, is_unlock = true },
   { id = 13924, start_time = 1796896800000, end_time = 1797501599000, is_unlock = true },
   { id = 13930, start_time = 1793872800000, end_time = 1797501599000, is_unlock = true },
+  { id = 14001, start_time = 1797501600000, end_time = 1801130399000, is_unlock = true },
+  { id = 14002, start_time = 1797501600000, end_time = 1801130399000, is_unlock = true },
+  { id = 14003, start_time = 1797501600000, end_time = 1801130399000, is_unlock = true },
+  { id = 14004, start_time = 1797501600000, end_time = 1801130399000, is_unlock = true },
+  { id = 14005, start_time = 1797501600000, end_time = 1801130399000, is_unlock = true },
+  { id = 14006, start_time = 1797501600000, end_time = 1801130399000, is_unlock = true },
+  { id = 14007, start_time = 1799316000000, end_time = 1801130399000, is_unlock = true },
+  { id = 14008, start_time = 1798884000000, end_time = 1801130399000, is_unlock = true },
+  # All three Mane bosses (days 1, 8, 15) are available from the 4.0 opening.
+  { id = 14009, start_time = 1796292000000, end_time = 1801130399000, is_unlock = true },
+  { id = 14010, start_time = 1797588000000, end_time = 1801130399000, is_unlock = true },
+  { id = 14011, start_time = 1799316000000, end_time = 1801130399000, is_unlock = true },
+  { id = 14012, start_time = 1797501600000, end_time = 1801130399000, is_unlock = true },
+  { id = 14013, start_time = 1797501600000, end_time = 1801130399000, is_unlock = true },
+  { id = 14014, start_time = 1799316000000, end_time = 1801130399000, is_unlock = true },
+  { id = 14020, start_time = 1797501600000, end_time = 1801130399000, is_unlock = true },
+  { id = 14021, start_time = 1797501600000, end_time = 1801130399000, is_unlock = true },
+  { id = 14022, start_time = 1798106400000, end_time = 1801130399000, is_unlock = true },
+  { id = 14023, start_time = 1798106400000, end_time = 1801130399000, is_unlock = true },
+  { id = 14024, start_time = 1797501600000, end_time = 1801130399000, is_unlock = true },
+  { id = 14025, start_time = 1798106400000, end_time = 1801130399000, is_unlock = true },
+  { id = 14028, start_time = 1798106400000, end_time = 1801130399000, is_unlock = true },
+  { id = 14029, start_time = 1797501600000, end_time = 1801130399000, is_unlock = true },
+  { id = 14030, start_time = 1797501600000, end_time = 1801130399000, is_unlock = true },
+  { id = 14031, start_time = 1797501600000, end_time = 1801130399000, is_unlock = true },
+  { id = 14032, start_time = 1797501600000, end_time = 1801130399000, is_unlock = true },
+  { id = 14033, start_time = 1797501600000, end_time = 1801130399000, is_unlock = true },
+  { id = 14034, start_time = 1797501600000, end_time = 1801130399000, is_unlock = true },
+  { id = 14035, start_time = 1799661600000, end_time = 1801130399000, is_unlock = true },
+  { id = 14036, start_time = 1797501600000, end_time = 1801130399000, is_unlock = true },
+  { id = 14037, start_time = 1797501600000, end_time = 1801130399000, is_unlock = true },
+  { id = 14038, start_time = 1797501600000, end_time = 1801130399000, is_unlock = true },
+  { id = 14039, start_time = 1797501600000, end_time = 1801130399000, is_unlock = true },
+  { id = 14041, start_time = 1797501600000, end_time = 1801130399000, is_unlock = true },
+  { id = 14042, start_time = 1800525600000, end_time = 1801130399000, is_unlock = true },
+  { id = 14043, start_time = 1798106400000, end_time = 1801130399000, is_unlock = true },
+  { id = 14228, start_time = 1798106400000, end_time = 1801130399000, is_unlock = true },
   { id = 130531, start_time = 1765447200000, end_time = 2145934800000, is_unlock = true },
 ]

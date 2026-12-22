@@ -10,6 +10,7 @@ use sqlx::SqlitePool;
 use std::collections::HashMap;
 
 mod rewards;
+mod version4;
 
 #[cfg(test)]
 mod tests;
@@ -37,7 +38,8 @@ impl TaskManager {
         db: &SqlitePool,
         reset_daily: bool,
     ) -> Result<Vec<UserTask>, AppError> {
-        let tasks = task_db::sync_login_tasks(db, self.player_id, reset_daily).await?;
+        let mut tasks = task_db::sync_login_tasks(db, self.player_id, reset_daily).await?;
+        tasks.extend(task_db::act229::sync_tasks(db, self.player_id).await?);
         self.cache_tasks(&tasks);
         Ok(tasks)
     }
@@ -82,8 +84,12 @@ impl TaskManager {
             task_db::sync_weekwalk_tasks(db, self.player_id).await?;
         }
         if db_type_ids.is_empty() || db_type_ids.contains(&task_db::TaskType::WeekWalkV2.id()) {
-            task_db::sync_weekwalk_v2_tasks(db,self.player_id).await?;
+            task_db::sync_weekwalk_v2_tasks(db, self.player_id).await?;
         }
+        if db_type_ids.is_empty() || db_type_ids.contains(&TaskType::Activity229.id()) {
+            task_db::act229::sync_tasks(db, self.player_id).await?;
+        }
+        version4::reconcile(db, self.player_id, &db_type_ids).await?;
         let tasks = task_db::list_by_types(db, self.player_id, db_type_ids.clone()).await?;
         self.cache_tasks(&tasks);
         let activity = task_db::list_activity(db, self.player_id, db_type_ids)
@@ -104,6 +110,9 @@ impl TaskManager {
         db: &SqlitePool,
         task_id: i32,
     ) -> Result<TaskClaim<FinishTaskReply>, AppError> {
+        if config::configs::get().activity229_task.get(task_id).is_some() {
+            task_db::act229::sync_tasks(db, self.player_id).await?;
+        }
         if config::configs::get().task_room.get(task_id).is_some() {
             RoomManager::new(self.player_id)
                 .sync_room_tasks(db, config::configs::get())
@@ -118,6 +127,7 @@ impl TaskManager {
                 .await?
                 .ok_or(AppError::InvalidRequest)?;
         }
+        version4::validate_claim(&task)?;
         let mut tx = db.begin().await?;
         let task = task_db::finish_task_in_transaction(&mut tx, &task)
             .await?
@@ -157,6 +167,9 @@ impl TaskManager {
         task_ids: Vec<i32>,
         activity_id: Option<i32>,
     ) -> Result<TaskClaim<FinishAllTaskReply>, AppError> {
+        if type_id == TaskType::Activity229.id() {
+            task_db::act229::sync_tasks(db, self.player_id).await?;
+        }
         if type_id == task_db::TaskType::Room.id() {
             RoomManager::new(self.player_id)
                 .sync_room_tasks(db, config::configs::get())
@@ -180,6 +193,9 @@ impl TaskManager {
                 .map(|task| task.task_id)
                 .collect::<Vec<_>>();
             crate::turnback::validate_task_claims(db, self.player_id, &ids).await?;
+        }
+        for task in &claimable {
+            version4::validate_claim(task)?;
         }
         let mut tx = db.begin().await?;
         let tasks = task_db::finish_tasks_in_transaction(&mut tx, &claimable)
@@ -286,7 +302,9 @@ impl TaskManager {
     ) -> Result<(FinishReadTaskReply, Option<Task>), AppError> {
         let task_id = task_id.ok_or(AppError::InvalidRequest)?;
         if let Some(task) = task_db::get_by_id(db, self.player_id, task_id).await? {
-            if task.type_id == task_db::TaskType::ActBp.id() {
+            if task.type_id == task_db::TaskType::ActBp.id()
+                || task.type_id == TaskType::Activity229.id()
+            {
                 return Err(AppError::InvalidRequest);
             }
             if task.type_id == task_db::TaskType::Turnback.id() {
@@ -324,6 +342,21 @@ impl TaskManager {
 
     pub fn record_updates(&mut self, tasks: &[UserTask]) {
         self.cache_tasks(tasks);
+    }
+
+    pub async fn act229_tasks(
+        &mut self,
+        db: &SqlitePool,
+        activity_id: i32,
+    ) -> Result<Vec<UserTask>, AppError> {
+        task_db::act229::sync_tasks(db, self.player_id).await?;
+        let tasks = task_db::list_by_types(db, self.player_id, vec![TaskType::Activity229.id()])
+            .await?
+            .into_iter()
+            .filter(|task| task.activity_id == activity_id)
+            .collect::<Vec<_>>();
+        self.cache_tasks(&tasks);
+        Ok(tasks)
     }
 
     fn cache_tasks(&mut self, tasks: &[UserTask]) {

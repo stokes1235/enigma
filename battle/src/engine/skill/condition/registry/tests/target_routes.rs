@@ -361,11 +361,17 @@ fn exact_target_model_round_start_key_keeps_its_own_route() {
         })
     ));
     let before_attack = find_key(595203, "TargetIncludeHero").unwrap();
-    assert_eq!(before_attack.role, ConditionRole::Trigger {
-        event: EventKind::SkillEffectStarted,
-        phase: Some(SkillPhase::Immediate),
-    });
-    assert_eq!(before_attack.skill_action_trigger, SkillActionTriggerPolicy::AttackOnly);
+    assert_eq!(
+        before_attack.role,
+        ConditionRole::Trigger {
+            event: EventKind::SkillEffectStarted,
+            phase: Some(SkillPhase::Immediate),
+        }
+    );
+    assert_eq!(
+        before_attack.skill_action_trigger,
+        SkillActionTriggerPolicy::AttackOnly
+    );
     assert_eq!(
         find_key(595210, "TargetIncludeHero").map(|definition| definition.role),
         Some(ConditionRole::Predicate)

@@ -35,6 +35,7 @@ pub enum SkillExecutionMode {
     DirectBig,
     Device,
     DeviceCard,
+    Qte,
 }
 
 impl SkillExecutionMode {
@@ -47,6 +48,7 @@ impl SkillExecutionMode {
                 | Self::DirectBig
                 | Self::Device
                 | Self::DeviceCard
+                | Self::Qte
         )
     }
 

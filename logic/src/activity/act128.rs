@@ -58,7 +58,8 @@ pub async fn act128_info(
         ActivityStateKind::Act128RegularLatestScore,
     )
     .await?;
-    let tracks_latest = matches!(activity_id, 13916 | 13919);
+    let tracks_latest =
+        matches!(activity_id, 13916 | 13919) || activity_id == config::ACT128_CURRENT_REGULAR_ID;
     let (player_exp, player_level) = rank_state(db, player_id).await?;
     let mut boss_ids = tables
         .activity128_episode
@@ -360,7 +361,17 @@ pub async fn settle_act128_score_in_transaction(
         return Ok(Vec::new());
     }
 
-    let tracks_latest = matches!(route.activity_id, 13916 | 13919);
+    database::db::game::achievements::record_mane_score_in_transaction(
+        tx,
+        player_id,
+        route.activity_id,
+        route.boss_id,
+        score,
+    )
+    .await?;
+
+    let tracks_latest = matches!(route.activity_id, 13916 | 13919)
+        || route.activity_id == config::ACT128_CURRENT_REGULAR_ID;
     let cap = config::get()
         .activity128_stage
         .iter()

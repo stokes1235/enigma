@@ -101,6 +101,7 @@ impl BehaviorHandler for Handler {
                     context.managers,
                     context.source_uid,
                     *buff_id,
+                    context.target.runtime_target_uid,
                 )
             {
                 context.modifiers.rates.push(SkillRateModifier::new(
@@ -709,6 +710,7 @@ fn collect_attack_modifier_slot(
                         trigger.phase,
                         None | Some(crate::engine::skill::action::SkillPhase::Immediate)
                             | Some(crate::engine::skill::action::SkillPhase::Damage)
+                            | Some(crate::engine::skill::action::SkillPhase::SourceOpening)
                     ))
                     || (trigger.event
                         == crate::engine::event::kind::EventKind::SkillEffectStarted
@@ -1270,12 +1272,16 @@ fn first_enemy_with_highest_buff_amount(
     managers: &BattleManagers,
     source_uid: i64,
     buff_id: i32,
+    preferred_uid: i64,
 ) -> Option<i64> {
     pool.enemies(source_uid, false)
         .iter()
+        .filter(|enemy| managers.hp.current(enemy.uid) > 0)
         .map(|enemy| (enemy.uid, managers.buff.buff_id_amount(enemy.uid, buff_id)))
         .reduce(|best, candidate| {
-            if candidate.1 > best.1 {
+            if candidate.1 > best.1
+                || (candidate.1 == best.1 && candidate.0 == preferred_uid)
+            {
                 candidate
             } else {
                 best
@@ -1358,7 +1364,7 @@ fn heat_scale_skill_rate(current: i32, args: &[i32]) -> i32 {
     if *divisor <= 0 || *rate <= 0 || *limit <= 0 {
         return 0;
     }
-    (i64::from(current.clamp(0, *limit)) * i64::from(*rate) * 1000 / i64::from(*divisor))
+    (i64::from(current.clamp(0, *limit)) * 1000 / i64::from(*divisor) * i64::from(*rate))
         .try_into()
         .unwrap_or(i32::MAX)
 }

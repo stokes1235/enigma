@@ -2,6 +2,53 @@ use super::*;
 use crate::engine::skill::condition::extra::ExtraSkillKind;
 
 #[test]
+fn mane_action_opening_rule_modifies_incantations_and_ultimates() {
+    crate::test_support::init_config();
+    for (skill_id, expected) in [(30020111, 1800), (30020131, 2400)] {
+        let fight = Fight {
+            version: Some(7),
+            attacker: Some(FightTeam {
+                entitys: vec![FightEntityInfo {
+                    uid: Some(10), current_hp: Some(1000),
+                    attr: Some(HeroAttribute { hp: Some(1000), attack: Some(1000), ..Default::default() }),
+                    passive_skill: vec![118353002], ..Default::default()
+                }], ..Default::default()
+            }),
+            defender: Some(FightTeam {
+                entitys: vec![FightEntityInfo {
+                    uid: Some(-1), current_hp: Some(10000),
+                    attr: Some(HeroAttribute { hp: Some(10000), ..Default::default() }),
+                    ..Default::default()
+                }], ..Default::default()
+            }), ..Default::default()
+        };
+        let managers = BattleManagers::seeded(&fight);
+        let pool = TargetPool::from_fight(&fight);
+        let catalog = SkillEffectCatalog::from_game_db(config::get());
+        let mut invocation = SkillInvocation::from(SkillRequest { source_uid: 10, skill_id });
+        invocation.target = SkillTarget::Explicit(-1);
+        let mut execution = SkillExecution::new(TargetContext::default());
+        execution.configured_targets = Some(vec![-1]);
+        let result = plan::damage_ops(&invocation, &managers, &pool, &catalog, skill_id,
+            &mut RoundDeterminism::default(), &mut execution);
+        assert!(matches!(result.damage.as_slice(), [HpCommand::Damage(damage)] if damage.amount == expected),
+            "skill {skill_id}: source-opening rule must affect this attack once: {:?}", result.damage);
+        assert_eq!(managers.persistent_attribute_delta(10, AttrId::IncantationMight), 0,
+            "attack-local stage modifiers must not become permanent attributes");
+        let mut live = managers.clone();
+        let resolved = crate::engine::runtime::drain::run_action(
+            &mut live, &pool, &catalog, &mut RoundDeterminism::default(),
+            TargetContext::default(), [], invocation,
+        ).unwrap();
+        let amounts = resolved.events.iter().filter_map(|event| match event {
+            BattleEvent::Hit(hit) if hit.source_uid == 10 && hit.target_uid == -1 =>
+                Some(hit.resolved_damage), _ => None,
+        }).collect::<Vec<_>>();
+        assert_eq!(amounts, vec![expected], "the complete action must apply the stage rule exactly once");
+    }
+}
+
+#[test]
 fn target_passive_and_attack_local_attribute_are_applied_to_damage() {
     crate::test_support::init_config();
     let fight = Fight {

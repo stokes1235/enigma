@@ -20,7 +20,8 @@ impl BehaviorHandler for Handler {
             return Some(Vec::new());
         }
         let captured = context.determinism.take_crystal_card(&candidates);
-        let weights = rank_weights(behavior);
+        let emanations = context.managers.emanation.counts(context.source_uid).iter().sum();
+        let weights = rank_weights(behavior, emanations);
         let rank_roll = context
             .determinism
             .condition_random_roll(context.active_skill_id, behavior.spec.key.opcode);
@@ -69,17 +70,20 @@ impl BehaviorHandler for Handler {
     }
 }
 
-fn rank_weights(behavior: &ParsedBehavior) -> Vec<i32> {
+fn rank_weights(behavior: &ParsedBehavior, emanations: i32) -> Vec<i32> {
     behavior
         .raw_args
         .iter()
         .take(3)
         .map(|raw| {
-            raw.split(',')
-                .next()
+            let mut values = raw.split(',');
+            let base = values.next()
                 .and_then(|value| value.trim().parse::<i32>().ok())
-                .unwrap_or_default()
-                .max(0)
+                .unwrap_or_default();
+            let per_crystal = values.next()
+                .and_then(|value| value.trim().parse::<i32>().ok())
+                .unwrap_or_default();
+            (base + per_crystal * emanations).max(0)
         })
         .collect()
 }
@@ -119,7 +123,7 @@ fn candidate_groups(behavior: &ParsedBehavior) -> Vec<Vec<i32>> {
 }
 
 pub(super) fn supports_arguments(behavior: &ParsedBehavior) -> bool {
-    rank_weights(behavior).len() == 3 && !candidate_groups(behavior).is_empty()
+    rank_weights(behavior, 0).len() == 3 && !candidate_groups(behavior).is_empty()
 }
 
 #[cfg(test)]
@@ -147,6 +151,50 @@ mod tests {
             card.card_type,
             Some(sonettobuf::card_info::CardType::Skill3 as i32)
         );
+    }
+
+    #[test]
+    fn emanation_count_shifts_rank_probability_by_the_configured_coefficients() {
+        let behavior = ParsedBehavior::from_spec(
+            BehaviorSpec::new(60245, "CrystalAddCard"), Vec::new(),
+            ["400,-100", "500,0", "100,100", "101,201,301", "102,202,302", "103,203,303"]
+                .into_iter().map(str::to_owned).collect(),
+        );
+        for (count, expected) in [(0, [400, 500, 100]), (2, [200, 500, 300]),
+            (3, [100, 500, 400]), (4, [0, 500, 500])] {
+            let weights = rank_weights(&behavior, count);
+            let mut distribution = [0; 3];
+            for roll in 0..1000 {
+                distribution[weighted_index(&weights, roll)] += 1;
+            }
+            assert_eq!(distribution, expected, "Emanations {count}");
+        }
+    }
+
+    #[test]
+    fn four_emanations_never_generate_a_rank_one_precast() {
+        let mut managers = BattleManagers::default();
+        assert!(managers.emanation.select(10, 211));
+        let pool = TargetPool::default();
+        let behavior = ParsedBehavior::from_spec(
+            BehaviorSpec::new(60245, "CrystalAddCard"), Vec::new(),
+            ["400,-100", "500,0", "100,100", "101,201,301", "102,202,302", "103,203,303"]
+                .into_iter().map(str::to_owned).collect(),
+        );
+        for seed in 0..128 {
+            let mut determinism = RoundDeterminism::with_seed(seed);
+            let mut modifiers = SkillModifiers::default();
+            let mut target = TargetContext::default();
+            let ops = Handler::emit_ops(BehaviorOpContext {
+                source_uid: 10, source_team: 1, target_uid: 10, active_skill_id: 1,
+                transfer_count: 1, event: None, managers: &managers, pool: &pool,
+                determinism: &mut determinism, modifiers: &mut modifiers, target: &mut target,
+            }, &behavior).unwrap();
+            let [RuleOp::Command(BattleCommand::Card(CardCommand::AddCrystal(add)))] = ops.as_slice()
+                else { panic!("expected a crystal card") };
+            assert!(![101, 201, 301].contains(&add.card.skill_id.unwrap()),
+                "four Emanations reduce rank-one probability to zero, seed {seed}");
+        }
     }
 
     #[test]

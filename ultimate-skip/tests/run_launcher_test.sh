@@ -68,7 +68,7 @@ else
     grep -q 'runtime hook installed' "$test_dir/launcher/ultimate-skip.log"
     grep -q 'battle module replaced' "$test_dir/launcher/ultimate-skip.log"
     grep -q 'settings module replaced' "$test_dir/launcher/ultimate-skip.log"
-    grep -q 'BATTLE_TRACE prototype 0.8.0' "$test_dir/launcher/ultimate-skip.log"
+    grep -q 'BATTLE_TRACE prototype 0.9.0' "$test_dir/launcher/ultimate-skip.log"
     grep -q 'BATTLE_TIMELINE skill=42 .*action=play' "$test_dir/launcher/ultimate-skip.log"
     grep -q 'BATTLE_TIMELINE skill=31495151 .*unique_2 .*action=skip' "$test_dir/launcher/ultimate-skip.log"
     grep -q 'BATTLE_EXEC skill=31495151 action=skip' "$test_dir/launcher/ultimate-skip.log"

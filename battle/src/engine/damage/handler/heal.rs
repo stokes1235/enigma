@@ -28,7 +28,11 @@ pub(super) fn attribute_amount(
     let [mode, attr_id, rate] = behavior.args.as_slice() else {
         return None;
     };
-    let basis_uid = if *mode == 0 { source_uid } else { target_uid };
+    let basis_uid = if matches!(*mode, 0 | 103) {
+        source_uid
+    } else {
+        target_uid
+    };
     let basis = managers.origin_attribute(basis_uid, AttrId::from_raw(*attr_id)?);
     Some(modified(
         scale_permille(basis, *rate),
@@ -179,7 +183,11 @@ pub(super) fn amount(
     behavior: &ParsedBehavior,
 ) -> Option<i32> {
     let amount = if let [mode, attr_id, rate] = behavior.args.as_slice() {
-        let basis_uid = if *mode == 0 { source_uid } else { target_uid };
+        let basis_uid = if matches!(*mode, 0 | 103) {
+            source_uid
+        } else {
+            target_uid
+        };
         let attr_id = AttrId::from_raw(*attr_id)?;
         let basis = managers.origin_attribute(basis_uid, attr_id);
         let base = scale_permille(basis, *rate);

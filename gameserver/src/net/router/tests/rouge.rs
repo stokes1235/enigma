@@ -13,69 +13,153 @@ use sqlx::sqlite::SqlitePoolOptions;
 #[tokio::test]
 async fn original_genius_activation_pushes_actual_balance_and_rejects_without_spending() {
     let data_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent().unwrap().join("data/excel2json");
+        .parent()
+        .unwrap()
+        .join("data/excel2json");
     let _ = config::init(data_dir.to_str().unwrap());
-    let pool = SqlitePoolOptions::new().max_connections(1)
-        .connect("sqlite::memory:").await.unwrap();
+    let pool = SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect("sqlite::memory:")
+        .await
+        .unwrap();
     database::run_migrations(&pool).await.unwrap();
     let player_id = 538;
     sqlx::query("INSERT INTO users (id, username, created_at, updated_at) VALUES (?, 'rouge-genius-display', 0, 0)")
         .bind(player_id).execute(&pool).await.unwrap();
-    database::db::game::rouge::get_or_create_outside(&pool, player_id, 1).await.unwrap();
-    database::db::game::rouge::add_genius_point(&pool, player_id, 1, 7).await.unwrap();
+    database::db::game::rouge::get_or_create_outside(&pool, player_id, 1)
+        .await
+        .unwrap();
+    database::db::game::rouge::add_genius_point(&pool, player_id, 1, 7)
+        .await
+        .unwrap();
     let state = Box::leak(Box::new(AppState::new(pool.clone(), configs::get())));
     let (outbound, mut packets) = mpsc::channel(8);
     let mut ctx = ConnectionContext::new(outbound, state);
     ctx.player = Some(Player::new(player_id, PlayerState::new(player_id, 0)));
 
     let mark = sonettobuf::RougeMarkGeniusNewStageRequest { season: Some(1) };
-    dispatch_command(&mut ctx, ClientPacket {
-        sequence: 1, cmd_id: CmdId::RougeMarkGeniusNewStageCmd as i16,
-        up_tag: 50, data: mark.encode_to_vec(),
-    }.encode()).await.unwrap();
-    let CommandPacket::Reply { cmd_id, body, result_code: 0, .. } = packets.try_recv().unwrap() else {
+    dispatch_command(
+        &mut ctx,
+        ClientPacket {
+            sequence: 1,
+            cmd_id: CmdId::RougeMarkGeniusNewStageCmd as i16,
+            up_tag: 50,
+            data: mark.encode_to_vec(),
+        }
+        .encode(),
+    )
+    .await
+    .unwrap();
+    let CommandPacket::Reply {
+        cmd_id,
+        body,
+        result_code: 0,
+        ..
+    } = packets.try_recv().unwrap()
+    else {
         panic!("the genius notice should receive an ordinary acknowledgement");
     };
     assert_eq!(cmd_id, CmdId::RougeMarkGeniusNewStageCmd);
-    assert_eq!(sonettobuf::RougeMarkGeniusNewStageReply::decode(&*body).unwrap().season, Some(1));
+    assert_eq!(
+        sonettobuf::RougeMarkGeniusNewStageReply::decode(&*body)
+            .unwrap()
+            .season,
+        Some(1)
+    );
     assert!(packets.try_recv().is_err());
 
     for (id, remaining) in [(101, 6), (102, 5), (103, 4), (104, 3), (105, 0)] {
-        let request = sonettobuf::RougeActiveGeniusRequest { season: Some(1), genius_id: Some(id) };
-        dispatch_command(&mut ctx, ClientPacket {
-            sequence: 1, cmd_id: CmdId::RougeActiveGeniusCmd as i16,
-            up_tag: 51, data: request.encode_to_vec(),
-        }.encode()).await.unwrap();
-        let CommandPacket::Push { cmd_id: CmdId::RougeUpdateGeniusPointPushCmd, body, .. } = packets.try_recv().unwrap() else {
+        let request = sonettobuf::RougeActiveGeniusRequest {
+            season: Some(1),
+            genius_id: Some(id),
+        };
+        dispatch_command(
+            &mut ctx,
+            ClientPacket {
+                sequence: 1,
+                cmd_id: CmdId::RougeActiveGeniusCmd as i16,
+                up_tag: 51,
+                data: request.encode_to_vec(),
+            }
+            .encode(),
+        )
+        .await
+        .unwrap();
+        let CommandPacket::Push {
+            cmd_id: CmdId::RougeUpdateGeniusPointPushCmd,
+            body,
+            ..
+        } = packets.try_recv().unwrap()
+        else {
             panic!("successful activation must push its committed balance before the reply");
         };
-        assert_eq!(sonettobuf::RougeUpdateGeniusPointPush::decode(&*body).unwrap(),
-            sonettobuf::RougeUpdateGeniusPointPush { season: Some(1), genius_point: Some(remaining) });
-        let CommandPacket::Reply { cmd_id: CmdId::RougeActiveGeniusCmd, body, result_code: 0, .. } = packets.try_recv().unwrap() else {
+        assert_eq!(
+            sonettobuf::RougeUpdateGeniusPointPush::decode(&*body).unwrap(),
+            sonettobuf::RougeUpdateGeniusPointPush {
+                season: Some(1),
+                genius_point: Some(remaining)
+            }
+        );
+        let CommandPacket::Reply {
+            cmd_id: CmdId::RougeActiveGeniusCmd,
+            body,
+            result_code: 0,
+            ..
+        } = packets.try_recv().unwrap()
+        else {
             panic!("successful activation must return its node list");
         };
         let reply = sonettobuf::RougeActiveGeniusReply::decode(&*body).unwrap();
         assert_eq!(reply.genius_id, Some(id));
         assert_eq!(reply.genius_ids, (101..=id).collect::<Vec<_>>());
         assert!(packets.try_recv().is_err());
-        let outside = database::db::game::rouge::get_or_create_outside(&pool, player_id, 1).await.unwrap();
+        let outside = database::db::game::rouge::get_or_create_outside(&pool, player_id, 1)
+            .await
+            .unwrap();
         assert_eq!(outside.genius_point, remaining);
     }
 
     // Node 106 is eligible by predecessor, but its cost cannot be paid.
-    let request = sonettobuf::RougeActiveGeniusRequest { season: Some(1), genius_id: Some(106) };
-    dispatch_command(&mut ctx, ClientPacket {
-        sequence: 1, cmd_id: CmdId::RougeActiveGeniusCmd as i16,
-        up_tag: 52, data: request.encode_to_vec(),
-    }.encode()).await.unwrap();
-    assert!(matches!(packets.try_recv().unwrap(), CommandPacket::Push {
-        cmd_id: CmdId::ServerErrorInfoPushCmd, ..
-    }));
-    assert!(matches!(packets.try_recv().unwrap(), CommandPacket::Reply {
-        cmd_id: CmdId::RougeActiveGeniusCmd, result_code: -4, ..
-    }));
-    assert!(packets.try_recv().is_err(), "failed activation must not send a balance update");
-    let outside = logic::rouge::rouge_outside_info(&pool, player_id, 1).await.unwrap().rouge_info.unwrap();
+    let request = sonettobuf::RougeActiveGeniusRequest {
+        season: Some(1),
+        genius_id: Some(106),
+    };
+    dispatch_command(
+        &mut ctx,
+        ClientPacket {
+            sequence: 1,
+            cmd_id: CmdId::RougeActiveGeniusCmd as i16,
+            up_tag: 52,
+            data: request.encode_to_vec(),
+        }
+        .encode(),
+    )
+    .await
+    .unwrap();
+    assert!(matches!(
+        packets.try_recv().unwrap(),
+        CommandPacket::Push {
+            cmd_id: CmdId::ServerErrorInfoPushCmd,
+            ..
+        }
+    ));
+    assert!(matches!(
+        packets.try_recv().unwrap(),
+        CommandPacket::Reply {
+            cmd_id: CmdId::RougeActiveGeniusCmd,
+            result_code: -4,
+            ..
+        }
+    ));
+    assert!(
+        packets.try_recv().is_err(),
+        "failed activation must not send a balance update"
+    );
+    let outside = logic::rouge::rouge_outside_info(&pool, player_id, 1)
+        .await
+        .unwrap()
+        .rouge_info
+        .unwrap();
     assert_eq!(outside.genius_point, Some(0));
     assert_eq!(outside.genius_ids, vec![101, 102, 103, 104, 105]);
 }

@@ -68,3 +68,6 @@ pub use info::*;
 
 #[cfg(test)]
 mod tests;
+
+mod version4;
+pub use version4::*;

@@ -164,21 +164,21 @@ fn compile_branch(
         // In Noire's fallback listener the self-buff condition guards the
         // spotlight grant; the BuffAdded event drives the combined route.
         let event_guard = condition.opcode == 19100
-            && conditions.iter().any(|other| {
-                other.opcode == 704100 && other.type_name == "HaveTriggerBuff"
-            });
+            && conditions
+                .iter()
+                .any(|other| other.opcode == 704100 && other.type_name == "HaveTriggerBuff");
         // The interval owns the round-start timing; 19102 only checks the
         // prerequisite state for the delayed self-destruct and similar skills.
         let interval_guard = condition.opcode == 19102
-            && conditions.iter().any(|other| {
-                other.opcode == 45102 && other.type_name == "HeroRoundInterval"
-            });
+            && conditions
+                .iter()
+                .any(|other| other.opcode == 45102 && other.type_name == "HeroRoundInterval");
         // On an ultimate the effect tag is a filter on the same cast. Do not
         // subscribe a second time during HitPassives or change tag-only rules.
         let ultimate_tag_guard = definition.key.matches(34210, "UseSkillEffectTag")
-            && conditions.iter().any(|other| {
-                other.opcode == 25210 && other.type_name == "UseExSkill"
-            });
+            && conditions
+                .iter()
+                .any(|other| other.opcode == 25210 && other.type_name == "UseExSkill");
         if predicate_only || event_guard || interval_guard || ultimate_tag_guard {
             continue;
         }
@@ -193,6 +193,13 @@ fn compile_branch(
                     key: definition.key,
                     event: EventKind::AllyAction,
                     phase: None,
+                })
+            }
+            _ if condition.opcode == 66210 && condition.raw_args.as_slice() == ["3"] => {
+                ConditionDriver::Trigger(ConditionTrigger {
+                    key: definition.key,
+                    event: EventKind::SkillAction,
+                    phase: Some(crate::engine::skill::action::SkillPhase::AfterHit),
                 })
             }
             (true, Some(driver)) => driver,
@@ -621,8 +628,13 @@ mod tests {
             assert_eq!(route.branches[0].conditions.len(), 2);
         }
         let interval = parse_conditions(config::configs::get(), "45102#1#3");
-        assert!(matches!(interval[0].kind,
-            ParsedConditionKind::RoundInterval { start_round: 3, period: 1 }));
+        assert!(matches!(
+            interval[0].kind,
+            ParsedConditionKind::RoundInterval {
+                start_round: 3,
+                period: 1
+            }
+        ));
     }
 
     #[test]

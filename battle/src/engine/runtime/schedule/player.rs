@@ -532,12 +532,22 @@ pub(crate) fn card_skill_is_blocked(
 ) -> bool {
     let effect_tag = catalog.effect_tag(skill_id);
     let is_big_skill = catalog.is_big_skill(skill_id);
-    if managers.buff.has_buff_act_kind(owner_uid, buff_act::registry::BuffActKind::UseSkillHasBuffCond) {
-        for feature in managers.buff.active_features_for_owner(&managers.hp, owner_uid) {
-            if buff_act::is_kind(&feature, buff_act::registry::BuffActKind::UseSkillHasBuffCond)
-                && let [_, required, skills @ ..] = feature.values.as_slice()
+    if managers.buff.has_buff_act_kind(
+        owner_uid,
+        buff_act::registry::BuffActKind::UseSkillHasBuffCond,
+    ) {
+        for feature in managers
+            .buff
+            .active_features_for_owner(&managers.hp, owner_uid)
+        {
+            if buff_act::is_kind(
+                &feature,
+                buff_act::registry::BuffActKind::UseSkillHasBuffCond,
+            ) && let [_, required, skills @ ..] = feature.values.as_slice()
                 && skills.contains(&skill_id)
-                && !managers.buff.has_active_buff_id_or_type(owner_uid, *required)
+                && !managers
+                    .buff
+                    .has_active_buff_id_or_type(owner_uid, *required)
             {
                 return true;
             }
@@ -600,6 +610,15 @@ pub(crate) fn card_skill_is_blocked(
         || managers
             .buff
             .has_buff_act_kind(owner_uid, buff_act::registry::BuffActKind::NoneCastChannel)
+        || managers
+            .buff
+            .active_features_for_owner(&managers.hp, owner_uid)
+            .iter()
+            .any(|feature| {
+                buff_act::is_kind(feature, buff_act::registry::BuffActKind::AddCardCastChannel)
+                    && matches!(managers.card.cast_channel(feature.buff_uid),
+                        Some(crate::engine::manager::card::CastChannelState::Pending(_)))
+            })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -695,10 +714,13 @@ fn run_player_card_ops(
         if let PlayerCardOp::Play(play) = &op
             && play.target_uid.is_none()
             && managers.rouge.context().is_some()
-            && managers.card.visible_card(play.hand_index).is_some_and(|card| {
-                crate::rouge::artefact_entry::is_medication_card(card)
-                    && card.skill_id == Some(815001211)
-            })
+            && managers
+                .card
+                .visible_card(play.hand_index)
+                .is_some_and(|card| {
+                    crate::rouge::artefact_entry::is_medication_card(card)
+                        && card.skill_id == Some(815001211)
+                })
         {
             // The client appends its configured force-use card with toId=0
             // at the end of a round. A real manual use of this single-target
@@ -752,11 +774,22 @@ fn run_player_card_ops(
         // subsequent queued actions may remove cards or change their order.
         if blocked_card_index.is_none() {
             if let PlayerCardOp::Play(play) = &op {
-                let width = crate::engine::skill::buff_act::red_or_blue_count::card_area_width(managers, team);
+                let width = crate::engine::skill::buff_act::red_or_blue_count::card_area_width(
+                    managers, team,
+                );
                 let len = managers.card.hand().len();
-                let color = crate::engine::skill::buff_act::red_or_blue_count::card_area_color(len, play.hand_index, width);
-                let is_device = managers.card.hand().get(play.hand_index).is_some_and(|card|
-                    crate::engine::mechanic::card::CardMechanic.is_device_card(managers, card));
+                let color = crate::engine::skill::buff_act::red_or_blue_count::card_area_color(
+                    len,
+                    play.hand_index,
+                    width,
+                );
+                let is_device = managers
+                    .card
+                    .hand()
+                    .get(play.hand_index)
+                    .is_some_and(|card| {
+                        crate::engine::mechanic::card::CardMechanic.is_device_card(managers, card)
+                    });
                 if let Some(card) = managers.card.hand_mut().get_mut(play.hand_index) {
                     card.area_red_or_blue = Some(if is_device { 0 } else { color });
                 }
@@ -907,6 +940,7 @@ fn run_player_card_ops(
             pending_rewards.extend(composed_owners.into_iter().map(|owner_uid| (owner_uid, 1)));
         }
     }
+    managers.card.finish_tuning_selection();
     if skills.is_empty() {
         append(
             &mut result,
@@ -1228,6 +1262,14 @@ fn run_player_card_ops(
             )?,
         );
         let composition_rewards = super::card_rewards::changes(CARD_PLAY_ORIGIN, own_rewards);
+        let mut action_context = context;
+        if let crate::engine::skill::action::SkillTarget::Explicit(target_uid) = skill.target
+            && pool.team_type(source_uid).zip(pool.team_type(target_uid))
+                .is_some_and(|(source_team, target_team)| source_team != target_team)
+            && managers.hp.current(target_uid) > 0
+        {
+            action_context.selected_enemy_target_uid = target_uid;
+        }
         append(
             &mut result,
             run_active_action(
@@ -1235,7 +1277,7 @@ fn run_player_card_ops(
                 pool,
                 catalog,
                 determinism,
-                context,
+                action_context,
                 ActiveActionRequest {
                     skill,
                     grants_ex_point,

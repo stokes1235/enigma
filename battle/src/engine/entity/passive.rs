@@ -111,6 +111,14 @@ impl Passive {
                 Some(equip.refine_level),
             ));
         }
+        Self::append_qte(
+            game,
+            &mut passives,
+            hero.hero_id,
+            hero.ex_skill_level,
+            hero.destiny_stone,
+            hero.destiny_rank,
+        );
         passives
     }
 
@@ -216,7 +224,43 @@ impl Passive {
         if let Some((psychube_id, psychube_level)) = psychube {
             passives.extend(Self::psychube_from(game, psychube_id, Some(psychube_level)));
         }
+        Self::append_qte(
+            game,
+            &mut passives,
+            hero_id,
+            ex_level,
+            destiny_stone,
+            destiny_rank,
+        );
         passives
+    }
+
+    fn append_qte(
+        game: &config::GameDB,
+        passives: &mut Vec<PassiveSkill>,
+        hero: i32,
+        portrait: i32,
+        facet: i32,
+        facet_rank: i32,
+    ) {
+        let Some(group) = game
+            .character_qte_group(hero, portrait, facet, facet_rank)
+            .and_then(|id| {
+                game.fight_qte_skillgroup
+                    .iter()
+                    .find(|row| row.qte_goup_id == id)
+            })
+        else {
+            return;
+        };
+        for skill_id in [group.passive_id1, group.passive_id2] {
+            if skill_id > 0 && !passives.iter().any(|p| p.skill_id == skill_id) {
+                passives.push(PassiveSkill {
+                    skill_id,
+                    source: PassiveSource::new(PassiveSourceKind::Extra),
+                });
+            }
+        }
     }
 
     fn at_rank(game: &config::GameDB, hero_id: i32, rank: i32) -> Vec<PassiveSkill> {
@@ -422,6 +466,7 @@ impl Passive {
             (3063, 306301) => &[(1, 30630151), (2, 30630161), (3, 30630171)],
             // The first rank grants its reader passive through buff 30650202.
             (3065, 306501) => &[(3, 30650202), (4, 30650203)],
+            (3066, 306601) => &[(1, 30660151)],
             (3070, 307001) => &[(2, 307001742), (3, 307001743)],
             // The upgraded payout consumes the same stacks as the original.
             (3072, 307201) if rank >= 3 => &[(1, 303072010), (3, 303072012), (4, 303072013)],

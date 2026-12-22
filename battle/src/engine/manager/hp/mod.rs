@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use sonettobuf::{Fight, FightEntityInfo};
 
@@ -242,6 +242,11 @@ pub struct MaxHpAdjust {
 pub enum HpCommand {
     Damage(HpDamage),
     SettleAccumulatedDamage(HpDamage),
+    /// Publish a death whose HP loss already committed during a QTE phase.
+    SettleDeferredDeath {
+        origin: CommandOrigin,
+        death: PendingDeath,
+    },
     Lose(HpLoss),
     Kill(HpKill),
     Heal(HpHeal),
@@ -519,11 +524,18 @@ pub struct HpManager {
     states: HashMap<i64, HpState>,
     revisions: HashMap<i64, u64>,
     action_start: HashMap<(i64, i32), HpState>,
+    action_damage: HashMap<(i64, i32, i64), i32>,
+    action_applied_damage: HashMap<(i64, i32, i64), i32>,
     shields: HashMap<i64, i32>,
     damage_taken: HashMap<i64, i32>,
     skill_damage_taken: HashMap<(i64, i64), i32>,
     total_damage_dealt: HashMap<i64, i64>,
     total_damage_taken: HashMap<i64, i64>,
+    resolved_damage_dealt: HashMap<i64, i64>,
+    resolved_damage_taken: HashMap<i64, i64>,
+    peak_resolved_damage: HashMap<i64, i64>,
+    deferred_death_targets: HashSet<i64>,
+    deferred_deaths: HashMap<i64, PendingDeath>,
     total_healing_done: HashMap<i64, i64>,
     peak_damage_dealt: HashMap<i64, i64>,
     total_healing_received: HashMap<i64, i64>,

@@ -10,12 +10,16 @@ mod cards;
 mod cloth;
 mod core;
 mod hero_effects;
+mod focused_flashback;
 mod myth_poison;
 mod nightmare;
 mod old_answers;
 mod qte;
 mod rounds;
+mod star_revelation;
 mod terminal;
+mod version4;
+mod video_rotation;
 
 fn runtime(fight: Fight) -> BattleRuntime {
     BattleRuntime::new(
@@ -27,5 +31,5 @@ fn runtime(fight: Fight) -> BattleRuntime {
 
 mod tower_250;
 
-mod tower_robot;
 mod tower_350;
+mod tower_robot;

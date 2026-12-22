@@ -34,6 +34,7 @@ pub async fn act229_info(
     .bind(activity_id)
     .fetch_all(db)
     .await?;
+    let owned = owned_hero_ids(db, player_id).await?;
 
     let mut stages = tables
         .activity229_episode
@@ -42,7 +43,7 @@ pub async fn act229_info(
         .map(|row| {
             let state = saved.iter().find(|state| state.0 == row.stage);
             let heroes = state
-                .map(|state| heroes(&state.5))
+                .map(|state| projected_heroes(&state.5, &owned))
                 .transpose()?
                 .unwrap_or_default();
 
@@ -80,6 +81,38 @@ fn heroes(json: &str) -> Result<Vec<Act229HeroNo>, AppError> {
     Ok(serde_json::from_str(json)?)
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
+struct StoredStageHero {
+    #[serde(flatten)]
+    hero: Act229HeroNo,
+    // Earlier releases wrote every owned character's skin as an assist flag.
+    // Record explicit intent on new saves so a borrowed copy of an owned hero
+    // remains distinguishable when repairing those legacy projections.
+    #[serde(default, rename = "_serverAssist", skip_serializing_if = "Option::is_none")]
+    assist: Option<bool>,
+}
+
+async fn owned_hero_ids(db: &SqlitePool, player_id: i64) -> Result<HashSet<i32>, AppError> {
+    Ok(sqlx::query_scalar("SELECT hero_id FROM heroes WHERE user_id = ?")
+        .bind(player_id)
+        .fetch_all(db)
+        .await?
+        .into_iter()
+        .collect())
+}
+
+fn projected_heroes(json: &str, owned: &HashSet<i32>) -> Result<Vec<Act229HeroNo>, AppError> {
+    let saved: Vec<StoredStageHero> = serde_json::from_str(json)?;
+    Ok(saved.into_iter().map(|mut record| {
+        if record.assist == Some(false)
+            || record.assist.is_none() && record.hero.hero_id.is_some_and(|id| owned.contains(&id))
+        {
+            record.hero.skin_id = Some(0);
+        }
+        record.hero
+    }).collect())
+}
+
 pub fn act229_battle_episode(activity_id: i32, stage_id: i32) -> Result<i32, AppError> {
     config::configs::get()
         .activity229_episode
@@ -87,6 +120,51 @@ pub fn act229_battle_episode(activity_id: i32, stage_id: i32) -> Result<i32, App
         .find(|row| row.activity_id == activity_id && row.stage == stage_id)
         .map(|row| row.episode_id)
         .ok_or(AppError::InvalidRequest)
+}
+
+pub async fn act229_selected_skill(
+    db: &SqlitePool,
+    player: i64,
+    activity: i32,
+    stage: i32,
+) -> Result<i32, AppError> {
+    act229_battle_episode(activity, stage)?;
+    Ok(sqlx::query_scalar("SELECT skill_id FROM user_activity229_stages WHERE user_id=? AND activity_id=? AND stage_id=?")
+        .bind(player).bind(activity).bind(stage).fetch_optional(db).await?.unwrap_or(0))
+}
+
+pub fn configure_act229_fight(
+    built: &mut battle::dungeon::BuiltFight,
+    activity: i32,
+    stage: i32,
+    skill_id: i32,
+) -> Result<(), AppError> {
+    let tables = config::get();
+    let row = tables
+        .activity229_episode
+        .iter()
+        .find(|row| row.activity_id == activity && row.stage == stage)
+        .ok_or(AppError::InvalidRequest)?;
+    if built.fight.episode_id != Some(row.episode_id) {
+        return Err(AppError::InvalidRequest);
+    }
+    if skill_id == 0 {
+        return Ok(());
+    }
+    if !row
+        .optional_skills
+        .split('#')
+        .any(|id| id.parse::<i32>().ok() == Some(skill_id))
+    {
+        return Err(AppError::InvalidRequest);
+    }
+    let skill = tables
+        .activity229_skill
+        .get(skill_id)
+        .filter(|skill| skill.rules_target == 1)
+        .ok_or(AppError::InvalidRequest)?;
+    built.apply_attacker_skill_rules(tables, &skill.rules)?;
+    Ok(())
 }
 
 pub async fn modify_act229_skill(
@@ -386,10 +464,16 @@ pub async fn act229_heroes_available(
         .iter()
         .filter_map(|hero| hero.hero_id)
         .collect::<std::collections::HashSet<_>>();
+    let owned = owned_hero_ids(db, player_id).await?;
     for (saved_stage_id, json) in saved {
-        let saved_heroes = self::heroes(&json)?;
+        let saved_heroes = projected_heroes(&json, &owned)?;
         if saved_stage_id == stage_id {
-            if !saved_heroes.is_empty() && saved_heroes != heroes {
+            let same_team = saved_heroes.len() == heroes.len()
+                && saved_heroes.iter().zip(heroes).all(|(old, new)| {
+                    old.hero_id == new.hero_id && old.equip_uids == new.equip_uids
+                        && old.skin_id.unwrap_or_default() == new.skin_id.unwrap_or_default()
+                });
+            if !saved_heroes.is_empty() && !same_team {
                 return Err(AppError::InvalidRequest);
             }
         } else if saved_heroes
@@ -413,7 +497,10 @@ pub async fn finish_act229_battle(
     heroes: &[Act229HeroNo],
 ) -> Result<Act229BattleFinishPush, AppError> {
     act229_battle_episode(activity_id, stage_id)?;
-    let heroes_json = serde_json::to_string(heroes)?;
+    let stored = heroes.iter().cloned().map(|hero| StoredStageHero {
+        assist: Some(hero.skin_id.unwrap_or_default() != 0), hero,
+    }).collect::<Vec<_>>();
+    let heroes_json = serde_json::to_string(&stored)?;
     let mut tx = db.begin().await?;
     let last_min_round = sqlx::query_scalar::<_, i32>(
         "SELECT min_round
@@ -452,6 +539,7 @@ pub async fn finish_act229_battle(
     .bind(ServerTime::now_ms())
     .execute(&mut *tx)
     .await?;
+    database::db::game::tasks::act229::sync_tasks_in_transaction(&mut tx, player_id).await?;
     tx.commit().await?;
 
     Ok(Act229BattleFinishPush {

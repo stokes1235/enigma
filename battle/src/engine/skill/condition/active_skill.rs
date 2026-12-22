@@ -8,9 +8,53 @@ pub fn active_use(_: i32, _: &str, args: &[String]) -> Option<ParsedConditionKin
     })
 }
 
+pub fn qte(_: i32, _: &str, args: &[String]) -> Option<ParsedConditionKind> {
+    args.is_empty()
+        .then_some(ParsedConditionKind::ActiveQteSkill)
+}
+
 pub fn active_ally_use(_: i32, _: &str, args: &[String]) -> Option<ParsedConditionKind> {
     Some(ParsedConditionKind::ActiveAllyUseSkill {
         slot: first_i32(args)?,
+    })
+}
+
+pub fn clue_count(_: i32, _: &str, args: &[String]) -> Option<ParsedConditionKind> {
+    let [compare, threshold] = args else {
+        return None;
+    };
+    Some(ParsedConditionKind::ClueCount {
+        compare: compare.parse().ok()?,
+        threshold: threshold.parse().ok()?,
+    })
+}
+pub fn no_ultimate(_: i32, _: &str, args: &[String]) -> Option<ParsedConditionKind> {
+    (args.iter().map(String::as_str).collect::<Vec<_>>() == ["3", "0", "0", "1", "2"])
+        .then_some(ParsedConditionKind::NoUltimateInHand)
+}
+pub fn normal_ids(_: i32, _: &str, args: &[String]) -> Option<ParsedConditionKind> {
+    let [ids] = args else { return None };
+    Some(ParsedConditionKind::ActiveNormalSkillIds(parse_i32_list(
+        ids,
+    )?))
+}
+
+pub fn active_ally_with_owner_buff(
+    _: i32,
+    _: &str,
+    args: &[String],
+) -> Option<ParsedConditionKind> {
+    let [slot, buff, present] = args else {
+        return None;
+    };
+    Some(ParsedConditionKind::ActiveAllyUseWithOwnerBuff {
+        slot: slot.parse().ok()?,
+        buff_id: buff.parse().ok()?,
+        present: match present.as_str() {
+            "0" => false,
+            "1" => true,
+            _ => return None,
+        },
     })
 }
 
@@ -61,7 +105,7 @@ pub fn specific_skill(opcode: i32, _: &str, args: &[String]) -> Option<ParsedCon
         }
     }
     let (group, rank) = match args {
-        [group] if group.parse::<i32>().ok() == Some(4) => (4, 0),
+        [group] if matches!(group.parse::<i32>().ok(), Some(3 | 4)) => (group.parse().ok()?, 0),
         [group, rank] => (group.parse().ok()?, rank.parse().ok()?),
         _ => return None,
     };

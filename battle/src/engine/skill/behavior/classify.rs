@@ -15,6 +15,16 @@ impl BehaviorKey {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum BehaviorKind {
+    ShieldOriginDamage,
+    CreateQteEnergy,
+    AddClue,
+    ClueToPower,
+    AddClueExPoint,
+    DelClueExPoint,
+    DescendRitualAddProgress,
+    ConsumeBuffLayerAddHeatScale,
+    ReplaceQteSkill,
+    SkillRateUpByQteActionCount,
     InitialSovereignBoost,
     SovereignEnhancement,
     AddBuff,

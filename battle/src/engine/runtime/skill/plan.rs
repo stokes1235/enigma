@@ -43,6 +43,7 @@ pub(in crate::engine::runtime) struct SkillExecution {
     pub(super) leech_heal: i32,
     pub(super) pending_additional_damage: Vec<HpCommand>,
     pending_after_damage_ops: Vec<RuleOp>,
+    pub(super) pending_qte_after_hit_ops: Vec<super::emit::SkillEmissionOp>,
     pending_after_damage_frame_owner: Option<crate::engine::runtime::record::FrameOwner>,
     payment: Option<crate::engine::skill::action::ActionPayment>,
     pub(super) moxie_spent: i32,
@@ -194,6 +195,7 @@ impl SkillExecution {
             leech_heal: 0,
             pending_additional_damage: Vec::new(),
             pending_after_damage_ops: Vec::new(),
+            pending_qte_after_hit_ops: Vec::new(),
             pending_after_damage_frame_owner: None,
             payment: None,
             moxie_spent: 0,
@@ -237,6 +239,7 @@ impl SkillExecution {
             leech_heal: 0,
             pending_additional_damage: Vec::new(),
             pending_after_damage_ops: Vec::new(),
+            pending_qte_after_hit_ops: Vec::new(),
             pending_after_damage_frame_owner: None,
             payment: None,
             moxie_spent: 0,
@@ -357,7 +360,10 @@ impl SkillExecution {
     }
 
     pub(in crate::engine::runtime) fn record_damage(&mut self, amount: i32) {
-        self.context.action_damage_amount = self.context.action_damage_amount.saturating_add(amount.max(0));
+        self.context.action_damage_amount = self
+            .context
+            .action_damage_amount
+            .saturating_add(amount.max(0));
         self.context.action_dealt_damage = self.context.action_damage_amount > 0;
     }
 
@@ -530,6 +536,7 @@ pub(super) fn snapshot_action_start_damage_state(
 
 fn hp_command_target(command: HpCommand) -> i64 {
     match command {
+        HpCommand::SettleDeferredDeath { death, .. } => death.transition().target_uid,
         HpCommand::Damage(value) | HpCommand::SettleAccumulatedDamage(value) => value.target_uid,
         HpCommand::Lose(value) => value.target_uid,
         HpCommand::Kill(value) => value.target_uid,

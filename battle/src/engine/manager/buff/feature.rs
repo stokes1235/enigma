@@ -305,16 +305,16 @@ fn collect_passive_skill_links(
     output: &mut Vec<BuffPassiveSkillLink>,
 ) {
     for feature in features {
-        let skill_id = match (feature.kind, feature.values.as_slice()) {
-            (Some(BuffActKind::AddPassiveSkills), [_, skill_id]) => Some(*skill_id),
+        let skill_ids = match (feature.kind, feature.values.as_slice()) {
+            (Some(BuffActKind::AddPassiveSkills), [_, skills @ ..]) => skills.to_vec(),
             (Some(BuffActKind::AddPassiveSkillByLayer), [_, threshold, skill_id])
                 if amount >= *threshold =>
             {
-                Some(*skill_id)
+                vec![*skill_id]
             }
-            _ => None,
+            _ => Vec::new(),
         };
-        if let Some(skill_id) = skill_id.filter(|skill_id| *skill_id > 0) {
+        for skill_id in skill_ids.into_iter().filter(|id| *id > 0) {
             output.push(BuffPassiveSkillLink {
                 owner_uid,
                 runtime_target_uid: owner_uid,
@@ -336,7 +336,13 @@ fn collect_passive_skill_links(
         };
         visited.push(child_buff_id);
         collect_passive_skill_links(
-            game, owner_uid, child.features(), amount, includes_child, visited, output,
+            game,
+            owner_uid,
+            child.features(),
+            amount,
+            includes_child,
+            visited,
+            output,
         );
         visited.pop();
     }

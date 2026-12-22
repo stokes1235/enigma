@@ -762,8 +762,10 @@ pub enum CardCommandError {
 // Preserve the original error and all battle semantics, while recording which
 // validation failed. Construct the hand summary only on the error path.
 macro_rules! invalid_card_command {
-    ($manager:expr) => {{
+    ($manager:expr) => {{ invalid_card_command!($manager,"Unknown") }};
+    ($manager:expr,$operation:expr) => {{
         tracing::warn!(
+            operation = $operation,
             source_line = line!(),
             hand = ?$manager.hand().iter().enumerate().map(|(index, card)| (
                 index,
@@ -868,7 +870,7 @@ pub(super) fn execute(
             to_index,
         } => {
             if !manager.move_card(from_index, to_index) {
-                return Err(invalid_card_command!(manager));
+                return Err(invalid_card_command!(manager, "Move"));
             }
             (
                 Some(origin),
@@ -1394,6 +1396,25 @@ pub(super) fn execute(
                 .is_none()
             {
                 return Err(CardCommandError::InvalidPlaySkill);
+            }
+            // A choice parameter belongs to the card selected by the client. In
+            // particular it must never turn an adjacent free ritual into that spell.
+            if !manager.inline_rituals.is_empty()
+                && play.choice.is_none()
+                && let Some(chosen) = play.chosen_skill_id
+                && let Some(catalog) = manager.deck.catalog()
+            {
+                let valid = manager
+                    .visible_card(play.hand_index)
+                    .and_then(|card| catalog.game_data().fight_card_choice.get(card.skill_id?))
+                    .is_some_and(|row| {
+                        row.choice_sk_ills
+                            .split('#')
+                            .any(|id| id.trim().parse::<i32>() == Ok(chosen))
+                    });
+                if !valid {
+                    return Err(CardCommandError::InvalidPlaySkill);
+                }
             }
             manager.check_play_permission(play.hand_index, play.choice.as_ref())?;
             let played = manager

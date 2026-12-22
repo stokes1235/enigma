@@ -154,6 +154,8 @@ impl AttributeManager {
             (AttrId::ExtraDmg, attributes.extra_dmg),
             (AttrId::ReuseDmg, attributes.reuse_dmg),
             (AttrId::ConduitMight, attributes.device_skill_rate),
+            (AttrId::QteMight, attributes.qte_skill_dmg_add),
+            (AttrId::QteDmgReduction, attributes.qte_skill_dmg_reduce),
         ] {
             if let Some(value) = value {
                 self.set(uid, id, value);

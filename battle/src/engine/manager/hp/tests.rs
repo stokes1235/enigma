@@ -22,6 +22,48 @@ fn action_start_snapshot_is_stable_per_skill() {
 }
 
 #[test]
+fn healing_during_death_deferral_cancels_the_pending_death() {
+    let mut hp = HpManager::default();
+    hp.register(&FightEntityInfo {
+        uid: Some(10),
+        current_hp: Some(100),
+        attr: Some(sonettobuf::HeroAttribute {
+            hp: Some(100),
+            ..Default::default()
+        }),
+        ..Default::default()
+    });
+    hp.register(&FightEntityInfo {
+        uid: Some(11),
+        current_hp: Some(0),
+        ..Default::default()
+    });
+    let origin = CommandOrigin {
+        domain: RuleDomain::Lifecycle,
+        key: DefinitionKey::new(0, "QteTest"),
+    };
+    hp.defer_deaths([10, 11]);
+    assert_eq!(hp.current(11), 0, "pre-existing defeats stay defeated");
+    let change = hp
+        .execute_command(HpCommand::Lose(HpLoss {
+            origin,
+            source_uid: 1,
+            target_uid: 10,
+            amount: 200,
+            config_effect: 0,
+            hurt: None,
+        }))
+        .unwrap();
+    assert!(change.death.is_none());
+    assert_eq!(hp.get(10).current, 0);
+    assert_eq!(hp.current(10), 1);
+    hp.heal(10, 20, 0).unwrap();
+    assert_eq!(hp.current(10), 20);
+    assert!(hp.finish_deferred_deaths().is_empty());
+    assert_eq!(hp.current(10), 20);
+}
+
+#[test]
 fn hp_loss_against_a_defeated_target_is_a_noop() {
     let mut hp = HpManager::default();
     hp.states.insert(
@@ -137,6 +179,9 @@ fn damage_command_commits_shield_hp_crit_and_death_once() {
     assert_eq!(hp.total_damage_dealt(1), 70);
     assert_eq!(hp.peak_damage_dealt(1), 70);
     assert_eq!(hp.total_damage_taken(10), 70);
+    assert_eq!(hp.resolved_damage_dealt(1), 80);
+    assert_eq!(hp.resolved_damage_taken(10), 80);
+    assert_eq!(hp.peak_resolved_damage(1), 80);
 }
 
 #[test]

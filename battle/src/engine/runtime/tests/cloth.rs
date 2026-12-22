@@ -1118,6 +1118,10 @@ fn unfinished_tune_generates_selected_ally_rank_one_cards_and_spends_power() {
     let reply = runtime.use_cloth_skill(request(10)).unwrap().round.unwrap();
     assert_eq!(reply.power, Some(initial - 40));
     assert_eq!(
+        reply.hero_sp_attributes,
+        runtime.managers.hero_sp_attributes(&runtime.fight)
+    );
+    assert_eq!(
         runtime
             .card_hand()
             .iter()
@@ -1490,5 +1494,194 @@ fn atonal_sequence_precast_can_be_played_by_its_conduit_owner() {
     assert!(
         round.fight_step.iter().any(adds_chaotic_energy),
         "energy card must grant 2 chaotic energy"
+    );
+}
+
+#[test]
+fn unfinished_tune_merges_the_first_card_before_dealing_the_second() {
+    use crate::engine::manager::card::{CardCommand, CardSetup};
+    use sonettobuf::effect_type_enum::EffectType;
+    for version in [6, 7] {
+        let mut runtime = unfinished_tune_fixture(99);
+        runtime.fight.version = Some(version);
+        runtime
+            .managers
+            .execute_card(CardCommand::Setup(CardSetup {
+                hand: vec![CardInfo {
+                    uid: Some(10),
+                    hero_id: Some(3141),
+                    skill_id: Some(31410111),
+                    temp_card: Some(false),
+                    ..Default::default()
+                }],
+                draw_pile: vec![],
+                deck_num: 12,
+            }))
+            .unwrap();
+        let ex_before = runtime.managers.ex_point.get(10);
+        let reply = runtime
+            .use_cloth_skill(UseClothSkillRequest {
+                skill_id: Some(30010501),
+                from_id: Some(0),
+                to_id: Some(10),
+                r#type: Some(0),
+            })
+            .unwrap()
+            .round
+            .unwrap();
+        assert_eq!(
+            runtime
+                .card_hand()
+                .iter()
+                .map(|c| c.skill_id.unwrap())
+                .collect::<Vec<_>>(),
+            vec![31410112, 31410121],
+            "version {version}: merge during generation, without a card operation"
+        );
+        let order = reply
+            .fight_step
+            .iter()
+            .flat_map(|step| &step.act_effect)
+            .filter_map(|e| {
+                let ty = e.effect_type?;
+                if ty == EffectType::Masteraddhandcard as i32
+                    || ty == EffectType::Cardscompose as i32
+                {
+                    Some(ty)
+                } else {
+                    None
+                }
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            order,
+            vec![
+                EffectType::Masteraddhandcard as i32,
+                EffectType::Cardscompose as i32,
+                EffectType::Masteraddhandcard as i32
+            ]
+        );
+        let gain = i32::from(runtime.managers.ex_point.gains_composition_ex_point(10));
+        assert_eq!(runtime.managers.ex_point.get(10), ex_before + gain);
+        assert_eq!(
+            runtime.managers.card.deck_num(),
+            12,
+            "tuning does not consume the draw pile"
+        );
+    }
+}
+
+#[test]
+fn unfinished_tune_finishes_chain_merges_before_the_next_generated_card() {
+    use crate::engine::manager::card::{CardCommand, CardSetup};
+    let mut runtime = unfinished_tune_fixture(99);
+    runtime
+        .managers
+        .card
+        .register_skill_group(10, &[31410111, 31410112, 31410113]);
+    runtime
+        .managers
+        .execute_card(CardCommand::Setup(CardSetup {
+            hand: vec![31410112, 31410111]
+                .into_iter()
+                .map(|id| CardInfo {
+                    uid: Some(10),
+                    hero_id: Some(3141),
+                    skill_id: Some(id),
+                    temp_card: Some(false),
+                    ..Default::default()
+                })
+                .collect(),
+            draw_pile: vec![],
+            deck_num: 12,
+        }))
+        .unwrap();
+    let before = runtime.managers.ex_point.get(10);
+    runtime
+        .use_cloth_skill(UseClothSkillRequest {
+            skill_id: Some(30010501),
+            from_id: Some(0),
+            to_id: Some(10),
+            r#type: Some(0),
+        })
+        .unwrap();
+    assert_eq!(
+        runtime
+            .card_hand()
+            .iter()
+            .map(|c| c.skill_id.unwrap())
+            .collect::<Vec<_>>(),
+        vec![31410113, 31410121]
+    );
+    assert_eq!(
+        runtime.managers.ex_point.get(10),
+        before + 2 * i32::from(runtime.managers.ex_point.gains_composition_ex_point(10))
+    );
+    assert!(!runtime.card_hand()[0].temp_card.unwrap_or_default());
+}
+
+#[test]
+fn unfinished_tune_replays_old_delayed_operations_then_accepts_new_immediate_operations() {
+    use crate::engine::manager::card::{CardCommand, CardSetup};
+    // Isolate replay policy from the one-round cooldown. The second operation
+    // represents the next available tuning window in both live and replay runs.
+    let next_tuning_window = |runtime: &mut BattleRuntime| {
+        runtime
+            .fight
+            .attacker
+            .as_mut()
+            .unwrap()
+            .skill_infos
+            .iter_mut()
+            .find(|s| s.skill_id == Some(30010501))
+            .unwrap()
+            .cd = Some(0);
+    };
+    let mut initial = unfinished_tune_fixture(99);
+    initial
+        .managers
+        .execute_card(CardCommand::Setup(CardSetup {
+            hand: vec![CardInfo {
+                uid: Some(10),
+                hero_id: Some(3141),
+                skill_id: Some(31410111),
+                ..Default::default()
+            }],
+            draw_pile: vec![],
+            deck_num: 12,
+        }))
+        .unwrap();
+    let request = UseClothSkillRequest {
+        skill_id: Some(30010501),
+        from_id: Some(0),
+        to_id: Some(10),
+        r#type: Some(0),
+    };
+    let mut live = initial.clone();
+    live.use_cloth_skill_with_tuning_replay(request, false, false)
+        .unwrap();
+    assert_eq!(
+        live.card_hand()
+            .iter()
+            .map(|c| c.skill_id.unwrap())
+            .collect::<Vec<_>>(),
+        vec![31410111, 31410111, 31410121]
+    );
+    next_tuning_window(&mut live);
+    live.use_cloth_skill(request).unwrap();
+    let mut restored = initial;
+    for (index, merge) in [false, true].into_iter().enumerate() {
+        if index > 0 {
+            next_tuning_window(&mut restored);
+        }
+        restored
+            .use_cloth_skill_with_tuning_replay(request, false, merge)
+            .unwrap();
+    }
+    assert_eq!(restored.card_hand(), live.card_hand());
+    assert_eq!(restored.round_state.power, live.round_state.power);
+    assert_eq!(
+        restored.managers.ex_point.get(10),
+        live.managers.ex_point.get(10)
     );
 }

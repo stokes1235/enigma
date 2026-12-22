@@ -33,6 +33,7 @@ fn build_http_client() -> anyhow::Result<Client> {
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     init_tracing();
+    info!(executable=?std::env::current_exe().ok(), "Build: {}", common::BUILD_ID);
     let http_client = build_http_client()?;
 
     let cfg = load_config()?;

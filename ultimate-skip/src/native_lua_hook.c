@@ -43,23 +43,18 @@ static void write_jump(unsigned char *target, void *destination) {
 
 static int __cdecl replacement_load(void *state, const char *buffer, int length, const char *name) {
     SIZE_T size = (SIZE_T)(long long)length;
-    if (length >= 0 && buffer && size == sizeof(original_module) && !original_name(name)
-        && equal_bytes((const unsigned char *)buffer, original_module, size)) {
-        replaced++;
+    if (length >= 0 && buffer && !original_name(name)) {
+        for (SIZE_T i = 0; i < sizeof(module_payloads) / sizeof(module_payloads[0]); i++) {
+            const UltimateSkipPayload *payload = &module_payloads[i];
+            if (size != payload->original_size
+                || !equal_bytes((const unsigned char *)buffer, payload->original, size)) continue;
+            replaced++;
 #ifdef ULTIMATE_AUTO_INSTALL
-        extern void ultimate_hook_log(const char *);
-        ultimate_hook_log("battle module replaced\r\n");
+            extern void ultimate_hook_log(const char *);
+            ultimate_hook_log(payload->message);
 #endif
-        return original_load(state, (const char *)candidate_module, sizeof(candidate_module), name);
-    }
-    if (length >= 0 && buffer && size == sizeof(original_settings) && !original_name(name)
-        && equal_bytes((const unsigned char *)buffer, original_settings, size)) {
-        replaced++;
-#ifdef ULTIMATE_AUTO_INSTALL
-        extern void ultimate_hook_log(const char *);
-        ultimate_hook_log("settings module replaced\r\n");
-#endif
-        return original_load(state, (const char *)candidate_settings, sizeof(candidate_settings), name);
+            return original_load(state, (const char *)payload->candidate, payload->candidate_size, name);
+        }
     }
     return original_load(state, buffer, size, name);
 }

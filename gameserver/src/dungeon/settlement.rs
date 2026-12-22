@@ -172,10 +172,24 @@ async fn settle_completion_in_transaction(
     }
     let open_infos = open_infos::reconcile_progression_in_transaction(tx, player_id).await?;
 
-    let (reward_point,fairy) = logic::dungeon::reconcile_story_episode(tx,player_id,episode,previous_star,star,&mut rewards).await?;
+    let (reward_point, fairy) = logic::dungeon::reconcile_story_episode(
+        tx,
+        player_id,
+        episode,
+        previous_star,
+        star,
+        &mut rewards,
+    )
+    .await?;
     rewards.cloth_updates.sort_by_key(|cloth| cloth.cloth_id);
     rewards.cloth_updates.dedup_by_key(|cloth| cloth.cloth_id);
-    let fairy_tale_updates = fairy.into_iter().map(|row| DungeonUpdatePush {dungeon_info:Some(row.into()),..Default::default()}).collect();
+    let fairy_tale_updates = fairy
+        .into_iter()
+        .map(|row| DungeonUpdatePush {
+            dungeon_info: Some(row.into()),
+            ..Default::default()
+        })
+        .collect();
     Ok(DungeonSettlement {
         reward_point,
         fairy_tale_updates,

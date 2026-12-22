@@ -11,6 +11,14 @@ use super::{
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TaskEvent {
+    Act244 {
+        activity_id: i32,
+        episode_id: i32,
+    },
+    HeroStoryCommon {
+        id: i32,
+        count: i32,
+    },
     Act220 {
         activity_id: i32,
         episode_id: i32,
@@ -87,9 +95,11 @@ impl TaskEvent {
 
     fn count(self) -> i32 {
         match self {
-            Self::Act220 { .. }
+            Self::Act244 { .. }
+            | Self::Act220 { .. }
             | Self::Act222ArcadeSettle { .. }
             | Self::Act205FinishGame { .. } => 1,
+            Self::HeroStoryCommon { count, .. } => count.max(1),
             Self::CurrencyDec { amount, .. } => amount.max(1),
             Self::Summon { count, .. } => count.max(1),
             Self::DoneCount { count, .. }
@@ -107,6 +117,17 @@ impl TaskEvent {
 
     fn matches(self, listener_type: &str, listener_param: &str) -> bool {
         match self {
+            Self::HeroStoryCommon { id, .. } => {
+                listener_type == "HeroStoryCommonTask"
+                    && matches_activity_pair_param(listener_param, 0, id)
+            }
+            Self::Act244 {
+                activity_id,
+                episode_id,
+            } => {
+                listener_type == "Act244Episode"
+                    && matches_pair_param(listener_param, activity_id, episode_id)
+            }
             Self::Act220 {
                 activity_id,
                 episode_id,
@@ -145,7 +166,7 @@ impl TaskEvent {
                 listener_type == "DungeonPass" && contains_i32_param(listener_param, chapter_type)
             }
             Self::EpisodeFinish { episode_id } => {
-                listener_type == "EpisodeFinish"
+                matches!(listener_type, "EpisodeFinish" | "EpisodePassCount")
                     && listener_param
                         .parse::<i32>()
                         .is_ok_and(|param| param == episode_id)
@@ -199,17 +220,17 @@ impl TaskEvent {
             } if listener_type == "CurrencyDecTotal"
                 && listener_param.parse::<i32>() == Ok(currency_id) =>
             {
-                Some(amount.max(1))
+                (amount > 0).then_some(amount)
             }
             Self::DoneCount { name, count }
                 if listener_type == "DoneCountTotal" && listener_param == name =>
             {
-                Some(count.max(1))
+                (count > 0).then_some(count)
             }
             Self::Summon { count, .. }
                 if listener_type == "DoneCountTotal" && listener_param == "Summon" =>
             {
-                Some(count.max(1))
+                (count > 0).then_some(count)
             }
             Self::HeroLevelReach { .. }
                 if listener_type == "DoneCountTotal" && listener_param == "HeroLevelUp" =>
@@ -224,7 +245,9 @@ impl TaskEvent {
             {
                 Some(1)
             }
-            Self::Rouge2Alchemy { count } if listener_type == "Rouge2Alchemy" => Some(count.max(1)),
+            Self::Rouge2Alchemy { count } if listener_type == "Rouge2Alchemy" => {
+                (count > 0).then_some(count)
+            }
             _ => None,
         }
     }
@@ -254,6 +277,9 @@ pub async fn sync_event_tasks_in_transaction(
     ensure_tasks_for_type_in_transaction(tx, user_id, TaskType::VersionActivity).await?;
     ensure_tasks_for_type_in_transaction(tx, user_id, TaskType::Activity125).await?;
     ensure_tasks_for_type_in_transaction(tx, user_id, TaskType::Activity220).await?;
+    ensure_tasks_for_type_in_transaction(tx, user_id, TaskType::SonnetInterchapter).await?;
+    ensure_tasks_for_type_in_transaction(tx, user_id, TaskType::ConcertFlip).await?;
+    ensure_tasks_for_type_in_transaction(tx, user_id, TaskType::NecrologistStory).await?;
     let mut updated = if matches!(event, TaskEvent::HeroStoryPlotFinish { .. }) {
         super::reconcile_necrologist_story_tasks_in_transaction(tx, user_id).await?
     } else {
@@ -460,6 +486,21 @@ fn event_task_targets(event: TaskEvent, bp_id: Option<i32>) -> Vec<TaskTarget> {
                 task.is_online != 0 && event.matches(&task.listener_type, &task.listener_param)
             })
             .map(|task| TaskTarget::new(TaskType::NecrologistStory, task.id, task.max_progress)),
+    );
+
+    targets.extend(
+        tables
+            .sonnet_task
+            .iter()
+            .filter(|t| t.is_online != 0 && event.matches(&t.listener_type, &t.listener_param))
+            .map(|t| TaskTarget::new(TaskType::SonnetInterchapter, t.id, t.max_progress)),
+    );
+    targets.extend(
+        tables
+            .activity246_task
+            .iter()
+            .filter(|t| t.is_online != 0 && event.matches(&t.listener_type, &t.listener_param))
+            .map(|t| TaskTarget::new(TaskType::ConcertFlip, t.id, t.max_progress)),
     );
 
     targets

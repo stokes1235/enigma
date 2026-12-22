@@ -11,6 +11,8 @@ pub mod models;
 pub use config::DatabaseSettings;
 pub use sqlx::{Error, SqlitePool, query, query_as};
 
+static MIGRATOR: migrate::Migrator = migrate!("./migrations");
+
 pub async fn connect_to(settings: &DatabaseSettings) -> sqlx::Result<SqlitePool> {
     ensure_database_exists(&settings.db_name)?;
 
@@ -19,7 +21,7 @@ pub async fn connect_to(settings: &DatabaseSettings) -> sqlx::Result<SqlitePool>
 
 pub async fn run_migrations(pool: &SqlitePool) -> Result<(), migrate::MigrateError> {
     info!("Running database migrations...");
-    migrate!("./migrations").run(pool).await?;
+    MIGRATOR.run(pool).await?;
     info!("Migrations completed successfully");
     Ok(())
 }
@@ -27,13 +29,40 @@ pub async fn run_migrations(pool: &SqlitePool) -> Result<(), migrate::MigrateErr
 /// Runs migrations, and if a checksum mismatch is detected (because a migration file was edited
 /// in-place), backs up all user data, recreates the DB from scratch, and restores the data.
 /// New columns introduced by the edited migration get their DEFAULT values automatically.
+/// A newer schema belongs to a newer executable release and must never be rebuilt
+/// by an older service sharing this database.
 pub async fn migrate_or_rescue(settings: &DatabaseSettings) -> anyhow::Result<SqlitePool> {
     let pool = connect_to(settings).await?;
+    let supported = MIGRATOR
+        .iter()
+        .map(|migration| migration.version)
+        .max()
+        .unwrap_or(0);
+    let has_migrations: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='_sqlx_migrations')",
+    )
+    .fetch_one(&pool)
+    .await?;
+    if has_migrations {
+        let applied: Option<i64> =
+            sqlx::query_scalar("SELECT MAX(version) FROM _sqlx_migrations WHERE success=1")
+                .fetch_one(&pool)
+                .await?;
+        if let Some(version) = applied.filter(|version| *version > supported) {
+            pool.close().await;
+            return Err(newer_database_error(version, supported));
+        }
+    }
 
     match run_migrations(&pool).await {
         Ok(()) => return Ok(pool),
         Err(MigrateError::VersionMismatch(v)) => {
             warn!("Migration checksum mismatch at version {v} — starting DB rescue");
+        }
+        Err(MigrateError::VersionMissing(v)) if v > supported => {
+            // A different service may have advanced the schema after preflight.
+            pool.close().await;
+            return Err(newer_database_error(v, supported));
         }
         Err(MigrateError::VersionMissing(v)) => {
             warn!("Migration version {v} no longer exists — starting DB rescue");
@@ -66,6 +95,12 @@ pub async fn migrate_or_rescue(settings: &DatabaseSettings) -> anyhow::Result<Sq
     info!("DB rescue complete");
 
     Ok(pool)
+}
+
+fn newer_database_error(version: i64, supported: i64) -> anyhow::Error {
+    anyhow::anyhow!(
+        "Database migration {version} is newer than this executable supports ({supported}). Update gameserver.exe and sdkserver.exe together. Refusing database rescue."
+    )
 }
 
 fn reinstate_backup(db_path: &str, bak_path: &str) -> std::io::Result<()> {
@@ -413,6 +448,77 @@ mod tests {
         pool.close().await;
 
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    async fn assert_newer_database_preserved(corrupt_known_checksum: bool) {
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("enigma-db-future-schema-{stamp}"));
+        let db_path = dir.join("sonetto.db");
+        let backup_path = dir.join("sonetto.db.bak");
+        let settings = DatabaseSettings {
+            db_name: db_path.to_string_lossy().to_string(),
+        };
+        let pool = connect_to(&settings).await.unwrap();
+        run_migrations(&pool).await.unwrap();
+        let latest: i64 = sqlx::query_scalar("SELECT MAX(version) FROM _sqlx_migrations")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        sqlx::query("CREATE TABLE future_saved_state (value TEXT NOT NULL)")
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO future_saved_state VALUES ('keep this shared data')")
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO _sqlx_migrations (version,description,success,checksum,execution_time) VALUES (?,'newer release',1,X'00',0)")
+            .bind(latest+1).execute(&pool).await.unwrap();
+        // The newer-schema refusal must take precedence over automatic repair
+        // even when an older known migration also has a different checksum.
+        if corrupt_known_checksum {
+            sqlx::query("UPDATE _sqlx_migrations SET checksum=X'00' WHERE version=(SELECT MIN(version) FROM _sqlx_migrations)")
+                .execute(&pool).await.unwrap();
+        }
+        std::fs::write(&backup_path, b"keep this existing backup").unwrap();
+
+        let error = migrate_or_rescue(&settings).await.unwrap_err().to_string();
+        assert!(error.contains("newer"), "{error}");
+        assert!(error.contains(&(latest + 1).to_string()), "{error}");
+        assert!(error.contains("sdkserver.exe"), "{error}");
+        assert_eq!(
+            std::fs::read(&backup_path).unwrap(),
+            b"keep this existing backup"
+        );
+        assert_eq!(
+            sqlx::query_scalar::<_, String>("SELECT value FROM future_saved_state")
+                .fetch_one(&pool)
+                .await
+                .unwrap(),
+            "keep this shared data"
+        );
+        assert_eq!(
+            sqlx::query_scalar::<_, i64>("SELECT MAX(version) FROM _sqlx_migrations")
+                .fetch_one(&pool)
+                .await
+                .unwrap(),
+            latest + 1
+        );
+        pool.close().await;
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn newer_database_refuses_rescue_without_touching_shared_data_or_existing_backup() {
+        assert_newer_database_preserved(false).await;
+    }
+
+    #[tokio::test]
+    async fn newer_database_takes_precedence_over_known_checksum_repair() {
+        assert_newer_database_preserved(true).await;
     }
 
     #[tokio::test]

@@ -9,7 +9,7 @@ use crate::{
     activity128_level::Activity128Level, activity165_step::Activity165Step,
 };
 
-pub const ACT128_CURRENT_REGULAR_ID: i32 = 13916;
+pub const ACT128_CURRENT_REGULAR_ID: i32 = 14009;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Activity128Battle {

@@ -1,6 +1,9 @@
 use super::*;
 use sqlx::sqlite::SqlitePoolOptions;
 
+#[path = "tests/act229.rs"]
+mod act229;
+
 #[tokio::test]
 async fn turnback_task_commands_enforce_daily_selection() {
     let data_dir = format!("{}/../data/excel2json", env!("CARGO_MANIFEST_DIR"));
@@ -474,4 +477,122 @@ async fn act233_task_claims_settle_exact_score_and_keep_read_unsupported() {
     assert!(!unread.has_finished);
     assert_eq!(unread.finish_count, 0);
     assert_eq!(unread.updated_at, 123);
+}
+
+#[tokio::test]
+async fn version4_sonnet_tasks_reconcile_clears_and_award_each_prize_once() {
+    let db = crate::activity::version4::test_pool().await;
+    for id in 31301..=31306 {
+        sqlx::query("INSERT INTO user_dungeons (user_id,chapter_id,episode_id,star,created_at,updated_at) VALUES (1,313,?,1,0,0)")
+            .bind(id).execute(&db).await.unwrap();
+    }
+    let mut manager = TaskManager::new(1);
+    let info = manager.get_info(&db, vec![81]).await.unwrap();
+    assert_eq!(info.task_info.len(), 7);
+    assert_eq!(info.task_info.iter().filter(|t| t.has_finished).count(), 6);
+    let claim = manager
+        .finish_all(&db, 81, None, Vec::new(), None)
+        .await
+        .unwrap();
+    assert_eq!(claim.task_info.len(), 6);
+    assert!(manager.finish(&db, 810001).await.is_err());
+    let info = manager.get_info(&db, vec![81]).await.unwrap();
+    let grand = info.task_info.iter().find(|t| t.id == 810007).unwrap();
+    assert_eq!(grand.progress, 6);
+    assert!(grand.has_finished);
+    manager.finish(&db, 810007).await.unwrap();
+    assert!(manager.finish(&db, 810007).await.is_err());
+    assert!(
+        manager
+            .get_info(&db, vec![81])
+            .await
+            .unwrap()
+            .task_info
+            .iter()
+            .all(|t| t.finish_count == Some(1))
+    );
+}
+
+#[tokio::test]
+async fn version4_story_common_tasks_and_concert_objectives_keep_separate_daily_progress() {
+    let db = crate::activity::version4::test_pool().await;
+    let mut manager = TaskManager::new(1);
+    manager.get_info(&db, vec![65, 83]).await.unwrap();
+    for _ in 0..10 {
+        manager
+            .sync_event(&db, TaskEvent::HeroStoryCommon { id: 3401, count: 1 })
+            .await
+            .unwrap();
+    }
+    let info = manager.get_info(&db, vec![65, 83]).await.unwrap();
+    for id in [650716, 650717, 830010] {
+        assert!(
+            info.task_info
+                .iter()
+                .find(|t| t.id == id)
+                .unwrap()
+                .has_finished,
+            "task {id}"
+        );
+    }
+    manager
+        .sync_event(
+            &db,
+            TaskEvent::CurrencyDec {
+                currency_id: 4,
+                amount: 200,
+            },
+        )
+        .await
+        .unwrap();
+    let before = manager.get_info(&db, vec![83]).await.unwrap();
+    assert_eq!(
+        before
+            .task_info
+            .iter()
+            .find(|t| t.id == 830002)
+            .unwrap()
+            .progress,
+        200
+    );
+    assert_eq!(
+        before
+            .task_info
+            .iter()
+            .find(|t| t.id == 830006)
+            .unwrap()
+            .progress,
+        200
+    );
+    database::db::game::tasks::reset_daily_tasks(&db, 1)
+        .await
+        .unwrap();
+    let after = manager.get_info(&db, vec![83]).await.unwrap();
+    assert_eq!(
+        after
+            .task_info
+            .iter()
+            .find(|t| t.id == 830002)
+            .unwrap()
+            .progress,
+        0
+    );
+    assert_eq!(
+        after
+            .task_info
+            .iter()
+            .find(|t| t.id == 830006)
+            .unwrap()
+            .progress,
+        200
+    );
+    assert_eq!(
+        after
+            .task_info
+            .iter()
+            .find(|t| t.id == 830010)
+            .unwrap()
+            .progress,
+        10
+    );
 }

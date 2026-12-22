@@ -9,7 +9,7 @@ use sqlx::SqlitePool;
 fn parses_store_goods_fields() {
     assert_eq!(goods_store_id("114"), Some(114));
     assert_eq!(goods_store_id(""), None);
-    assert_eq!(parse_time_millis("2023-11-09 04:59:59"), 1_699_505_999_000);
+    assert_eq!(parse_time_millis("2023-11-09 04:59:59"), 1_699_523_999_000);
     assert_eq!(parse_time_millis(""), 0);
     assert!(is_time_active("", "", 1_783_166_400_000));
     assert!(!is_time_active(

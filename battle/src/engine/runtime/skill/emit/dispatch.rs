@@ -172,6 +172,7 @@ pub(in crate::engine::runtime) fn emit_ops(
             | crate::engine::skill::action::SkillExecutionMode::DirectBig
             | crate::engine::skill::action::SkillExecutionMode::Device
             | crate::engine::skill::action::SkillExecutionMode::DeviceCard
+            | crate::engine::skill::action::SkillExecutionMode::Qte
     ) {
         execution.context.active_skill_mode = invocation.mode;
         execution.context.active_skill_is_attack = catalog.is_attack(effect_skill_id);
@@ -195,6 +196,15 @@ pub(in crate::engine::runtime) fn emit_ops(
         }
         execution.context.additional_moxie = invocation.additional_moxie;
         execution.context.direct_skill_body = true;
+    }
+    if invocation.target == SkillTarget::Configured
+        && execution.primary_target_uid.is_none()
+        && let Some(uid) = crate::engine::mechanic::lingering_glow::crystal_focus_target(
+            managers, catalog, pool, invocation.plan.source_uid, effect_skill_id,
+            execution.context.selected_enemy_target_uid,
+        )
+    {
+        invocation.target = SkillTarget::Explicit(uid);
     }
     if let SkillTarget::Explicit(uid) = invocation.target {
         execution.context.runtime_target_uid = uid;
@@ -458,12 +468,20 @@ pub(in crate::engine::runtime) fn emit_ops(
     // effects; other additional-damage activations follow those effects.
     if active_phase == Some(SkillPhase::Immediate) && !execution.opening_effects_emitted {
         execution.opening_effects_emitted = true;
-        let bonus=behavior::rate::extra_action_genesis_bonus(
+        let bonus = behavior::rate::extra_action_genesis_bonus(
             invocation.plan.source_uid,
-            behavior::rate::RateRuntime { effects: catalog, managers, pool, context: execution.context },
+            behavior::rate::RateRuntime {
+                effects: catalog,
+                managers,
+                pool,
+                context: execution.context,
+            },
         );
         if bonus != 0 {
-            execution.modifiers.attack_attributes.push((crate::engine::entity::attr::AttrId::GenesisDmgBonus,bonus));
+            execution
+                .modifiers
+                .attack_attributes
+                .push((crate::engine::entity::attr::AttrId::GenesisDmgBonus, bonus));
         }
         for activation in plan::LinkedDamagePlan::activations(&invocation, managers, execution) {
             if has_row_damage && activation.pays_extra_action_cost {
@@ -1002,7 +1020,18 @@ pub(in crate::engine::runtime) fn emit_ops(
                         }
                     }
                 }
-                outputs.extend(behavior_ops.into_iter().enumerate().map(|(index, op)| {
+                let deferred_qte_grant = active_phase.is_some()
+                    && invocation.mode == crate::engine::skill::action::SkillExecutionMode::Qte
+                    && slot.behavior.spec.kind == BehaviorKind::AddBuff
+                    && slot
+                        .compiled_subscriptions()
+                        .map_err(|route| SkillOpError::UncompiledRoute {
+                            skill_id: invocation.plan.skill_id,
+                            route,
+                        })?
+                        .iter()
+                        .any(|key| key.event == crate::engine::event::kind::EventKind::AllyAction);
+                let emitted = behavior_ops.into_iter().enumerate().map(|(index, op)| {
                     let owner = (definition.output_owner_for)(&slot.behavior, &op, index)
                         .unwrap_or(definition.output_owner)
                         .resolve(
@@ -1018,7 +1047,12 @@ pub(in crate::engine::runtime) fn emit_ops(
                         consequence,
                         frame_owner: None,
                     }
-                }));
+                });
+                if deferred_qte_grant {
+                    execution.pending_qte_after_hit_ops.extend(emitted);
+                } else {
+                    outputs.extend(emitted);
+                }
             }
             if definition.target_emission_mode
                 == behavior::registry::TargetEmissionMode::EachSettled
@@ -1531,6 +1565,11 @@ pub(in crate::engine::runtime) fn emit_ops(
                 frame_owner: None,
             });
         }
+    }
+    // QTE's action-completion grants must follow the original hit's reactions.
+    // Otherwise 37 consumes the Paradox she just created on that same attack.
+    if active_phase == Some(SkillPhase::AfterHit) {
+        outputs.append(&mut execution.pending_qte_after_hit_ops);
     }
     if continuation.is_none() && invocation.mode.completes_action() {
         outputs.push(SkillEmissionOp {

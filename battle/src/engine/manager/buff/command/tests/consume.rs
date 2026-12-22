@@ -1,6 +1,58 @@
 use super::*;
 
 #[test]
+fn consuming_a_single_unlayered_marker_removes_it() {
+    crate::test_support::init_config();
+    // First-use marker, this-round attacker flag, and uncounted functional stage.
+    for (buff_id, duration, amount, removed) in [
+        (31550009, 0, 1, true),
+        (303020011, 1, 99, false),
+        (31380112, 0, 1, false),
+    ] {
+        let mut manager = BuffManager::default();
+        manager.seed(&Fight {
+            attacker: Some(FightTeam {
+                entitys: vec![FightEntityInfo {
+                    uid: Some(10),
+                    buffs: vec![BuffInfo {
+                        buff_id: Some(buff_id),
+                        uid: Some(20),
+                        duration: Some(duration),
+                        count: Some(0),
+                        layer: Some(0),
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }),
+            ..Default::default()
+        });
+        let consumed = manager
+            .execute(
+                &HpManager::default(),
+                BuffCommand::Consume(BuffConsume {
+                    origin: CommandOrigin {
+                        domain: RuleDomain::Behavior,
+                        key: DefinitionKey::new(50014, "ConsumeBuffByTypeId"),
+                    },
+                    target_uid: 10,
+                    selector: BuffSelector::IdOrType(buff_id),
+                    amount,
+                    depleted: DepletedBuff::Remove,
+                }),
+            )
+            .unwrap();
+        assert_eq!(
+            consumed.change.removed.len(),
+            usize::from(removed),
+            "buff {buff_id}"
+        );
+        assert_eq!(manager.has_buff_id(10, buff_id), !removed, "buff {buff_id}");
+    }
+}
+
+#[test]
 fn id_or_type_consume_plans_update_then_depletion_removal() {
     crate::test_support::init_config();
     let mut manager = BuffManager::default();

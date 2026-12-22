@@ -286,7 +286,32 @@ pub fn run_after_extra_round(
     determinism: &mut RoundDeterminism,
     context: TargetContext,
 ) -> Result<DrainResult, DrainError> {
-    run_round_end_transition(managers, pool, catalog, determinism, context, Vec::new())
+    // Extra turns still notify enemy post-settlement passives, e.g. the
+    // winter boss's dog summons. They do not advance the skipped enemy
+    // turn's timed buffs or execute its actions.
+    let mut owners = pool
+        .defender_main
+        .iter()
+        .filter(|entity| managers.hp.current(entity.uid) > 0)
+        .map(|entity| entity.uid)
+        .collect::<Vec<_>>();
+    owners.extend(pool.assist_boss(crate::engine::fight::rules::DEFENDER_SIDE_UID));
+    owners.push(crate::engine::fight::rules::DEFENDER_SIDE_UID);
+    let mut result = drain::run_grouped_owner_event(
+        managers,
+        pool,
+        catalog,
+        determinism,
+        context,
+        BattleEvent::Kind(EventKind::RoundEndAfterSettlement),
+        &owners,
+        drain::ReactionLane::Skills,
+    )?;
+    append(
+        &mut result,
+        run_round_end_transition(managers, pool, catalog, determinism, context, Vec::new())?,
+    );
+    Ok(result)
 }
 
 fn run_defender_settlement(
@@ -530,7 +555,7 @@ pub fn run_entity_settlement(
                 }
             }
             SettlementStep::Settlement => {
-                let settlement = run_round_end_settlement(
+                let mut settlement = run_round_end_settlement(
                     managers,
                     pool,
                     catalog,
@@ -550,6 +575,17 @@ pub fn run_entity_settlement(
                         _ => None,
                     })
                     .collect();
+                let conversions = crate::engine::skill::buff_act::radiance_settlement::rule_ops(
+                    managers,
+                    pool,
+                    determinism,
+                    &settlement_changes,
+                );
+                if !conversions.is_empty() {
+                    let converted =
+                        drain::run(managers, pool, catalog, determinism, context, conversions)?;
+                    append(&mut settlement, converted);
+                }
                 settlement
             }
             SettlementStep::ResetEureka => drain::run(
@@ -610,9 +646,18 @@ pub fn run_round_end_final_settlement(
     for team in [1, 2] {
         let ops = crate::engine::mechanic::array_lifetime::advance(managers, team);
         if !ops.is_empty() {
-            append_round_phase(&mut result, drain::run_command_group_as(
-                managers, pool, catalog, determinism, context, FrameOwner::ArrayDuration, ops,
-            )?);
+            append_round_phase(
+                &mut result,
+                drain::run_command_group_as(
+                    managers,
+                    pool,
+                    catalog,
+                    determinism,
+                    context,
+                    FrameOwner::ArrayDuration,
+                    ops,
+                )?,
+            );
         }
     }
     let take_stage = effect_time::ROUND_END_FINAL_SETTLEMENT;

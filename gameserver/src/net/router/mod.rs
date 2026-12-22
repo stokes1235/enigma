@@ -30,7 +30,10 @@ pub async fn dispatch_command(ctx: &mut ConnectionContext, req: Vec<u8>) -> Resu
     dispatch_packet(ctx, ClientPacket::decode(&req)?).await
 }
 
-pub async fn dispatch_packet(ctx: &mut ConnectionContext, req: ClientPacket) -> Result<(), AppError> {
+pub async fn dispatch_packet(
+    ctx: &mut ConnectionContext,
+    req: ClientPacket,
+) -> Result<(), AppError> {
     let cmd_id = match TryInto::<CmdId>::try_into(req.cmd_id as i32) {
         Ok(cmd_id) => cmd_id,
         Err(_) => {
@@ -59,9 +62,52 @@ pub async fn dispatch_packet(ctx: &mut ConnectionContext, req: ClientPacket) -> 
     let result = dispatch_registered_command(ctx, cmd_id, req).await;
 
     match result {
-        Ok(()) => Ok(()),
+        Ok(()) => {
+            if achievement_snapshot_command(cmd_id) && ctx.player().is_ok() {
+                // The command has already committed and replied. Achievement
+                // refresh must not turn a successful mutation into a retryable
+                // failure; the next info read can reconcile a transient error.
+                if let Err(error) = crate::util::task_events::notify_achievement_progress(ctx).await
+                {
+                    tracing::error!(?cmd_id, "Achievement progress refresh failed: {error}");
+                }
+            }
+            Ok(())
+        }
         Err(error) => handle_command_error(ctx, cmd_id, up_tag, error).await,
     }
+}
+
+fn achievement_snapshot_command(cmd: CmdId) -> bool {
+    matches!(
+        cmd,
+        CmdId::HeroLevelUpCmd
+            | CmdId::HeroRankUpCmd
+            | CmdId::HeroTalentUpCmd
+            | CmdId::HeroTouchCmd
+            | CmdId::HeroInfoListCmd
+            | CmdId::EquipStrengthenCmd
+            | CmdId::EquipBreakCmd
+            | CmdId::EquipDecomposeCmd
+            | CmdId::GetEquipInfoCmd
+            | CmdId::DungeonEndDungeonCmd
+            | CmdId::InstructionDungeonRewardCmd
+            | CmdId::GetDungeonCmd
+            | CmdId::GetBuildingInfoCmd
+            | CmdId::GetBlockPackageInfoRequsetCmd
+            | CmdId::RoomConfirmCmd
+            | CmdId::TradeLevelUpCmd
+            | CmdId::Get128InfosCmd
+            | CmdId::GetAct229InfoCmd
+            | CmdId::GetWeekwalkInfoCmd
+            | CmdId::WeekwalkVer2GetInfoCmd
+            | CmdId::GetTowerInfoCmd
+            | CmdId::TowerComposeGetInfoCmd
+            | CmdId::GetRougeInfoCmd
+            | CmdId::GetRouge2InfoCmd
+            | CmdId::HeroStoryPlotFinishCmd
+            | CmdId::GetHeroStoryCmd
+    )
 }
 
 // Split the generated command dispatch into smaller futures so that adding
@@ -93,6 +139,14 @@ macro_rules! define_dispatch_groups {
 
 define_dispatch_groups! {
     dispatch_group_1 => {
+        CmdId::MainSceneLoadCompleteCmd => crate::handlers::version4::on_main_scene_load_complete,
+        CmdId::GetPayDiamondInfoCmd => crate::handlers::version4::on_get_pay_diamond_info,
+        CmdId::RoleBadgeGetInfoCmd => crate::handlers::version4::on_role_badge_get_info,
+        CmdId::RoleBadgeWearCmd => crate::handlers::version4::on_role_badge_wear,
+        CmdId::CollegeSceneInfoCmd => crate::handlers::version4::on_college_scene_info,
+        CmdId::SonnetGetInfoCmd => crate::handlers::version4::on_sonnet_get_info,
+        CmdId::SonnetUseWordCmd => crate::handlers::version4::on_sonnet_use_word,
+        CmdId::SonnetConsumeWordCmd => crate::handlers::version4::on_sonnet_consume_word,
         CmdId::LoginCmd => system::on_login,
         CmdId::ReconnectCmd => system::on_reconnect,
         CmdId::RenameCmd => system::on_rename,
@@ -201,6 +255,8 @@ define_dispatch_groups! {
         CmdId::ResetRoundCmd => dungeon::on_reset_round,
         CmdId::UseClothSkillCmd => dungeon::on_use_cloth_skill,
         CmdId::AutoRoundCmd => dungeon::on_auto_round,
+        CmdId::EnterQteRoundCmd => dungeon::on_enter_qte_round,
+        CmdId::UseQteSkillCmd => dungeon::on_use_qte_skill,
         CmdId::FightEndFightCmd => dungeon::on_fight_end_fight,
         CmdId::GetFightRecordGroupCmd => dungeon::on_get_fight_record_group,
         CmdId::GetFightOperCmd => dungeon::on_get_fight_oper,
@@ -415,6 +471,20 @@ define_dispatch_groups! {
         CmdId::Act236GetAutoGainRewardCmd => activity::on_act236_get_auto_gain_reward,
         CmdId::GetAct239InfoCmd => activity::on_get_act239_info,
         CmdId::Act239BonusCmd => activity::on_act239_bonus,
+        CmdId::GetAct244InfoCmd => activity::on_get_act244_info,
+        CmdId::Act244StartEpisodeCmd => activity::on_act244_start_episode,
+        CmdId::Act244SettleEpisodeCmd => activity::on_act244_settle_episode,
+        CmdId::Act244ModifyTeamCmd => activity::on_act244_modify_team,
+        CmdId::Act244ModifyTeamIndexCmd => activity::on_act244_modify_team_index,
+        CmdId::Act244UpgradeHeroCmd => activity::on_act244_upgrade_hero,
+        CmdId::Act244ActiveTalentCmd => activity::on_act244_active_talent,
+        CmdId::Act244ResetTalentCmd => activity::on_act244_reset_talent,
+        CmdId::Act244ReceiveStarBonusCmd => activity::on_act244_receive_star_bonus,
+        CmdId::Act244ReceiveChallengeBonusCmd => activity::on_act244_receive_challenge_bonus,
+        CmdId::Act245GetInfoCmd => activity::on_act245_get_info,
+        CmdId::Act245SummonCmd => activity::on_act245_summon,
+        CmdId::GetAct246InfoCmd => activity::on_get_act246_info,
+        CmdId::Act246ScratchCmd => activity::on_act246_scratch,
         CmdId::GetAct243InfoCmd => activity::on_get_act243_info,
         CmdId::Act243UpgradeGiftCmd => activity::on_act243_upgrade_gift,
         CmdId::Act243ReportEpisodeCmd => activity::on_act243_report_episode,
@@ -491,6 +561,7 @@ define_dispatch_groups! {
         CmdId::UnlocHeroStoryCmd => story::on_unlock_hero_story,
         CmdId::GetNecrologistStoryCmd => story::on_get_necrologist_story,
         CmdId::HeroStoryPlotFinishCmd => story::on_finish_hero_story_plot,
+        CmdId::HeroStoryCommonTaskCmd => story::on_hero_story_common_task,
         CmdId::UpdateNecrologistStoryCmd => story::on_update_necrologist_story,
         CmdId::FinishNecrologistStoryModeCmd => story::on_finish_necrologist_story_mode,
         CmdId::GetExploreSimpleInfoCmd => exploration::on_get_explore_simple_info,

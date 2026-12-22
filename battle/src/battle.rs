@@ -98,7 +98,8 @@ impl Battle {
         use crate::engine::manager::indicator::IndicatorId;
         (
             self.runtime.indicator_total(IndicatorId::BossRushScore),
-            self.runtime.indicator_total(IndicatorId::ZongMaoTechniqueScore),
+            self.runtime
+                .indicator_total(IndicatorId::ZongMaoTechniqueScore),
         )
     }
 
@@ -118,6 +119,17 @@ impl Battle {
         self.runtime.plan_auto_round(request)
     }
 
+    pub fn enter_qte_round(&mut self) -> Option<sonettobuf::EnterQteRoundReply> {
+        self.runtime.enter_qte_round()
+    }
+
+    pub fn use_qte_skill(
+        &mut self,
+        request: sonettobuf::UseQteSkillRequest,
+    ) -> Option<sonettobuf::UseQteSkillReply> {
+        self.runtime.use_qte_skill(request)
+    }
+
     pub fn use_cloth_skill(&mut self, request: UseClothSkillRequest) -> Option<UseClothSkillReply> {
         self.runtime.use_cloth_skill(request)
     }
@@ -129,6 +141,25 @@ impl Battle {
     ) -> Option<UseClothSkillReply> {
         self.runtime
             .use_cloth_skill_with_legacy_tuning(request, legacy_tuning)
+    }
+
+    /// Reconstruct recorded tuning with its original per-operation merge timing.
+    pub fn use_cloth_skill_with_tuning_replay(
+        &mut self,
+        request: UseClothSkillRequest,
+        legacy_tuning: bool,
+        merge_generated_cards: bool,
+    ) -> Option<UseClothSkillReply> {
+        self.runtime.use_cloth_skill_with_tuning_replay(
+            request,
+            legacy_tuning,
+            merge_generated_cards,
+        )
+    }
+
+    /// Only for replaying operations committed before tuned cards followed rituals.
+    pub fn restore_pre_fix_tuning_order(&mut self) {
+        self.runtime.restore_pre_fix_tuning_order();
     }
 
     pub fn take_redeal_card_push(&mut self) -> Option<RedealCardInfoPush> {
