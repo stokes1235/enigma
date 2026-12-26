@@ -271,6 +271,21 @@ impl BehaviorHandler for Handler {
                     .map(|command| vec![RuleOp::Command(BattleCommand::Buff(command))])
             }
             BehaviorKind::AddBuff | BehaviorKind::AddBuffPowerUse | BehaviorKind::AddBuffRound2 => {
+                // BurnOverflow belongs to this action's main enemy. Plain
+                // Burn grants need the same accounting as copied Burn layers.
+                if behavior.arg(0) == Some(4150001)
+                    && context.target_uid == context.target.runtime_target_uid
+                {
+                    context.target.buff_overflow_amount = context.managers.buff.grant_overflow(
+                        context.source_uid,
+                        context.target_uid,
+                        4150001,
+                        behavior
+                            .arg(1)
+                            .unwrap_or(1)
+                            .saturating_mul(context.transfer_count.max(0)),
+                    );
+                }
                 if context.target.ignored_stun_resistance > 0 && behavior.arg(0) == Some(4010) {
                     let BuffCommand::Grant(grant) = grant_command(
                         context.source_uid, context.target_uid, 1, context.event, behavior,
@@ -284,7 +299,7 @@ impl BehaviorHandler for Handler {
                 shield_grant_ops(&context, behavior)
                     .or_else(|| grant::independent_grant_ops(&context, behavior))
                     .or_else(|| grant::heat_threshold_ops(&context, behavior))
-                    .or_else(|| super::corvus::move_mark(&context, behavior))
+                    .or_else(|| grant::move_mark(&context, behavior))
                     .or_else(|| super::brimley::rider_grant(&context, behavior))
                     .or_else(|| synchronization_cycle_grant_ops(&context, behavior))
                     .or_else(|| heat_scale_snapshot_grant_ops(&context, behavior))

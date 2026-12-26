@@ -12,13 +12,16 @@ use sonettobuf::{
     UseClothSkillOperRecord, UseClothSkillReply, UseClothSkillRequest, fight_reason,
 };
 use sqlx::SqlitePool;
-use std::io::Read;
+use std::{io::Read, sync::Arc};
 
+pub(crate) mod advisor;
 pub(crate) mod capture;
 
 #[derive(Clone, Debug, Default)]
 pub struct BattleState {
-    active: Option<ActiveBattle>,
+    // Share the immutable committed position with the advisor. Only a new
+    // gameplay candidate needs an independent, mutable simulation.
+    active: Option<Arc<ActiveBattle>>,
     pending_record: Option<PendingDungeonRecord>,
 }
 
@@ -34,7 +37,7 @@ impl BattleState {
     }
 
     pub fn finished_boss_rush(&self) -> Option<&ActiveBattle> {
-        self.active.as_ref().filter(|active| {
+        self.active.as_deref().filter(|active| {
             active.runtime.is_finished()
                 && active.fight_id.is_some()
                 && !active.is_replay.unwrap_or(false)
@@ -45,11 +48,18 @@ impl BattleState {
     }
 
     pub fn active_snapshot(&self) -> Option<ActiveBattle> {
-        self.active.clone()
+        self.active.as_deref().cloned()
+    }
+
+    pub fn refresh_advisor(&self) {
+        if let Some(active) = &self.active {
+            advisor::observe(active);
+        }
     }
 
     pub fn restore_active(&mut self, active: ActiveBattle) {
-        self.active = Some(active);
+        self.active = Some(Arc::new(active));
+        self.refresh_advisor();
     }
 
     pub async fn commit_active(
@@ -61,16 +71,21 @@ impl BattleState {
         let fight_id = active.fight_id.ok_or(AppError::InvalidRequest)?;
         let checkpoint = active.checkpoint_json()?;
         battle::update_fight_checkpoint(pool, player_id, fight_id, &checkpoint).await?;
-        self.active = Some(active);
+        self.restore_active(active);
         Ok(())
     }
 
     pub fn start_active(&mut self, active: ActiveBattle) {
         self.pending_record = None;
-        self.active = Some(active);
+        self.restore_active(active);
+    }
+
+    pub fn detach_advisor(&self) {
+        advisor::end(self.active.as_ref().and_then(|active| active.fight_id));
     }
 
     pub fn clear_active(&mut self) {
+        self.detach_advisor();
         self.active = None;
     }
 
@@ -98,7 +113,7 @@ impl BattleState {
 
     pub fn complete_active(&mut self, pending_record: Option<PendingDungeonRecord>) {
         self.pending_record = pending_record;
-        self.active = None;
+        self.clear_active();
     }
 
     pub fn clear_pending_record(&mut self) {
@@ -151,7 +166,7 @@ impl BattleState {
 
     pub fn reconnect_reply(&self) -> ReconnectFightReply {
         self.active
-            .as_ref()
+            .as_deref()
             .map(ActiveBattle::reconnect_reply)
             .unwrap_or_default()
     }

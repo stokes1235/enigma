@@ -1318,7 +1318,7 @@ impl BuffManager {
 
     fn passive_skill_links_for_buff(&self, active: &ActiveBuff) -> Vec<BuffPassiveSkillLink> {
         let amount = count_or_layer_from(&active.buff, active.definition.as_ref());
-        active
+        let mut links = active
             .definition
             .as_ref()
             .map(|definition| {
@@ -1336,7 +1336,17 @@ impl BuffManager {
                     },
                 )
             })
-            .unwrap_or_default()
+            .unwrap_or_default();
+        if let Some(skill_id) = active.buff.buff_id.and_then(
+            crate::engine::mechanic::lingering_glow::crystal_settlement_skill,
+        ) {
+            links.push(BuffPassiveSkillLink {
+                owner_uid: active.owner_uid,
+                runtime_target_uid: active.owner_uid,
+                skill_id,
+            });
+        }
+        links
     }
 
     pub fn static_power_max_adds(&self) -> Vec<BuffPowerMaxAdd> {

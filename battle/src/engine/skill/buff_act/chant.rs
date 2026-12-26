@@ -5,13 +5,14 @@ use crate::engine::{
         BattleManagers,
         buff::{
             BuffActInfoMarkerResult, BuffCommand, BuffGrant, BuffRemove, BuffRemoveSelector,
-            BuffSetState,
+            BuffSetState, BuffStatus,
         },
     },
     skill::{
         behavior::{BehaviorOpContext, classify::BehaviorKind, registry::BehaviorHandler},
-        effect::ParsedBehavior,
+        effect::{ParsedBehavior, SkillEffectCatalog},
         rule::output::{BattleCommand, RuleOp},
+        subscriber::BuffActSubscriber,
     },
 };
 
@@ -126,7 +127,13 @@ pub fn ritual(context: &mut RuntimeContext<'_>) -> Option<Vec<RuleOp>> {
     }
     let origin = super::command_origin(sub)?;
     Some(vec![
-        remove(origin, sub.owner_uid, BuffRemoveSelector::Status(5)),
+        // Rebellious Act cleanses Control. Positive statuses such as True Will
+        // and Discipline Forged keep their existing stacks and duration.
+        remove(
+            origin,
+            sub.owner_uid,
+            BuffRemoveSelector::Status(BuffStatus::Control as i32),
+        ),
         remove(origin, sub.owner_uid, BuffRemoveSelector::Uid(sub.buff_uid)),
         grant(origin, sub.owner_uid, sub.owner_uid, *replacement, None),
     ])
@@ -196,6 +203,18 @@ pub fn clear_transaction(
 }
 
 pub fn multi_cast(context: &mut RuntimeContext<'_>) -> Option<Vec<RuleOp>> {
+    let action = context.event?.skill_action_event()?;
+    if context.pool.team_type(action.source_uid) != Some(context.subscriber.team_type) {
+        return Some(Vec::new());
+    }
+    ready_casts(context.managers, context.catalog, context.subscriber)
+}
+
+pub(crate) fn ready_casts(
+    managers: &BattleManagers,
+    catalog: &SkillEffectCatalog,
+    sub: &BuffActSubscriber,
+) -> Option<Vec<RuleOp>> {
     use crate::engine::{
         mechanic::lingering_glow,
         skill::{
@@ -203,11 +222,7 @@ pub fn multi_cast(context: &mut RuntimeContext<'_>) -> Option<Vec<RuleOp>> {
             condition::extra::skill_kind_from_is_extra,
         },
     };
-    let sub = context.subscriber;
-    let action = context.event?.skill_action_event()?;
-    if !sub.owner_alive
-        || context.pool.team_type(action.source_uid) != Some(sub.team_type)
-    {
+    if !sub.owner_alive {
         return Some(Vec::new());
     }
     let [threshold, skill] = sub.args.as_slice() else {
@@ -217,8 +232,8 @@ pub fn multi_cast(context: &mut RuntimeContext<'_>) -> Option<Vec<RuleOp>> {
         return None;
     }
     let key = lingering_glow::key(sub.team_type);
-    let raw = context.managers.gauge.raw_value(key).unwrap_or(0);
-    let mut buff = context.managers.buff.snapshot(sub.owner_uid, sub.buff_uid)?;
+    let raw = managers.gauge.raw_value(key).unwrap_or(0);
+    let mut buff = managers.buff.snapshot(sub.owner_uid, sub.buff_uid)?;
     let released = buff
         .act_info
         .iter()
@@ -258,7 +273,7 @@ pub fn multi_cast(context: &mut RuntimeContext<'_>) -> Option<Vec<RuleOp>> {
             skill_id: *skill,
         });
         invocation.mode = SkillExecutionMode::NestedExtra;
-        invocation.extra_skill_kind = skill_kind_from_is_extra(context.catalog.extra_kind(*skill));
+        invocation.extra_skill_kind = skill_kind_from_is_extra(catalog.extra_kind(*skill));
         ops.push(RuleOp::Skill(invocation));
     }
     Some(ops)

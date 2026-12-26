@@ -75,6 +75,57 @@ pub(super) fn independent_grant_ops(
     )
 }
 
+// Igor's Lock On and Corvus's mark follow the caster's latest target.
+// Leave other casters' marks and the old target's accumulated damage stacks alone.
+pub(super) fn move_mark(
+    context: &BehaviorOpContext<'_>,
+    behavior: &ParsedBehavior,
+) -> Option<Vec<RuleOp>> {
+    let mark = behavior.arg(0)?;
+    if behavior.spec.kind != BehaviorKind::AddBuff
+        || !matches!(mark, 30920103 | 31320113 | 31320123..=31320125 | 31320129)
+    {
+        return None;
+    }
+    let origin = super::command_origin(behavior)?;
+    let mut ops = Vec::new();
+    for enemy in context.pool.enemies(context.source_uid, true) {
+        if enemy.uid == context.target_uid {
+            continue;
+        }
+        for uid in context
+            .managers
+            .buff
+            .active_for(enemy.uid)
+            .filter_map(|buff| {
+                (buff.buff_id == Some(mark) && buff.from_uid == Some(context.source_uid))
+                    .then_some(buff.uid)
+                    .flatten()
+            })
+        {
+            ops.push(RuleOp::Command(BattleCommand::Buff(BuffCommand::Remove(
+                BuffRemove {
+                    origin,
+                    target_uid: enemy.uid,
+                    selector: BuffRemoveSelector::Uid(uid),
+                },
+            ))));
+        }
+    }
+    ops.push(RuleOp::Command(BattleCommand::Buff(BuffCommand::Grant(
+        BuffGrant {
+            origin,
+            source_uid: context.source_uid,
+            target_uid: context.target_uid,
+            buff_id: mark,
+            amount: Some(1),
+            occurrences: 1,
+            child_uid_reservations: 0,
+        },
+    ))));
+    Some(ops)
+}
+
 pub(super) fn grant_command(
     source_uid: i64,
     target_uid: i64,
@@ -84,6 +135,19 @@ pub(super) fn grant_command(
 ) -> Option<BuffCommand> {
     let definition = super::registry::find(behavior)?;
     let buff_id = behavior.arg(0)?;
+    // Drake's mark is hosted by the defender, but its extra Burn belongs
+    // to the incoming attack. Self-inflicted Burn must keep its own source.
+    let source_uid = match event {
+        Some(crate::engine::event::payload::BattleEvent::SkillEffectStarted(action))
+            if buff_id == 4150001
+                && source_uid == target_uid
+                && action.is_attack
+                && action.target_uids.contains(&target_uid) =>
+        {
+            action.source_uid
+        }
+        _ => source_uid,
+    };
     matches!(
         definition.kind,
         BehaviorKind::AddBuff

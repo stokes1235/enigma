@@ -1155,6 +1155,17 @@ pub(super) fn execute(
                 reserve_id: add.reserve_id,
                 team_type: add.team_type,
             });
+            // Hiss can arrive after the normal refill. Resolve only the new
+            // pair and its chain, keeping the original card for AddHandCard.
+            let composed_owners = if add.kind == TemporaryCardKind::ConfiguredSkill3
+                && manager.rank_up.contains_key(&(add.target_uid, add.skill_id))
+            {
+                manager
+                    .deck
+                    .compose_adjacent_from(&manager.rank_up, hand_index.saturating_sub(1))
+            } else {
+                Vec::new()
+            };
             (
                 Some(add.origin),
                 match add.kind {
@@ -1173,7 +1184,7 @@ pub(super) fn execute(
                 Some(card),
                 None,
                 Vec::new(),
-                Vec::new(),
+                composed_owners,
             )
         }
         CardCommand::AddSupportUltimate(add) => {

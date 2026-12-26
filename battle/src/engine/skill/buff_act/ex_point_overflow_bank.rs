@@ -17,10 +17,15 @@ pub fn rule_ops(
     subscriber: &BuffActSubscriber,
     event: &BattleEvent,
 ) -> Option<Vec<BuffActRuleOp>> {
-    if !super::subscriber_is_kind(
-        subscriber,
-        super::registry::BuffActKind::ExPointOverflowBank,
-    ) {
+    if !super::subscriber_is_kind(subscriber, super::registry::BuffActKind::ExPointOverflowBank) {
+        return Some(Vec::new());
+    }
+    // Igor's link with Moldir and Narcissus's aura both reserve the same
+    // five overflow points on these two heroes. The team aura already
+    // handles storage, repayment and debit while it is present.
+    if subscriber.buff_id == 30920222
+        && managers.buff.has_active_buff_id(subscriber.owner_uid, 31570005)
+    {
         return Some(Vec::new());
     }
     match event {

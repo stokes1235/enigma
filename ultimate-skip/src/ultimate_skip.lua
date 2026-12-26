@@ -5,7 +5,7 @@
 
 local Prototype = {
     enabled = false,
-    version = "0.9.0",
+    version = "0.9.1",
 }
 local MODE_KEY = "CodexUltimateSkipModeV1"
 local traceEnabled = os and os.getenv and os.getenv("R1999_ULTIMATE_FIGHT_TRACE") == "1"
@@ -153,6 +153,25 @@ local function buildEarlyWorks(step)
     return result
 end
 
+local function prepareSkippedEffects(works)
+    local types = FightEnum.EffectType
+    for _, effectWork in ipairs(works) do
+        local effect = effectWork.actEffectData
+        if effect.custom_nuoDiKaDamageSign then
+            -- Round preprocessing hides the real DAMAGE/SHIELD display because
+            -- Nautika's 341/342 timeline previews normally display it instead.
+            -- With no timeline, let the real handlers own both data and UI.
+            effect.custom_nuoDiKaDamageSign = nil
+            if effect.effectType == types.DAMAGE and effect.hurtInfo
+                and effect.hurtInfo.hurtEffect == types.CRIT then
+                -- Version 7 pairs critical commits as DAMAGE; recover the
+                -- original critical result now that timeline pairing is unused.
+                effect.effectType = types.CRIT
+            end
+        end
+    end
+end
+
 local function deathListenersReady(step)
     for _, effect in ipairs(step.actEffect) do
         -- FightSkillFlow starts its death work in parallel with the timeline.
@@ -215,6 +234,9 @@ local function runWithoutTimeline(work)
         if logError then logError("UltimateSkipPrototype: could not build effect flow: " .. tostring(effects)) end
         return playOriginal(work)
     end
+    -- Commit display changes only after all fallback checks and effect
+    -- construction succeed. Normal playback keeps its original preview flags.
+    prepareSkippedEffects(effects)
 
     -- Preserve normal start/finish notifications and cleanup. Only the early
     -- hit/heal/shield data is completed here; all other effects retain the

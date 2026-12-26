@@ -302,7 +302,10 @@ fn outcome(active: &ActiveBattle) -> &'static str {
 }
 
 fn hand(active: &ActiveBattle) -> Value {
-    let cards = active.card_info_push();
+    hand_state(active.card_info_push())
+}
+
+pub(super) fn hand_state(cards: sonettobuf::CardInfoPush) -> Value {
     json!({
         "cards": cards.card_group,
         "actionPoints": cards.act_point,
@@ -311,7 +314,7 @@ fn hand(active: &ActiveBattle) -> Value {
     })
 }
 
-fn teams(fight: &Fight) -> Value {
+pub(super) fn teams(fight: &Fight) -> Value {
     json!({
         "attacker": fight.attacker.as_ref().map(team),
         "defender": fight.defender.as_ref().map(team),

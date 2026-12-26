@@ -73,6 +73,7 @@ pub struct RoundDeterminism {
     indirect_heal_crit_choices: HashMap<(i32, i64, i64), VecDeque<bool>>,
     shell_moxie_choices: VecDeque<bool>,
     crystal_reuse_choices: VecDeque<CrystalReuseChoice>,
+    crystal_reuse_index: u64,
     moxie_reduction_resistance_choices: VecDeque<MoxieReductionResistanceChoice>,
     additional_crit_choices: HashMap<(i32, i64, i64), VecDeque<bool>>,
     scripted_condition_random: HashSet<(i32, i32)>,
@@ -325,7 +326,14 @@ impl RoundDeterminism {
                 .expect("matched crystal reuse choice remains queued")
                 .success;
         }
-        self.roll_permille(chance)
+        // Lua's compatibility stream starts from the same state in every
+        // fight. Give crystal follow-ups a battle-seeded stream of their
+        // own, without advancing the hand or critical-hit streams.
+        let roll = self.permille_rolls.pop_front().unwrap_or_else(|| {
+            random_index(self.card_seed.rotate_left(32), &mut self.crystal_reuse_index, 1000)
+                .expect("nonempty crystal roll range") as i32
+        });
+        chance >= 1000 || (chance > 0 && roll < chance)
     }
 
     pub fn roll_moxie_reduction_resistance(

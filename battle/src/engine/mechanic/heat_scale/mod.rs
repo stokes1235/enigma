@@ -33,7 +33,11 @@ impl BehaviorHandler for Handler {
             if amount <= 0 {
                 return Some(Vec::new());
             }
-            let raw = (amount / *divisor).saturating_mul(*rate);
+            let raw = super::lingering_glow::adjusted_raw_gain(
+                context.managers,
+                context.source_team,
+                (amount / *divisor).saturating_mul(*rate),
+            );
             let key = super::lingering_glow::key(context.source_team);
             let origin = crate::engine::skill::behavior::command_origin(behavior)?;
             let mut ops = vec![RuleOp::Command(BattleCommand::Buff(

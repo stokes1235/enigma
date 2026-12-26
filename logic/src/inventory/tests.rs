@@ -1056,3 +1056,87 @@ async fn insight_item_rejects_expired_empty_and_wrong_rarity_items() {
             .unwrap();
     assert_eq!(quantities, vec![1, 0, 1]);
 }
+
+#[tokio::test]
+async fn new_six_star_invitation_awards_an_unowned_configured_hero_atomically() {
+    let db = gm_batch_pool().await;
+    let heroes = UserHeroModel::new(1, db.clone());
+    heroes.create_hero(3003).await.unwrap();
+    database::db::game::items::add_item_quantity(&db, 1, 401001, 2)
+        .await
+        .unwrap();
+    // A forced target cannot bypass the NEW rule while any candidate is missing.
+    assert!(
+        use_items(&db, 1, use_entry(401001, 1), Some(3003))
+            .await
+            .is_err()
+    );
+    assert!(use_items(&db, 1, use_entry(401001, 2), None).await.is_err());
+    assert_eq!(
+        database::db::game::items::get_item(&db, 1, 401001)
+            .await
+            .unwrap()
+            .unwrap()
+            .quantity,
+        2
+    );
+    let (_, applied, spent, changes) = use_items(&db, 1, use_entry(401001, 1), None).await.unwrap();
+    assert_eq!(spent, vec![401001]);
+    assert_eq!(applied.hero_gains.len(), 1);
+    let gain = &applied.hero_gains[0];
+    assert!(gain.is_first);
+    assert_ne!(gain.hero_id, 3003);
+    assert_eq!(changes, vec![(4, gain.hero_id as u32, 1)]);
+    assert_eq!(
+        heroes.get(gain.hero_id).await.unwrap().record.hero_id,
+        gain.hero_id
+    );
+    let (_, applied2, _, _) = use_items(&db, 1, use_entry(401001, 1), None).await.unwrap();
+    assert!(applied2.hero_gains[0].is_first);
+    assert_ne!(applied2.hero_gains[0].hero_id, gain.hero_id);
+    assert!(use_items(&db, 1, use_entry(401001, 1), None).await.is_err());
+}
+
+#[tokio::test]
+async fn new_six_star_invitation_all_owned_allows_one_explicit_configured_duplicate() {
+    let db = gm_batch_pool().await;
+    let heroes = UserHeroModel::new(1, db.clone());
+    for id in config::configs::get()
+        .item
+        .get(401001)
+        .unwrap()
+        .effect
+        .split('#')
+    {
+        heroes.create_hero(id.parse().unwrap()).await.unwrap();
+    }
+    database::db::game::items::add_item_quantity(&db, 1, 401001, 1)
+        .await
+        .unwrap();
+    for target in [None, Some(0), Some(1), Some(u64::MAX)] {
+        assert!(
+            use_items(&db, 1, use_entry(401001, 1), target)
+                .await
+                .is_err()
+        );
+        assert_eq!(
+            database::db::game::items::get_item(&db, 1, 401001)
+                .await
+                .unwrap()
+                .unwrap()
+                .quantity,
+            1
+        );
+    }
+    let (_, applied, _, _) = use_items(&db, 1, use_entry(401001, 1), Some(3003))
+        .await
+        .unwrap();
+    assert_eq!(applied.hero_gains[0].hero_id, 3003);
+    assert!(!applied.hero_gains[0].is_first);
+    assert_eq!(applied.hero_gains[0].duplicate_count, 1);
+    assert!(
+        use_items(&db, 1, use_entry(401001, 1), Some(3003))
+            .await
+            .is_err()
+    );
+}

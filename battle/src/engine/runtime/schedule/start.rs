@@ -482,6 +482,47 @@ pub fn run_round_start_after_ai_split(
     };
     let mut sync_phase = begin_round_phase(RoundPhase::RoundStartSync);
     append_round_phase(&mut sync_phase, sync_setup);
+    // Settle already reached thresholds after the pool is halved and the
+    // opening Burns are applied. Drake's own Burn is converted later, so
+    // the new thresholds are available to the first allied action.
+    for chant in crate::engine::skill::subscriber::for_active_buffs(managers, EventKind::SkillAction) {
+        if !buff_act::subscriber_is_kind(&chant, buff_act::registry::BuffActKind::HeatScaleMultiUseSkill)
+            || !owner_uids.contains(&chant.owner_uid)
+        {
+            continue;
+        }
+        let casts = buff_act::chant::ready_casts(managers, catalog, &chant)
+            .ok_or(DrainError::MissingBuffActOp(chant.key.definition.opcode))?;
+        // Keep the reservation for all reached notches ahead of the first hit.
+        // Nested casts do not publish an ally action, so settle ready follow-ups
+        // after each cast before executing the next reserved one.
+        for batch in casts.split_inclusive(|op| matches!(op, RuleOp::Skill(_))) {
+            append_round_phase(
+                &mut sync_phase,
+                drain::run_buff_act_ops(
+                    managers, pool, catalog, determinism, context,
+                    batch.iter().cloned().map(|op| (chant.clone(), op)),
+                )?,
+            );
+            for sub in crate::engine::skill::subscriber::for_active_buffs(managers, EventKind::AllyAction) {
+                if sub.team_type != chant.team_type || !buff_act::subscriber_is_kind(
+                    &sub, buff_act::registry::BuffActKind::HeatScaleUseSkill,
+                ) {
+                    continue;
+                }
+                let ops = buff_act::heat_scale_use_skill::rule_ops(managers, catalog, &sub);
+                if !ops.is_empty() {
+                    append_round_phase(
+                        &mut sync_phase,
+                        drain::run_buff_act_ops(
+                            managers, pool, catalog, determinism, context,
+                            ops.into_iter().map(|op| (sub.clone(), op.op)),
+                        )?,
+                    );
+                }
+            }
+        }
+    }
     if version_seven {
         append_round_phase(
             &mut sync_phase,

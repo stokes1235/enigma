@@ -1,10 +1,7 @@
 use crate::engine::{
     entity::attr::AttrId,
     event::payload::BattleEvent,
-    manager::buff::{
-        BuffCommand, BuffConsume, BuffGrant, BuffRemove, BuffRemoveSelector, BuffSelector,
-        DepletedBuff,
-    },
+    manager::buff::{BuffCommand, BuffConsume, BuffGrant, BuffSelector, DepletedBuff},
     skill::{
         action::SkillRateModifier,
         behavior::{BehaviorOpContext, classify::BehaviorKind, registry::BehaviorHandler},
@@ -173,50 +170,5 @@ fn shift(context: BehaviorOpContext<'_>, behavior: &ParsedBehavior) -> Option<Ve
     if layers > 0 {
         ops.push(grant(origin, caster, next, *fracture, layers));
     }
-    Some(ops)
-}
-
-pub(super) fn move_mark(
-    context: &BehaviorOpContext<'_>,
-    behavior: &ParsedBehavior,
-) -> Option<Vec<RuleOp>> {
-    let mark = behavior.arg(0)?;
-    if behavior.spec.kind != BehaviorKind::AddBuff
-        || !matches!(mark, 31320113 | 31320123..=31320125 | 31320129)
-    {
-        return None;
-    }
-    let origin = super::command_origin(behavior)?;
-    let mut ops = Vec::new();
-    for enemy in context.pool.enemies(context.source_uid, true) {
-        if enemy.uid == context.target_uid {
-            continue;
-        }
-        for uid in context
-            .managers
-            .buff
-            .active_for(enemy.uid)
-            .filter_map(|buff| {
-                (buff.buff_id == Some(mark) && buff.from_uid == Some(context.source_uid))
-                    .then_some(buff.uid)
-                    .flatten()
-            })
-        {
-            ops.push(RuleOp::Command(BattleCommand::Buff(BuffCommand::Remove(
-                BuffRemove {
-                    origin,
-                    target_uid: enemy.uid,
-                    selector: BuffRemoveSelector::Uid(uid),
-                },
-            ))));
-        }
-    }
-    ops.push(grant(
-        origin,
-        context.source_uid,
-        context.target_uid,
-        mark,
-        1,
-    ));
     Some(ops)
 }

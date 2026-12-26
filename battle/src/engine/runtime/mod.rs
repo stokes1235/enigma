@@ -17,6 +17,10 @@ use crate::{
 
 use self::determinism::RoundDeterminism;
 
+mod advice;
+pub use advice::metrics::Metrics as AdviceMetrics;
+pub use advice::{AdviceStep, AdviceTuning, RoundAdvice};
+
 pub use crate::engine::round::outcome::BattleOutcome;
 pub(crate) use round::selected_enemy_target;
 
@@ -42,6 +46,8 @@ pub use self::cloth_skill::ClothSkillType;
 /// only at explicit response boundaries.
 #[derive(Debug, Clone, Default)]
 pub struct BattleRuntime {
+    // Set only for disposable recommendation trials.
+    advice_metrics: Option<Box<AdviceMetrics>>,
     catalog_data: Option<BattleCatalog>,
     fight: Fight,
     managers: BattleManagers,
@@ -123,6 +129,14 @@ impl BattleRuntime {
         &self,
         request: &sonettobuf::AutoRoundRequest,
     ) -> sonettobuf::AutoRoundReply {
+        self.plan_with_mode(request, crate::engine::auto_battle::PlanMode::Auto)
+    }
+
+    fn plan_with_mode(
+        &self,
+        request: &sonettobuf::AutoRoundRequest,
+        mode: crate::engine::auto_battle::PlanMode<'_>,
+    ) -> sonettobuf::AutoRoundReply {
         if let Some(reply) = self.plan_qte_auto(request) {
             return reply;
         }
@@ -134,6 +148,7 @@ impl BattleRuntime {
             &self.round_state,
             &self.determinism,
             self.conduit_operations(),
+            mode,
         )
     }
 
@@ -531,6 +546,7 @@ impl BattleRuntime {
             catalog.is_regular_mane_episode(fight.episode_id.unwrap_or_default());
 
         Ok(Self {
+            advice_metrics: None,
             catalog_data: Some(catalog),
             fight,
             managers,

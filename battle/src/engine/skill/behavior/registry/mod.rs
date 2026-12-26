@@ -684,7 +684,7 @@ behavior_definitions! {
     [60349] "DelClueExPoint" => super::clue::Handler, DelClueExPoint, Immediate, destination, arguments::positive_value;
     [60340] "CreateQTEEnergy" => super::qte::Handler, CreateQteEnergy, Immediate, destination, super::qte::energy_arguments;
     [60341] "DescendRitualAddProgress" => crate::engine::skill::buff_act::chant::Handler, DescendRitualAddProgress, Immediate, destination, arguments::positive_value;
-    [60342] "ConsumeBuffLayerAddHeatScale" => crate::engine::mechanic::heat_scale::Handler, ConsumeBuffLayerAddHeatScale, Immediate, destination, crate::engine::mechanic::heat_scale::supports_consume_buff;
+    [60342] "ConsumeBuffLayerAddHeatScale" => crate::engine::mechanic::heat_scale::Handler, ConsumeBuffLayerAddHeatScale, Immediate, destination, @route(ConditionRouteOverride::Setup { key: DefinitionKey::new(191041, "HasBuffId"), stage: SetupStage::AfterRoundStart, priority: 0 }), crate::engine::mechanic::heat_scale::supports_consume_buff;
     [60343] "ReplaceQTESkill" => super::qte::Handler, ReplaceQteSkill, Immediate, destination, super::qte::skill_argument;
     [60344] "SkillRateUpByQTEActionCount" => super::qte::Handler, SkillRateUpByQteActionCount, Immediate, modifier, arguments::positive_value;
     [60144] "RecoverPower" => super::resource::Handler, RecoverPower, Immediate, destination, super::resource::supports_recover_power;

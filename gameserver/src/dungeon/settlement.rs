@@ -162,6 +162,9 @@ async fn settle_completion_in_transaction(
     let mut rewards = reward::RewardManager::new(player_id)
         .apply_dungeon_in_transaction(tx, completion_rewards.rewards)
         .await?;
+    let activity_cost = episode_cost(episode, multiplier).currencies.into_iter()
+        .filter(|(id, amount)| *id == 4 && *amount > 0).map(|(_, amount)| amount).sum();
+    logic::college::record_activity_in_transaction(tx, player_id, activity_cost).await?;
     if episode_id == 11321 {
         if let Some(cloth) =
             database::db::game::cloths::reconcile_atonal_sequence_in_transaction(tx, player_id)

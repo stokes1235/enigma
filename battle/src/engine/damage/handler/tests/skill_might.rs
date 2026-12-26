@@ -253,6 +253,10 @@ fn playmode_attack_attributes_use_the_final_damage_lane() {
     for (attack_attributes, expected) in [
         (vec![(AttrId::PlaymodeDmgIncrease, -150)], 765),
         (vec![(AttrId::PlaymodeDmgImmunity, 150)], 765),
+        (vec![(AttrId::PlaymodeDmgImmunity, 800)], 180),
+        (vec![(AttrId::PlaymodeDmgImmunity, 850)], 135),
+        (vec![(AttrId::PlaymodeDmgImmunity, 900)], 90),
+        (vec![(AttrId::PlaymodeDmgIncrease, -900)], 270),
         (
             vec![
                 (AttrId::FinalDmgBonus, 330),

@@ -251,6 +251,7 @@ impl SkillEffectCatalog {
                     continue;
                 }
                 self.reachable_buffs.insert(buff_id);
+                skills.extend(crate::engine::mechanic::lingering_glow::crystal_settlement_skill(buff_id));
                 let Some(buff) = db.skill_buff.get(buff_id) else {
                     continue;
                 };

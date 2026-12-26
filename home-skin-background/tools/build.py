@@ -22,7 +22,7 @@ MODULES = {
     'main': 'modules/logic/main/view/MainHeroView.lua',
     'thumbnail': 'modules/logic/main/view/MainThumbnailHeroView.lua',
 }
-BUILD = '4.0-home-background-qte-float-20261222'
+BUILD = '4.0-home-background-nautika-skip-20261226'
 
 
 def lua_string(data):

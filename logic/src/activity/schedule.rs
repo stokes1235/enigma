@@ -3,15 +3,133 @@ pub(super) use common::config::ActivitySchedule;
 pub(super) fn get(id: i32) -> Option<&'static ActivitySchedule> {
     #[cfg(test)]
     crate::init_test_server_config();
-    common::activity_schedule()
-        .binary_search_by_key(&id, |row| row.id)
-        .ok()
-        .map(|index| &common::activity_schedule()[index])
+    let configured = common::activity_schedule();
+    if let Ok(index) = configured.binary_search_by_key(&id, |row| row.id) {
+        return Some(&configured[index]);
+    }
+
+    // Existing external configs may predate the latest permanent archives.
+    // Derive only missing permanent entries; explicit periods and locks win.
+    let tables = config::try_get()?;
+    static PERMANENT: std::sync::OnceLock<std::collections::BTreeMap<i32, ActivitySchedule>> =
+        std::sync::OnceLock::new();
+    PERMANENT
+        .get_or_init(|| permanent_fallbacks(tables, configured))
+        .get(&id)
+}
+
+fn permanent_fallbacks(
+    tables: &config::GameDB,
+    configured: &[ActivitySchedule],
+) -> std::collections::BTreeMap<i32, ActivitySchedule> {
+    let roots: std::collections::BTreeSet<_> = tables
+        .activity
+        .iter()
+        .filter(|row| row.type_id == 105 && row.is_retro_acitivity == 2)
+        .map(|row| row.id)
+        .collect();
+    let explicit: std::collections::BTreeMap<_, _> =
+        configured.iter().map(|row| (row.id, row)).collect();
+    tables
+        .activity
+        .iter()
+        .filter_map(|activity| {
+            if explicit.contains_key(&activity.id) {
+                return None;
+            }
+            let root = if roots.contains(&activity.id) {
+                activity.id
+            } else if roots.contains(&activity.permanent_parent_acitivity_id) {
+                activity.permanent_parent_acitivity_id
+            } else {
+                return None;
+            };
+            let parent = explicit.get(&root);
+            Some((
+                activity.id,
+                ActivitySchedule {
+                    id: activity.id,
+                    start_time: parent.map_or(0, |row| row.start_time),
+                    end_time: parent.map_or(2_145_934_800_000, |row| row.end_time),
+                    is_unlock: parent.is_some_and(|row| row.is_unlock),
+                },
+            ))
+        })
+        .collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_permanent_archive_and_its_children_have_a_schedule() {
+        config::init(&format!(
+            "{}/../data/excel2json",
+            env!("CARGO_MANIFEST_DIR")
+        ))
+        .unwrap();
+        crate::init_test_server_config();
+        let tables = config::get();
+        let roots: std::collections::BTreeSet<_> = tables
+            .activity
+            .iter()
+            .filter(|row| row.type_id == 105 && row.is_retro_acitivity == 2)
+            .map(|row| row.id)
+            .collect();
+        assert_eq!(roots.len(), 21);
+        for activity in tables.activity.iter().filter(|row| {
+            roots.contains(&row.id) || roots.contains(&row.permanent_parent_acitivity_id)
+        }) {
+            let row = get(activity.id)
+                .unwrap_or_else(|| panic!("missing permanent activity {}", activity.id));
+            assert_eq!(row.id, activity.id);
+            assert_eq!(row.end_time, 2_145_934_800_000);
+        }
+        for id in [
+            11608, 11609, 13102, 13103, 13117, 13118, 13222, 13223, 13229, 13231,
+        ] {
+            assert!(get(id).is_some(), "archive or role story {id}");
+        }
+        assert!(
+            get(13922).is_none(),
+            "seasonal activities must not become permanent"
+        );
+    }
+
+    #[test]
+    fn missing_permanent_schedules_inherit_the_configured_parent() {
+        config::init(&format!(
+            "{}/../data/excel2json",
+            env!("CARGO_MANIFEST_DIR")
+        ))
+        .unwrap();
+        let configured = [
+            ActivitySchedule {
+                id: 13222,
+                start_time: 100,
+                end_time: 200,
+                is_unlock: false,
+            },
+            ActivitySchedule {
+                id: 13223,
+                start_time: 300,
+                end_time: 400,
+                is_unlock: true,
+            },
+        ];
+        let fallback = permanent_fallbacks(config::get(), &configured);
+        assert!(!fallback.contains_key(&13222));
+        assert!(!fallback.contains_key(&13223));
+        for id in [13229, 13231] {
+            let row = &fallback[&id];
+            assert_eq!(
+                (row.start_time, row.end_time, row.is_unlock),
+                (100, 200, false)
+            );
+        }
+        assert!(!fallback.contains_key(&14001));
+    }
 
     #[test]
     fn configured_schedule_is_sorted_unique_and_current() {

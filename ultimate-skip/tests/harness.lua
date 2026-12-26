@@ -47,6 +47,8 @@ FightDataMgr = { __cname = "FightDataMgr" }
 FightLocalDataMgr = { __cname = "FightLocalDataMgr" }
 FightDataMgr.instance = { mgrList = {}, initDataMgr = function() end }
 FightLocalDataMgr.instance = { mgrList = {}, initDataMgr = function() end }
+SLFramework = { GameUpdate = { UnityZipUtil = {} } }
+FightDef_pb = {}
 __G__TRACKBACK__ = function(message) error(message) end
 function logError(message) error(message) end
 Time = { time = 0 }
@@ -63,6 +65,7 @@ local effectTypes = {
     SHIELDCHANGE = 41, BUFFDELNOEFFECT = 56, HEALCRIT = 57,
     SHIELDDEL = 62, KILL = 110, EXPOINTCHANGE = 111,
     EXSKILLPOINTCHANGE = 113, FIGHTSTEP = 162,
+    NUODIKARANDOMATTACK = 341, NUODIKATEAMATTACK = 342,
     EZIOBIGSKILLDAMAGE = 1000,
 }
 local unknownEffect = 10000
@@ -115,6 +118,9 @@ FightModel = { instance = { getSpeed = function() return 1 end, getVersion = fun
     updateRTPCSpeed = function() end } }
 TaskDispatcher = { runDelay = function(...) end, cancelTask = function(...) end }
 tabletool = {
+    indexOf = function(list, value)
+        for index, item in ipairs(list) do if item == value then return index end end
+    end,
     removeValue = function(list, value)
         for i = #list, 1, -1 do if list[i] == value then table.remove(list, i) end end
     end,

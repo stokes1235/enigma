@@ -266,6 +266,38 @@ mod tests {
     }
 
     #[test]
+    fn permanent_archive_catalog_includes_flowing_feast_and_earlier_role_stories() {
+        config::init(&format!(
+            "{}/../data/excel2json",
+            env!("CARGO_MANIFEST_DIR")
+        ))
+        .unwrap();
+        let tables = config::get();
+        let now = 1_798_199_100_000;
+        let roots: std::collections::BTreeSet<_> = tables
+            .activity
+            .iter()
+            .filter(|row| row.type_id == 105 && row.is_retro_acitivity == 2)
+            .map(|row| row.id)
+            .collect();
+        assert_eq!(roots.len(), 21);
+        for activity in tables.activity.iter().filter(|row| {
+            roots.contains(&row.id) || roots.contains(&row.permanent_parent_acitivity_id)
+        }) {
+            assert!(
+                is_activity_online_at(activity.id, now),
+                "permanent activity {} must be visible",
+                activity.id
+            );
+            assert_eq!(activity_info(activity.id).end_time, Some(PERMANENT_END_MS));
+        }
+        assert!(is_activity_online_at(13222, now));
+        assert!(is_activity_online_at(13223, now));
+        assert!(!is_activity_online_at(13901, now));
+        assert!(!is_activity_online_at(14040, now));
+    }
+
+    #[test]
     fn current_schedule_replaces_the_expired_catalog() {
         let data_dir = format!("{}/../data/excel2json", env!("CARGO_MANIFEST_DIR"));
         let _ = config::init(&data_dir);

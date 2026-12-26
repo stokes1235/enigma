@@ -199,8 +199,11 @@ impl BattleRuntime {
         let context = crate::engine::skill::target::TargetContext {
             battle_id: self.fight.battle_id.unwrap_or_default(),
             current_round: self.round_state.cur_round,
-            selected_enemy_target_uid: selected_enemy_target(&commands_from_opers(&request.opers), &pool)
-                .unwrap_or_default(),
+            selected_enemy_target_uid: selected_enemy_target(
+                &commands_from_opers(&request.opers),
+                &pool,
+            )
+            .unwrap_or_default(),
             ..Default::default()
         };
         let settlement_context = crate::engine::skill::target::TargetContext {
@@ -233,6 +236,9 @@ impl BattleRuntime {
         )
         .map_err(|error| format!("{error:?}"))?;
         ai_turn.observe(&conduit_selection);
+        if let Some(trace) = &mut self.advice_metrics {
+            trace.before_actions(&self.managers, &pool);
+        }
         let player = schedule::run_player_phase_with_extra_skill(
             &self.fight,
             &mut self.managers,
@@ -247,6 +253,10 @@ impl BattleRuntime {
             extra_round_skill,
         )
         .map_err(|error| format!("{error:?}"))?;
+        if let Some(trace) = &mut self.advice_metrics {
+            trace.actions(&self.managers, &player.drain, false);
+            trace.after_cards(&self.managers, &player.drain, player.impromptu)
+        }
         let card_energy_finalized = player.card_energy_finalized;
         let player = player.drain;
         let ended_by_player = battle_ended(&self.fight, &pool, &self.managers);
@@ -276,6 +286,10 @@ impl BattleRuntime {
             )
             .map_err(|error| format!("{error:?}"))?
         };
+        if let Some(trace) = &mut self.advice_metrics {
+            trace.actions(&self.managers, &conduit, false);
+            trace.after_devices(&self.managers, &conduit)
+        }
         let action_phase_end = schedule::run_action_phase_end(
             &mut self.managers,
             &pool,
@@ -285,6 +299,9 @@ impl BattleRuntime {
             1,
         )
         .map_err(|error| format!("{error:?}"))?;
+        if let Some(trace) = &mut self.advice_metrics {
+            trace.actions(&self.managers, &action_phase_end, false);
+        }
         let card_energy_clear = schedule::run_pending_card_energy_clear(
             &mut self.managers,
             &pool,
@@ -356,6 +373,9 @@ impl BattleRuntime {
             )
         }
         .map_err(|error| format!("{error:?}"))?;
+        if let Some(trace) = &mut self.advice_metrics {
+            trace.actions(&self.managers, &attacker_settlement, false);
+        }
         ai_turn.observe(&attacker_settlement);
         fight_steps.extend(project_result(
             attacker_settlement,
@@ -520,6 +540,9 @@ impl BattleRuntime {
                 )
                 .map_err(|error| format!("{error:?}"))?
             };
+            if let Some(trace) = &mut self.advice_metrics {
+                trace.actions(&self.managers, &before_ai, false);
+            }
             ai_turn.observe(&before_ai);
             fight_steps.extend(project_result(
                 before_ai,
@@ -542,6 +565,9 @@ impl BattleRuntime {
                 )
                 .map_err(|error| format!("{error:?}"))?
             };
+            if let Some(trace) = &mut self.advice_metrics {
+                trace.actions(&self.managers, &ai, true);
+            }
             fight_steps.extend(project_result(ai, fight_version, absorb_hurt_map_layout)?);
             let settle = if is_extra_round {
                 schedule::run_after_extra_round
@@ -556,6 +582,9 @@ impl BattleRuntime {
                 settlement_context,
             )
             .map_err(|error| format!("{error:?}"))?;
+            if let Some(trace) = &mut self.advice_metrics {
+                trace.actions(&self.managers, &after_ai_round_end, false);
+            }
             fight_steps.extend(project_result(
                 after_ai_round_end,
                 fight_version,
@@ -635,7 +664,9 @@ impl BattleRuntime {
             self.round_state.act_point = 0;
         }
         self.objectives.record_regular_mane_round(
-            active_round, self.fight.attacker.as_ref(), &self.managers,
+            active_round,
+            self.fight.attacker.as_ref(),
+            &self.managers,
         );
         let (
             round_start,

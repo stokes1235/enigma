@@ -9,6 +9,7 @@ use crate::engine::{
 };
 use sonettobuf::{AutoRoundRequest, CardInfo, FightDeviceAreaInfo, HeroAttribute};
 
+mod advice;
 mod conduit;
 
 fn auto_runtime() -> BattleRuntime {

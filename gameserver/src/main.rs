@@ -58,6 +58,7 @@ async fn main() -> anyhow::Result<()> {
 
     let addr = format!("{}:{}", host(), game_port());
     let listener = TcpListener::bind(&addr).await?;
+    player::battle::advisor::init();
     info!("Game server is listening on tcp://{addr}");
 
     loop {

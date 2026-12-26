@@ -60,6 +60,7 @@ impl AppState {
 
     pub fn park_battle(&self, player_id: i64, battle: BattleState) {
         if battle.has_active() {
+            battle.detach_advisor();
             self.parked_battles.insert(player_id, battle);
         } else {
             self.parked_battles.remove(&player_id);

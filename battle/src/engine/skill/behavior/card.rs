@@ -804,7 +804,7 @@ pub(super) fn supports_temporary_skill_card(behavior: &ParsedBehavior) -> bool {
     matches!(behavior.args.as_slice(), [skill_id] if *skill_id > 0)
 }
 
-fn allows_recorded_skill(
+pub(crate) fn allows_recorded_skill(
     catalog: crate::catalog::BattleCatalog,
     feature: &crate::engine::manager::buff::ActiveBuffFeature,
     skill_id: i32,

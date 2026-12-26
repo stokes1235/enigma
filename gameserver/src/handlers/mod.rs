@@ -5,6 +5,7 @@ pub mod bp;
 pub mod charge;
 pub mod chat;
 pub mod collection;
+pub mod college;
 pub mod command_post;
 pub mod common;
 pub mod critter;

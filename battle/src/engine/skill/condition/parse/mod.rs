@@ -150,7 +150,7 @@ pub enum ParsedConditionKind {
     BurnOverflow,
     PerBuffTypeLayer {
         type_ids: Vec<i32>,
-        min: i32,
+        divisor: i32,
         max: i32,
     },
     BuffStatusCount {

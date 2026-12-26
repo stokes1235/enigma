@@ -58,6 +58,21 @@ fn captured_random_buff_only_consumes_a_matching_choice() {
 }
 
 #[test]
+fn crystal_reuse_is_repeatable_per_battle_and_independent_of_card_draws() {
+    let sequence = |seed| {
+        let mut rolls = RoundDeterminism::with_seed(seed);
+        let results: Vec<_> = (0..64)
+            .map(|_| rolls.roll_crystal_reuse(10, 313451514, 313451524, 334))
+            .collect();
+        let mut control = RoundDeterminism::with_seed(seed);
+        assert_eq!(rolls.card_random_index(1000), control.card_random_index(1000));
+        results
+    };
+    assert_eq!(sequence(17), sequence(17));
+    assert_ne!(sequence(17), sequence(18));
+}
+
+#[test]
 fn crystal_reuse_choices_are_owned_by_source_and_skill() {
     let mut determinism = RoundDeterminism::default();
     determinism.replace_crystal_reuse_choices([

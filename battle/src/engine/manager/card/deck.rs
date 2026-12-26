@@ -249,8 +249,15 @@ impl CardDeck {
     }
 
     pub fn compose_adjacent(&mut self, rank_up: &HashMap<(i64, i32), i32>) -> Vec<i64> {
+        self.compose_adjacent_from(rank_up, 0)
+    }
+
+    pub(super) fn compose_adjacent_from(
+        &mut self,
+        rank_up: &HashMap<(i64, i32), i32>,
+        mut index: usize,
+    ) -> Vec<i64> {
         let mut owners = Vec::new();
-        let mut index = 0;
         let catalog = self.catalog();
         while index + 1 < self.hand.len() {
             let left = &self.hand[index];

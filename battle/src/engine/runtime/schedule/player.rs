@@ -4,6 +4,7 @@ use std::collections::{HashMap, HashSet};
 pub struct PlayerPhaseResult {
     pub drain: DrainResult,
     pub card_energy_finalized: bool,
+    pub impromptu: Option<(i32, i32, i32)>,
 }
 
 /// Allocates configured card energy before the owning action phase begins.
@@ -477,11 +478,13 @@ pub fn run_player_phase_with_extra_skill(
     append(&mut result, impromptu.drain);
     if crate::engine::round::outcome::battle_ended(fight, pool, managers) {
         return Ok(PlayerPhaseResult {
+            impromptu: impromptu.impromptu,
             drain: result,
             card_energy_finalized,
         });
     }
     Ok(PlayerPhaseResult {
+        impromptu: impromptu.impromptu,
         drain: result,
         card_energy_finalized,
     })
@@ -616,8 +619,10 @@ pub(crate) fn card_skill_is_blocked(
             .iter()
             .any(|feature| {
                 buff_act::is_kind(feature, buff_act::registry::BuffActKind::AddCardCastChannel)
-                    && matches!(managers.card.cast_channel(feature.buff_uid),
-                        Some(crate::engine::manager::card::CastChannelState::Pending(_)))
+                    && matches!(
+                        managers.card.cast_channel(feature.buff_uid),
+                        Some(crate::engine::manager::card::CastChannelState::Pending(_))
+                    )
             })
 }
 
@@ -1264,7 +1269,9 @@ fn run_player_card_ops(
         let composition_rewards = super::card_rewards::changes(CARD_PLAY_ORIGIN, own_rewards);
         let mut action_context = context;
         if let crate::engine::skill::action::SkillTarget::Explicit(target_uid) = skill.target
-            && pool.team_type(source_uid).zip(pool.team_type(target_uid))
+            && pool
+                .team_type(source_uid)
+                .zip(pool.team_type(target_uid))
                 .is_some_and(|(source_team, target_team)| source_team != target_team)
             && managers.hp.current(target_uid) > 0
         {

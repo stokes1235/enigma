@@ -270,45 +270,6 @@ impl GachaPool {
             .copied()
             .ok_or(AppError::InvalidRequest)
     }
-
-    pub(crate) fn choose_config_rarity(
-        &self,
-        rarity: i32,
-        rng: &mut impl Rng,
-    ) -> Result<i32, AppError> {
-        match rarity {
-            5 => {
-                let prefer_up = !self.six_up.is_empty() && rng.random_bool(0.5);
-                self.choose_top_hero(rng, prefer_up)
-            }
-            4 if !self.five_up.is_empty() && rng.random_bool(0.5) => self
-                .five_up
-                .choose(rng)
-                .copied()
-                .ok_or(AppError::InvalidRequest),
-            4 => self
-                .five_normal
-                .choose(rng)
-                .copied()
-                .ok_or(AppError::InvalidRequest),
-            3 => self
-                .four
-                .choose(rng)
-                .copied()
-                .ok_or(AppError::InvalidRequest),
-            2 => self
-                .three
-                .choose(rng)
-                .copied()
-                .ok_or(AppError::InvalidRequest),
-            1 => self
-                .two
-                .choose(rng)
-                .copied()
-                .ok_or(AppError::InvalidRequest),
-            _ => Err(AppError::InvalidRequest),
-        }
-    }
 }
 
 pub(crate) fn build_gacha_pool(

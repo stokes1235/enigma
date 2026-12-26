@@ -1,6 +1,8 @@
-# 洞知技能飘字与主页皮肤背景
+# 大招跳过、洞知技能飘字与主页皮肤背景
 
-版本：`4.0-home-background-qte-float-20261222`。
+版本：`4.0-home-background-nautika-skip-20261226`。
+
+修复诺帝卡大招跳过后的伤害显示遗漏：客户端原本把随机攻击、群体攻击的显示交给动画，跳过动画时会遗漏对应的飘字、血条和护盾变化。本版让真实伤害记录在跳过时完成显示，并保留暴击类型；预览记录不重复扣血。复现中旧版内部 HP 已正确扣减，确认的问题在显示阶段。正常播放及回退播放保留原有标记。
 
 源码包含 `src/` 下的 Lua 扩展、`../ultimate-skip/src/` 下的 C 加载器与跳过逻辑，以及 `tools/build.py`。构建器直接从源码编译 DLL 与 `ultimate-skip.exe`，不依赖仓库外的旧 exe。
 
@@ -40,6 +42,6 @@ python home-skin-background/tools/build.py --plain-lua /path/to/plain-lua --out 
 
 隐藏主页菜单时按钮也隐藏，背景继续显示。进入相框、全屏页面时隐藏背景；返回主页恢复。关闭“主页皮肤背景”恢复原场景。
 
-98 项代码测试通过，包含 8 项洞知飘字与防重复检查、11 项原有至终的仪式动画跳过行为回归；保留皮肤提亮、独立保存、立即应用、透明度保留、材质复用与释放、严格枚举类型、混合排序层、亮度 0 与缓存释放回归。独立 Wine 原生 Lua 进程验证结果随包提供，使用模拟 Unity 接口；没有启动完整 Unity 游戏，真实 GPU 画面仍需本机确认。
+103 项代码测试通过，包含 5 项新增诺帝卡回归、8 项洞知飘字与防重复检查、11 项原有至终的仪式动画跳过行为回归；诺帝卡用例执行真实 4.0 回合预处理和伤害处理模块，覆盖 30 段随机攻击加群体攻击、暴击、护盾吸收、独立护盾记录、已完成伤害及回退播放。构建后的 DLL 已核验包含四个匹配的 LuaJIT 扩展，并用其中的实际字节码通过同一套 103 项测试。没有运行本版 Windows/Wine 原生加载或完整 Unity 游戏，真实画面仍需本机确认。
 
-诊断日志位于 `ultimate-skip.exe` 旁的 `ultimate-skip.log`。本版启动标识为 `service build=4.0-home-background-qte-float-20261222`；皮肤亮度记录 `skin-brightness=150%`，实际显示状态包含 `image-brightness=150%`。来源切换记录 `source=illustration` / `source=l2d`；原场景亮度记录 `room-brightness` 与 `scene-alpha`，其中 `scene-alpha=1` 为关闭原场景亮度。若材质接口不可用，记录 `skin brightness unavailable` 并保留原亮度的背景。
+诊断日志位于 `ultimate-skip.exe` 旁的 `ultimate-skip.log`。本版启动标识为 `service build=4.0-home-background-nautika-skip-20261226`；皮肤亮度记录 `skin-brightness=150%`，实际显示状态包含 `image-brightness=150%`。来源切换记录 `source=illustration` / `source=l2d`；原场景亮度记录 `room-brightness` 与 `scene-alpha`，其中 `scene-alpha=1` 为关闭原场景亮度。若材质接口不可用，记录 `skin brightness unavailable` 并保留原亮度的背景。

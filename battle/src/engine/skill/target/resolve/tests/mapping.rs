@@ -222,6 +222,50 @@ fn captured_ally_slot_targets_select_exact_positions() {
 }
 
 #[test]
+fn scylla_retargets_the_living_front_after_a_ko_without_moving_slot_effects() {
+    init_config();
+    let fight = Fight {
+        attacker: Some(FightTeam {
+            entitys: vec![entity_at(10, 1), entity_at(12, 3), entity_at(11, 2)],
+            ..Default::default()
+        }),
+        defender: Some(FightTeam {
+            entitys: vec![entity_at(-1, 1)],
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let pool = TargetPool::from_fight(&fight);
+    let mut managers = BattleManagers::seeded(&fight);
+    let request = TargetRequest {
+        code: 222,
+        raw: vec![],
+    };
+    for expected in [Some(10), Some(11), Some(12), None] {
+        let live = pool.runtime_view(&managers);
+        let candidates = TargetResolver::resolve_primary_candidates(
+            &request,
+            116400131,
+            -1,
+            &live,
+            &RoundDeterminism::default(),
+            Some(&managers),
+            TargetContext {
+                active_skill_is_attack: true,
+                ..Default::default()
+            },
+        );
+        assert_eq!(candidates, expected.into_iter().collect::<Vec<_>>());
+        if expected != Some(10) {
+            assert!(resolve_code(222, -1, &live, &mut RoundDeterminism::default()).is_empty());
+        }
+        if let Some(uid) = expected {
+            managers.hp.lose(uid, 100, 0).unwrap();
+        }
+    }
+}
+
+#[test]
 fn priority_boss_target_selects_the_first_configured_boss() {
     init_config();
     let enemy = |uid, model_id, position| FightEntityInfo {

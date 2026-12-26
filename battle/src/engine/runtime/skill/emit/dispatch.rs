@@ -325,7 +325,13 @@ pub(in crate::engine::runtime) fn emit_ops(
         );
         execution.additional_damage_targets =
             selected_target_order(invocation.target, &configured_targets);
-        if let Some(&main_target) = configured_targets.first() {
+        let main_target = match invocation.target {
+            SkillTarget::Explicit(selected) if configured_targets.contains(&selected) => {
+                Some(selected)
+            }
+            _ => configured_targets.first().copied(),
+        };
+        if let Some(main_target) = main_target {
             execution.context.runtime_target_uid = main_target;
             execution.primary_target_uid.get_or_insert(main_target);
         }

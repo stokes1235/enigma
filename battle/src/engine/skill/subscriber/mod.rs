@@ -625,7 +625,19 @@ fn collect_setup_stage(
             }
         }
     }
-    subscribers.sort_by_key(|subscriber| !pool.source_is_attacker(subscriber.owner_uid));
+    // Static team bonuses need to be present before entry effects grant
+    // Lingering Glow. Keep the relative order of the other entry effects.
+    subscribers.sort_by_key(|subscriber| {
+        let grants_glow = stage == SetupStage::EnterFight
+            && catalog.get(subscriber.skill_id)
+                .and_then(|effect| effect.slots.get(subscriber.slot_index))
+                .is_some_and(|slot| {
+                    slot.behavior.spec.kind
+                        == crate::engine::skill::behavior::classify::BehaviorKind::BloodPoolValueChange
+                        && slot.behavior.arg(1) == Some(1)
+                });
+        (!pool.source_is_attacker(subscriber.owner_uid), grants_glow)
+    });
     Ok(subscribers)
 }
 

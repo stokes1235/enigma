@@ -75,6 +75,18 @@ impl RuleIssueReason {
     }
 }
 
+pub(crate) fn child_uses_burn_overflow_bonus(db: &GameDB, effect_id: i32) -> bool {
+    db.skill_effect.get(effect_id).is_some_and(|row| {
+        row.damage_rate == 0
+            && parse::row_slots(row).iter().any(|(behavior, _, conditions, _, _, _)| {
+                behavior.starts_with("1#")
+                    && query::find(&parse_conditions(db, conditions), &|condition| {
+                        matches!(condition.kind, ParsedConditionKind::BurnOverflow)
+                    }).is_some()
+            })
+    })
+}
+
 impl SkillEffectCatalog {
     #[cfg(test)]
     pub(crate) fn audit_reachable_ids(&self) -> (Vec<i32>, Vec<i32>) {

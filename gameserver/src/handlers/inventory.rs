@@ -172,6 +172,16 @@ pub async fn on_use_item(ctx: &mut ConnectionContext, req: ClientPacket) -> Resu
         .use_items(ctx.state.db, msg.entry, msg.target_id)
         .await?;
 
+    let invitation_result = reply.entry.first().and_then(|entry| {
+        let item_id = entry.material_id?;
+        (ctx.state.tables.item.get(item_id as i32)?.sub_type == 401).then(|| {
+            changed
+                .hero_gains
+                .first()
+                .map(|gain| (item_id, gain.hero_id))
+        })?
+    });
+
     push::send_applied_reward_pushes(
         ctx,
         player_id,
@@ -181,6 +191,20 @@ pub async fn on_use_item(ctx: &mut ConnectionContext, req: ClientPacket) -> Resu
     )
     .await?;
     push::send_item_change_push(ctx, player_id, consumed, Vec::new(), Vec::new()).await?;
+    if let Some((item_id, hero_id)) = invitation_result {
+        // ItemRpc dispatches OnSummonCustomGet from this subtype push. The
+        // normal inventory and ownership pushes cannot finish the virtual draw.
+        ctx.notify(
+            sonettobuf::CmdId::ItemSubTypeUsePushCmd,
+            sonettobuf::ItemSubTypeUsePush {
+                item_id: Some(item_id),
+                target_id: Some(hero_id as u64),
+                num: Some(1),
+                msg: Some(hero_id.to_string()),
+            },
+        )
+        .await?;
+    }
     if !reply.entry.is_empty() {
         push::send_trade_order_red_dot(ctx).await?;
     }

@@ -232,7 +232,21 @@ impl BuffDefinition {
     }
 
     pub fn uses_stack_layer(&self) -> bool {
-        self.is_stackable_type() || self.is_layer_type()
+        self.is_stackable_type()
+            || self.is_layer_type()
+            // Each grant schedules another batch. Keep a single subscriber so
+            // it can cap the combined cost at the remaining Snake's Den stacks.
+            || (self.is_no_show
+                && self.has_include_type(BuffIncludeType::ReapplyReserve)
+                && self.features.iter().any(|feature| {
+                    matches!(
+                        feature.kind,
+                        Some(
+                            BuffActKind::ConsumeBuffAddSelfSkill3Card
+                                | BuffActKind::AddSelfSkill3Card
+                        )
+                    )
+                }))
     }
 
     pub(super) fn accepts_explicit_grant_amount(&self) -> bool {

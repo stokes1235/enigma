@@ -240,9 +240,14 @@ fn route_shared_pool_change(
     command: GaugeCommand,
 ) -> Vec<RuleOp> {
     match command.key.kind {
-        // Lingering Glow can suppress Bloodtithe at setup. Both the capacity
-        // and the value changes then have no destination (e.g. skill 31200146).
-        GaugeKind::Bloodtithe if managers.gauge.get(command.key).is_none() => Vec::new(),
+        // Setup can suppress Bloodtithe, and stage rules (e.g. 116400003)
+        // can grant Glow to a team that never enabled it. A change alone
+        // cannot create the corresponding shared pool.
+        GaugeKind::Bloodtithe | GaugeKind::LingeringGlow
+            if managers.gauge.get(command.key).is_none() =>
+        {
+            Vec::new()
+        }
         GaugeKind::Bloodtithe => {
             crate::engine::mechanic::bloodtithe::rule::value_change_rule_ops(command)
         }

@@ -21,8 +21,9 @@ pub struct SharePlan {
 }
 
 /// Plans the split of an attack hit on a ShareHurt holder: one stack is consumed, every other
-/// living main ally loses an equal share, and the holder keeps the same share. `spent` counts
-/// stacks already planned for consumption earlier in the same HP batch.
+/// living main ally loses an equal share, and the holder keeps the same share.
+/// With no living ally, the holder takes the full hit and still spends a stack.
+/// `spent` counts stacks planned for consumption earlier in the same HP batch.
 pub fn plan(
     buffs: &BuffManager,
     hp: &HpManager,
@@ -50,9 +51,6 @@ pub fn plan(
         .into_iter()
         .filter(|uid| *uid != damage.target_uid)
         .collect::<Vec<_>>();
-    if allies.is_empty() {
-        return None;
-    }
     let share = damage.amount / (allies.len() as i32 + 1);
     let origin = feature_command_origin(&feature)?;
     // Skill hits share with zero effect and skill ids; skill-effect damage keeps its own.
@@ -116,6 +114,10 @@ mod tests {
     };
 
     fn managers(dead: &[i64], stacks: i32) -> BattleManagers {
+        managers_with_buff(dead, stacks, 31090121)
+    }
+
+    fn managers_with_buff(dead: &[i64], stacks: i32, buff_id: i32) -> BattleManagers {
         crate::test_support::init_config();
         let entity = |(position, uid): (i32, i64)| FightEntityInfo {
             uid: Some(uid),
@@ -135,7 +137,7 @@ mod tests {
             buffs: (uid == 10)
                 .then(|| BuffInfo {
                     uid: Some(50),
-                    buff_id: Some(31090121),
+                    buff_id: Some(buff_id),
                     from_uid: Some(13),
                     layer: Some(stacks.abs()),
                     ..Default::default()
@@ -301,6 +303,48 @@ mod tests {
 
         assert_eq!(shares(&changes), vec![(11, 700), (12, 700)]);
         assert_eq!(managers.hp.current(10), 10_000 - 700);
+    }
+
+    #[test]
+    fn winter_of_bullets_spends_share_stacks_after_all_minions_die() {
+        for damage_from in [HurtDamageFromType::Skill, HurtDamageFromType::SkillEffect] {
+            let mut managers = managers_with_buff(&[11, 12, 13], 3, 109400202);
+            for remaining in [2, 1, 0] {
+                let changes = managers
+                    .execute_hp(HpCommand::Damage(hit(10, damage_from)))
+                    .unwrap();
+                assert_eq!(managers.buff.buff_id_amount(10, 109400202), remaining);
+                assert!(shares(&changes).is_empty());
+                assert!(
+                    !changes
+                        .events()
+                        .iter()
+                        .any(|event| matches!(event, BattleEvent::DamageShared { .. }))
+                );
+                assert_eq!(changes.hp.unwrap().delta, -2102);
+                for uid in [11, 12, 13] {
+                    assert_eq!(managers.hp.current(uid), 0);
+                }
+            }
+            assert!(!managers.buff.has_buff_id(10, 109400202));
+        }
+    }
+
+    #[test]
+    fn winter_of_bullets_multihit_batch_depletes_the_lone_boss_buff_once_per_hit() {
+        let mut managers = managers_with_buff(&[11, 12, 13], 2, 109400202);
+        let changes = managers
+            .execute_hp_batch(vec![
+                HpCommand::Damage(hit(10, HurtDamageFromType::Skill)),
+                HpCommand::Damage(hit(10, HurtDamageFromType::Skill)),
+                HpCommand::Damage(hit(10, HurtDamageFromType::Skill)),
+            ])
+            .unwrap();
+        assert_eq!(changes.len(), 3);
+        assert!(changes[0].shared_hurt.is_some() && changes[1].shared_hurt.is_some());
+        assert!(changes[2].shared_hurt.is_none());
+        assert_eq!(managers.hp.current(10), 10_000 - 2102 * 3);
+        assert!(!managers.buff.has_buff_id(10, 109400202));
     }
 
     #[test]

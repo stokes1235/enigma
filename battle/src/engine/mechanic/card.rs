@@ -172,6 +172,23 @@ impl CardMechanic {
                 .is_some_and(|definition| definition.skills.contains(&skill_id))
     }
 
+    /// Hiss counts as an ultimate for cast listeners, but stays a Skill 3
+    /// card for moxie payment, hand limits and ultimate generation.
+    pub(crate) fn counts_as_ultimate_for_triggers(
+        &self,
+        managers: &BattleManagers,
+        skill_id: i32,
+        entity: &TargetEntity,
+    ) -> bool {
+        self.is_ultimate_skill(managers, skill_id, entity)
+            || (entity.model_id == 3116
+                && managers.catalog().skill_is_big(skill_id)
+                && managers
+                    .catalog()
+                    .cold_saturday_card_groups()
+                    .any(|group| group.contains(&skill_id)))
+    }
+
     /// A selectable ultimate can resolve to a different configured skill ID.
     /// Its original card still determines whether the action pays moxie.
     pub(crate) fn is_ultimate_action(

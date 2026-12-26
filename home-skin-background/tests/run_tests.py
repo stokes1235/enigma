@@ -257,8 +257,11 @@ class ExistingBattleBehavior(unittest.TestCase):
             'FightDataHelper':'modules/logic/fight/model/datahelper/FightDataHelper.lua',
             'FightCardDataHelper':'modules/logic/fight/model/datahelper/FightCardDataHelper.lua',
             'FightCalculateDataMgr':'modules/logic/fight/model/data/FightCalculateDataMgr.lua',
+            'FightRoundData':'modules/logic/fight/model/data/FightRoundData.lua',
             'FightEffectBase':'modules/logic/fight/system/work/FightEffectBase.lua',
             'FightWorkEffectDamage':'modules/logic/fight/system/work/FightWorkEffectDamage.lua',
+            'FightWorkNuoDiKaRandomAttack341':'modules/logic/fight/system/work/FightWorkNuoDiKaRandomAttack341.lua',
+            'FightWorkNuoDiKaTeamAttack342':'modules/logic/fight/system/work/FightWorkNuoDiKaTeamAttack342.lua',
             'FightWorkEffectHeal':'modules/logic/fight/system/work/FightWorkEffectHeal.lua',
             'FightWorkExPointChange':'modules/logic/fight/system/work/FightWorkExPointChange.lua',
             'FightWorkEffectShield':'modules/logic/fight/system/work/FightWorkEffectShield.lua',
@@ -284,6 +287,7 @@ class ExistingBattleBehavior(unittest.TestCase):
         raw = (plain / (builder.hashlib.md5(path.encode()).hexdigest()+'.luao')).read_bytes()
         runtime.globals().FightSkillComp = load(builder.compile_wrapper(raw,'battle'))
         runtime.execute((legacy / 'tests/behavior.lua').read_bytes())
+        runtime.execute((legacy / 'tests/nautika.lua').read_bytes())
         runtime.globals()[case.encode()]()
 
 
@@ -292,6 +296,12 @@ for case in ['test_damage_heal_once','test_lethal_damage_before_finish','test_bu
              'test_death_not_ready_preserves_original','test_unhandled_paths_use_original',
              'test_two_modes_and_legacy_preferences','test_ordinary_skills_and_additional_timelines',
              'test_reported_ultimate_variants_and_device_slots','test_camera_preparation_and_fallback']:
+    setattr(ExistingBattleBehavior,case,lambda self,case=case:self.run_case(case))
+
+
+for case in [line.split('(')[0].split()[1] for line in
+             (ROOT.parent / 'ultimate-skip/tests/nautika.lua').read_text().splitlines()
+             if line.startswith('function test_')]:
     setattr(ExistingBattleBehavior,case,lambda self,case=case:self.run_case(case))
 
 

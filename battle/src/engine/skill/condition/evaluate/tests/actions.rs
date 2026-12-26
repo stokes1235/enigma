@@ -624,6 +624,7 @@ fn teammate_ex_skill_requires_the_other_ally_as_runtime_source() {
                 },
                 FightEntityInfo {
                     uid: Some(11),
+                    model_id: Some(3116),
                     ex_skill: Some(200),
                     ..Default::default()
                 },
@@ -654,6 +655,9 @@ fn teammate_ex_skill_requires_the_other_ally_as_runtime_source() {
     };
 
     assert!(matches(11, 200));
+    assert!(matches(11, 31160206));
+    assert!(!matches(11, 31160111));
+    assert!(!matches(10, 31160206));
     assert!(!matches(10, 100));
     assert!(!matches(11, 100));
 }

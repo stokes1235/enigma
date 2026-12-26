@@ -19,8 +19,24 @@ use crate::engine::{
     },
 };
 
+mod advice_moves;
+pub(crate) use advice_moves::{move_sequences, universal_opening};
+pub(crate) mod advice_links;
+pub(crate) mod advice_order;
+pub(crate) mod advice_presets;
+mod advice_steps;
+pub(crate) use advice_steps::advice_steps;
 mod conduit;
 mod simulation;
+
+/// Only recommendations are followed by a separate, complete round trial.
+pub(crate) enum PlanMode<'a> {
+    Auto,
+    Advice(Option<&'a mut Vec<BeginRoundOper>>),
+    /// Keep expensive attack rituals and a print template for the next burst.
+    Bank,
+    Preset(i32),
+}
 
 const HEAL_BELOW_HP_PERCENT: i64 = 80;
 const URGENT_HEAL_BELOW_HP_PERCENT: i64 = 60;
@@ -65,7 +81,23 @@ pub(crate) fn plan(
     round_state: &RoundState,
     determinism: &RoundDeterminism,
     devices_opers: Vec<FightDeviceOper>,
+    mode: PlanMode<'_>,
 ) -> AutoRoundReply {
+    // The adviser always validates the entire turn in the real engine. Keep
+    // intermediate replays only for auto mode, which can change device groups.
+    let advice = !matches!(mode, PlanMode::Auto);
+    let bank = matches!(mode, PlanMode::Bank);
+    let preset = if let PlanMode::Preset(tag) = mode {
+        tag
+    } else {
+        0
+    };
+    let defer_effects = advice;
+    let mut openings = if let PlanMode::Advice(out) = mode {
+        out
+    } else {
+        None
+    };
     // Every card resolves before any skill runs, so indices, AP and readiness use round-start state.
     let pool = TargetPool::from_fight_with_catalog(managers.catalog(), fight);
     let preferred_target = request
@@ -133,31 +165,56 @@ pub(crate) fn plan(
         &simulation,
         &devices_opers,
         &mut conduit_plan,
+        defer_effects,
     ) {
         return reply(request, Vec::new(), devices_opers);
     }
 
     let live_pool = pool.runtime_view(managers);
-    let potential = conduit::lookahead::operations(
-        &cards,
-        &simulation,
-        &sim,
-        &played_owners,
-        normal_ap,
-        preferred_target,
-        &sim_determinism,
-        &choice_determinism,
-        &request.opers,
-        &devices_opers,
-    );
-    let Some(planned_devices) = conduit::operations(&simulation, &potential, None) else {
-        return reply(request, Vec::new(), devices_opers);
+    // Advice applies the player's current device selections in its final trial.
+    // Don't pay for a speculative group switch that will never be submitted.
+    let planned_devices = if advice {
+        conduit::Selection {
+            requested: devices_opers.clone(),
+            effective: devices_opers.clone(),
+        }
+    } else {
+        let potential = conduit::lookahead::operations(
+            &cards,
+            &simulation,
+            &sim,
+            &played_owners,
+            normal_ap,
+            preferred_target,
+            &sim_determinism,
+            &choice_determinism,
+            &request.opers,
+            &devices_opers,
+        );
+        let Some(planned_devices) = conduit::operations(&simulation, &potential, None) else {
+            return reply(request, Vec::new(), devices_opers);
+        };
+        planned_devices
     };
     conduit_plan.set_planned(&planned_devices.requested);
     let selected_power_types = conduit::selected_power_types(&sim, &planned_devices.effective);
     let mut commands = request.opers.clone();
     let mut opers = Vec::new();
     let mut reported_unsupported = HashSet::new();
+    let mut balance = if preset == advice_presets::LIANG_BALANCE {
+        use crate::engine::skill::buff_act::red_or_blue_count as area;
+        pool.attacker_main
+            .iter()
+            .find(|a| a.model_id == 3110)
+            .map(|a| {
+                (
+                    area::points_twice(managers, a.uid, 2) - area::points_twice(managers, a.uid, 1),
+                    area::card_area_width(managers, 1),
+                )
+            })
+    } else {
+        None
+    };
     loop {
         let choices: Vec<_> = cards
             .hand()
@@ -189,9 +246,30 @@ pub(crate) fn plan(
             &simulation,
             &commands,
             &devices_opers,
+            openings.take(),
+            advice,
+            bank,
+            match balance {
+                Some((d, _)) if d > 0 => advice_presets::LIANG_GREEN,
+                Some((d, _)) if d < 0 => advice_presets::LIANG_RED,
+                _ => preset,
+            },
         ) else {
             break;
         };
+        if let Some((delta, width)) = &mut balance
+            && !candidate.energy
+        {
+            *delta += match crate::engine::skill::buff_act::red_or_blue_count::card_area_color(
+                cards.hand().len(),
+                candidate.card_index,
+                *width,
+            ) {
+                1 => -2,
+                2 => 2,
+                _ => 0,
+            }
+        }
         let play = CardPlay {
             origin: CARD_PLAY_ORIGIN,
             hand_index: candidate.card_index,
@@ -207,22 +285,29 @@ pub(crate) fn plan(
         );
         commands.push(operation.clone());
         let selected_group = sim.conduit.selected_group(candidate.source_uid);
-        let Some((after, after_determinism)) = simulation.player(&commands, &devices_opers) else {
-            commands.pop();
-            break;
+        let next = if defer_effects {
+            None
+        } else {
+            let Some(next) = simulation.player(&commands, &devices_opers) else {
+                commands.pop();
+                break;
+            };
+            Some(next)
         };
         if !play_card(&mut cards, play) {
             commands.pop();
             break;
         }
-        sim = after;
-        sim_determinism = after_determinism;
-        conduit_plan.observe_card(
-            candidate.source_uid,
-            selected_group,
-            sim.conduit.selected_group(candidate.source_uid),
-            candidate.energy,
-        );
+        if let Some((after, after_determinism)) = next {
+            sim = after;
+            sim_determinism = after_determinism;
+            conduit_plan.observe_card(
+                candidate.source_uid,
+                selected_group,
+                sim.conduit.selected_group(candidate.source_uid),
+                candidate.energy,
+            );
+        }
         normal_ap = normal_ap.saturating_sub(candidate.normal_ap);
         if candidate.normal_ap > 0 {
             played_owners.insert(candidate.source_uid);
@@ -230,6 +315,9 @@ pub(crate) fn plan(
         opers.push(operation);
     }
 
+    if advice {
+        return reply(request, opers, devices_opers);
+    }
     let Some(selection) = conduit::operations(&simulation, &commands, Some(&conduit_plan)) else {
         return reply(request, Vec::new(), devices_opers);
     };
@@ -319,6 +407,7 @@ fn apply_prefix(
     simulation: &simulation::Simulation<'_>,
     devices: &[FightDeviceOper],
     conduit_plan: &mut conduit::SelectionPlan,
+    defer_effects: bool,
 ) -> bool {
     for (oper_index, oper) in opers.iter().enumerate() {
         let Some(command) = RoundCommand::from_oper(oper) else {
@@ -421,6 +510,12 @@ fn apply_prefix(
         {
             return false;
         }
+        if defer_effects {
+            if let Some((uid, _)) = played_source.filter(|_| ap_cost > 0) {
+                played_owners.insert(uid);
+            }
+            continue;
+        }
         let before_group = played_source.and_then(|(uid, _)| sim.conduit.selected_group(uid));
         let Some((after, after_determinism)) = simulation.player(&opers[..=oper_index], devices)
         else {
@@ -441,7 +536,7 @@ fn apply_prefix(
         *determinism = after_determinism;
     }
     // The final prefix iteration already committed this exact proposal.
-    if opers.is_empty() {
+    if opers.is_empty() && !defer_effects {
         let Some((after, after_determinism)) = simulation.player(opers, devices) else {
             return false;
         };
@@ -470,6 +565,10 @@ fn best_candidate(
     simulation: &simulation::Simulation<'_>,
     opers: &[BeginRoundOper],
     devices: &[FightDeviceOper],
+    mut openings: Option<&mut Vec<BeginRoundOper>>,
+    advice: bool,
+    bank: bool,
+    preset: i32,
 ) -> Option<Candidate> {
     cards
         .hand()
@@ -541,6 +640,30 @@ fn best_candidate(
                 })
             {
                 return None;
+            }
+            // On a dedicated preparation line, save paid rituals (including
+            // the support ritual) for the same burst. Never bank a fleeting card.
+            if preset == advice_presets::RITUAL_SAVE && ultimate && !temporary && normal_ap_cost > 0
+            {
+                return None;
+            }
+            if bank
+                && !temporary
+                && normal_ap_cost > 0
+                && (catalog.is_attack(skill_id)
+                    || catalog.effect_tag(skill_id)
+                        == crate::engine::skill::effect::catalog::SkillEffectTag::Debuff as i32)
+            {
+                // Save an offensive ultimate or the last ordinary damage spell
+                // that can upgrade a wave of copies. Never suppress free plays.
+                if ultimate
+                    || source.is_some_and(|actor| {
+                        actor.skill_group1.contains(&skill_id)
+                            && advice_order::last_template(&cards, card, actor, catalog)
+                    })
+                {
+                    return None;
+                }
             }
             let targets = target_options(
                 source_uid,
@@ -663,11 +786,35 @@ fn best_candidate(
                 rank: managers.catalog().card_skill_rank(card),
             })
         })
+        // Advice can explore alternative opens without duplicating the auto planner's
+        // legal-target, seal, readiness and temporary-card filters.
+        .inspect(|candidate| {
+            if let Some(openings) = openings.as_mut() {
+                openings.push(play_operation(
+                    candidate.card_index,
+                    candidate.target_uid,
+                    candidate.chosen_skill_id,
+                ));
+            }
+        })
         .max_by_key(|candidate| {
             // Official auto casts ready ultimates left to right.
             let strength = (!candidate.ultimate).then_some((candidate.damage_rate, candidate.rank));
+            let order = if advice {
+                cards.visible_card(candidate.card_index).map_or(0, |card| {
+                    advice_order::order_key(candidate, card, managers, catalog)
+                })
+            } else {
+                0
+            };
             (
-                candidate.free,
+                (
+                    advice_presets::priority(
+                        preset, candidate, cards, managers, live_pool, catalog, normal_ap,
+                    ),
+                    order,
+                    candidate.free,
+                ),
                 candidate.ultimate,
                 candidate.support == Support::Urgent,
                 candidate.planned_conduit_switch,

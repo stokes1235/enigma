@@ -144,6 +144,132 @@ fn cold_saturday_insufficient_nest_includes_one_layer() {
 }
 
 #[test]
+fn cold_saturday_double_opening_combines_without_a_card_operation() {
+    use sonettobuf::effect_type_enum::EffectType;
+
+    for (passive, nest, first, copies) in [
+        (31160141, 31160099, 31160101, 1),
+        (311601411, 31160099, 31160104, 2),
+        (31160241, 31160099, 31160101, 1),
+        (311602411, 31160099, 31160104, 2),
+        (31160341, 311600993, 31160201, 1),
+        (311603411, 311600993, 31160204, 2),
+    ] {
+        let game = crate::test_support::game_data();
+        let mut fight = cold_fight(0, false);
+        let caster = &mut fight.attacker.as_mut().unwrap().entitys[0];
+        caster.passive_skill = vec![passive];
+        caster.buffs.clear();
+        let pool = TargetPool::from_fight(&fight);
+        let mut managers = BattleManagers::seeded(&fight);
+        let catalog = SkillEffectCatalog::from_fight(game, &fight);
+        let (result, _) = run_start(
+            managers.catalog(),
+            &mut managers,
+            &pool,
+            &catalog,
+            &mut RoundDeterminism::with_seed(42),
+            TargetContext {
+                current_round: 1,
+                ..Default::default()
+            },
+            CardSetup {
+                hand: vec![],
+                draw_pile: vec![],
+                deck_num: 0,
+            },
+            0,
+        )
+        .unwrap();
+        let hand = managers.card.hand();
+        assert_eq!(
+            managers.buff.buff_id_amount(10, nest),
+            8 - copies,
+            "passive {passive}"
+        );
+        assert_eq!(hand.len(), 1, "passive {passive}");
+        assert_eq!(hand[0].skill_id, Some(first + copies - 1));
+        assert_eq!(hand[0].temp_card, Some(copies == 1));
+        assert_eq!(
+            hand[0].card_type,
+            Some(sonettobuf::card_info::CardType::Skill3 as i32)
+        );
+        assert_eq!(
+            crate::engine::mechanic::card::CardMechanic.refill_hand_len(&managers, &pool),
+            0
+        );
+        let steps =
+            crate::engine::packet::timeline::project_for_version(&result.frames, 7).unwrap();
+        fn collect(step: &sonettobuf::FightStep, effects: &mut Vec<i32>) {
+            for e in &step.act_effect {
+                if e.effect_type == Some(EffectType::Addhandcard as i32) {
+                    effects.push(e.card_info.as_ref().unwrap().skill_id.unwrap());
+                } else if e.effect_type == Some(EffectType::Cardscompose as i32) {
+                    effects.push(0);
+                }
+                if let Some(nested) = &e.fight_step {
+                    collect(nested, effects);
+                }
+            }
+        }
+        let mut effects = Vec::new();
+        for step in &steps {
+            collect(step, &mut effects);
+        }
+        assert_eq!(
+            effects,
+            if copies == 2 {
+                vec![first, first, 0]
+            } else {
+                vec![first]
+            }
+        );
+        assert!(managers.card.compose_adjacent().is_empty());
+    }
+}
+
+#[test]
+fn cold_saturday_generated_hiss_chains_preserve_rank_and_only_unmerged_cards_expire() {
+    use crate::engine::manager::card::{CardAddTemporary, TemporaryCardKind};
+
+    init_config();
+    let fight = cold_fight(0, false);
+    let mut managers = BattleManagers::seeded(&fight);
+    let mut add = || {
+        managers
+            .execute_card(CardCommand::AddTemporary(CardAddTemporary {
+                origin: CARD_PLAY_ORIGIN,
+                target_uid: 10,
+                skill_id: 31160204,
+                hero_id: Some(3116),
+                reserve_id: 0,
+                team_type: 1,
+                kind: TemporaryCardKind::ConfiguredSkill3,
+            }))
+            .unwrap()
+    };
+    for merges in [0, 1, 0, 2, 0, 1, 0, 2, 0] {
+        let changes = add();
+        assert_eq!(changes.added.unwrap().skill_id, Some(31160204));
+        assert_eq!(changes.composed_owners, vec![10; merges]);
+    }
+    let skills = |m: &BattleManagers| {
+        m.card
+            .hand()
+            .iter()
+            .map(|c| c.skill_id.unwrap())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(skills(&managers), vec![31160206, 31160206, 31160204]);
+    managers
+        .execute_card(CardCommand::ExpireTemporary {
+            origin: CARD_PLAY_ORIGIN,
+        })
+        .unwrap();
+    assert_eq!(skills(&managers), vec![31160206, 31160206]);
+}
+
+#[test]
 fn cold_saturday_snake_cards_keep_their_composed_rank() {
     init_config();
     let fight = cold_fight(0, false);
@@ -375,14 +501,20 @@ fn cold_saturday_scales_settle_and_return_as_nest_or_snake_cards() {
             managers.buff.buff_id_amount(10, 31160099),
             if enhanced { 0 } else { 1 }
         );
+        let hand: Vec<_> = managers
+            .card
+            .hand()
+            .iter()
+            .filter(|card| card.uid == Some(10))
+            .map(|card| (card.skill_id.unwrap(), card.temp_card.unwrap()))
+            .collect();
         assert_eq!(
-            managers
-                .card
-                .hand()
-                .iter()
-                .filter(|c| c.uid == Some(10) && c.skill_id == Some(31160101))
-                .count(),
-            if enhanced { 3 } else { 0 }
+            hand,
+            if enhanced {
+                vec![(31160102, false), (31160101, true)]
+            } else {
+                vec![]
+            }
         );
     }
 }
@@ -617,6 +749,106 @@ fn noire_euphoria_ritual_consumes_fountain_and_casts_for_each_layer() {
         BattleEvent::SkillAction(action) if action.skill_id == 311101321 && action.phase == crate::engine::skill::action::SkillPhase::AfterHit)).count();
     assert_eq!(repeats, 2);
     assert_eq!(managers.buff.buff_id_amount(10, 31110201), 0);
+}
+
+#[test]
+fn cold_saturday_hiss_grants_noire_direction_once_per_cast_at_every_rank() {
+    let game = crate::test_support::game_data();
+    for (passive, direction) in [(311101432, 31110202), (311101512, 31110203)] {
+        let mut fight = cold_fight(0, false);
+        let team = fight.attacker.as_mut().unwrap();
+        let hissabeth = &mut team.entitys[0];
+        hissabeth.passive_skill.clear();
+        hissabeth.buffs.clear();
+        hissabeth.ex_skill = Some(31160131);
+        hissabeth.ex_point = Some(0);
+        hissabeth.ex_point_max = Some(5);
+        team.entitys.push(FightEntityInfo {
+            uid: Some(11),
+            model_id: Some(3111),
+            team_type: Some(1),
+            position: Some(2),
+            current_hp: Some(100_000),
+            passive_skill: vec![passive],
+            attr: Some(HeroAttribute {
+                hp: Some(100_000),
+                ..Default::default()
+            }),
+            ..Default::default()
+        });
+        let pool = TargetPool::from_fight(&fight);
+        for first in [31160101, 31160104, 31160201, 31160204] {
+            let catalog = SkillEffectCatalog::from_roots(
+                game,
+                [passive, first, first + 1, first + 2, 31160111, 31160131],
+                [],
+            );
+            for rank in 1..=3 {
+                let mut managers = BattleManagers::seeded(&fight);
+                let mut random = RoundDeterminism::with_seed(42);
+                let skill = first + rank - 1;
+                let card = CardInfo {
+                    uid: Some(10),
+                    hero_id: Some(3116),
+                    skill_id: Some(skill),
+                    card_type: Some(sonettobuf::card_info::CardType::Skill3 as i32),
+                    temp_card: Some(rank == 1),
+                    ..Default::default()
+                };
+                run_start(
+                    managers.catalog(),
+                    &mut managers,
+                    &pool,
+                    &catalog,
+                    &mut random,
+                    TargetContext::default(),
+                    CardSetup {
+                        hand: vec![card],
+                        draw_pile: vec![],
+                        deck_num: 0,
+                    },
+                    1,
+                )
+                .unwrap();
+                assert_eq!(managers.buff.buff_id_amount(11, direction), 0);
+                let result = run_player_action_queue(
+                    &mut managers,
+                    &pool,
+                    &catalog,
+                    &mut random,
+                    TargetContext::default(),
+                    [CardPlay {
+                        origin: CARD_PLAY_ORIGIN,
+                        hand_index: 0,
+                        target_uid: Some(-1),
+                        chosen_skill_id: None,
+                        choice: None,
+                        recorded_skill: None,
+                    }],
+                    1,
+                    crate::engine::manager::emitter::UID,
+                )
+                .unwrap();
+                let steps = crate::engine::packet::timeline::project_for_version(&result.frames, 7)
+                    .unwrap();
+                assert!(
+                    steps.iter().any(|s| s.act_id == Some(skill)),
+                    "Hiss {skill} must resolve"
+                );
+                assert_eq!(
+                    managers.buff.buff_id_amount(11, direction),
+                    1,
+                    "passive {passive}, Hiss {skill}"
+                );
+                assert_eq!(managers.ex_point.get(10), rank - 1, "Hiss {skill}");
+                assert!(has_effect(&steps, &|e| e
+                    .buff
+                    .as_ref()
+                    .and_then(|b| b.buff_id)
+                    == Some(direction)));
+            }
+        }
+    }
 }
 
 #[test]
@@ -977,51 +1209,57 @@ fn cold_saturday_consumes_nest_now_and_deals_snakes_at_round_end() {
         ..Default::default()
     }];
     let pool = TargetPool::from_fight(&fight);
-    let mut managers = BattleManagers::seeded(&fight);
-    let catalog = SkillEffectCatalog::from_fight(config::configs::get(), &fight);
-    let mut random = RoundDeterminism::with_seed(42);
-    let mut action = SkillInvocation::from(SkillRequest {
-        source_uid: 10,
-        skill_id: 31160121,
-    });
-    action.target = SkillTarget::Explicit(10);
-    drain::run_action(
-        &mut managers,
-        &pool,
-        &catalog,
-        &mut random,
-        TargetContext::default(),
-        [],
-        action,
-    )
-    .unwrap();
-    assert_eq!(managers.buff.buff_id_amount(10, 31160099), 2);
-    assert_eq!(
-        managers
-            .card
-            .hand()
-            .iter()
-            .filter(|c| c.skill_id == Some(31160101))
-            .count(),
-        0
-    );
-    run_attacker_round_end(
-        &mut managers,
-        &pool,
-        &catalog,
-        &mut random,
-        TargetContext::default(),
-    )
-    .unwrap();
-    assert_eq!(
-        managers
-            .card
-            .hand()
-            .iter()
-            .filter(|c| c.uid == Some(10) && c.skill_id == Some(31160101))
-            .count(),
-        2
-    );
+    for casts in [1, 2] {
+        let mut managers = BattleManagers::seeded(&fight);
+        let catalog = SkillEffectCatalog::from_fight(config::configs::get(), &fight);
+        let mut random = RoundDeterminism::with_seed(42);
+        for _ in 0..casts {
+            let mut action = SkillInvocation::from(SkillRequest {
+                source_uid: 10,
+                skill_id: 31160121,
+            });
+            action.target = SkillTarget::Explicit(10);
+            drain::run_action(
+                &mut managers,
+                &pool,
+                &catalog,
+                &mut random,
+                TargetContext::default(),
+                [],
+                action,
+            )
+            .unwrap();
+        }
+        assert_eq!(managers.buff.buff_id_amount(10, 31160099), 4 - 2 * casts);
+        assert_eq!(
+            managers
+                .card
+                .hand()
+                .iter()
+                .filter(|c| c.skill_id == Some(31160101))
+                .count(),
+            0
+        );
+        let end = run_attacker_round_end(
+            &mut managers,
+            &pool,
+            &catalog,
+            &mut random,
+            TargetContext::default(),
+        )
+        .unwrap();
+        assert_eq!(managers.card.hand().len(), 1);
+        let merged = &managers.card.hand()[0];
+        assert_eq!(
+            (merged.uid, merged.skill_id, merged.temp_card),
+            (Some(10), Some(31160101 + casts), Some(false))
+        );
+        let steps = crate::engine::packet::timeline::project_for_version(&end.frames, 7).unwrap();
+        assert!(has_effect(&steps, &|effect| effect.effect_type
+            == Some(
+                sonettobuf::effect_type_enum::EffectType::Cardscompose as i32
+            )));
+    }
 }
 
 #[test]

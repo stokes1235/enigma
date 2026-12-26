@@ -7,7 +7,7 @@ pub mod config;
 pub mod time;
 pub mod types;
 
-pub const BUILD_ID: &str = "4.0-handoff-beryl-glow-fix-20261222";
+pub const BUILD_ID: &str = "4.0-handoff-igor-team-fix-20261226";
 
 static CONFIG: OnceLock<config::ServerConfig> = OnceLock::new();
 

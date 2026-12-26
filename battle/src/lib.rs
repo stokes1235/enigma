@@ -11,7 +11,7 @@ mod battle;
 mod engine;
 
 pub use battle::Battle;
-pub use engine::runtime::BattleOutcome;
+pub use engine::runtime::{AdviceMetrics, AdviceStep, AdviceTuning, BattleOutcome, RoundAdvice};
 
 #[cfg(test)]
 pub(crate) mod test_support;

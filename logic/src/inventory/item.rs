@@ -1,4 +1,5 @@
 use super::*;
+use rand::prelude::IndexedRandom;
 
 pub(super) async fn use_items(
     db: &SqlitePool,
@@ -16,6 +17,14 @@ pub(super) async fn use_items(
 > {
     if entries.is_empty() || entries.iter().any(|entry| entry.quantity.unwrap_or(1) <= 0) {
         return Err(AppError::InvalidRequest);
+    }
+    if entries.iter().any(|entry| {
+        entry
+            .material_id
+            .and_then(|id| config::configs::get().item.get(id as i32))
+            .is_some_and(|item| item.sub_type == 401)
+    }) {
+        return use_unowned_six_star_invitation(db, player_id, entries, target_id).await;
     }
     if let Some(target_uid) = target_id.filter(|target_id| *target_id != 0) {
         if entries.len() != 1 {
@@ -93,6 +102,91 @@ pub(super) async fn use_items(
             target_id,
         },
         changed,
+        consumed.item_ids,
+        material_changes,
+    ))
+}
+
+async fn use_unowned_six_star_invitation(
+    db: &SqlitePool,
+    player_id: i64,
+    entries: Vec<M2qEntry>,
+    target_id: Option<u64>,
+) -> Result<
+    (
+        UseItemReply,
+        reward::AppliedRewards,
+        Vec<u32>,
+        Vec<(u32, u32, i32)>,
+    ),
+    AppError,
+> {
+    if entries.len() != 1 || entries[0].quantity.unwrap_or(1) != 1 {
+        return Err(AppError::InvalidRequest);
+    }
+    let item_id = entries[0].material_id.ok_or(AppError::InvalidRequest)?;
+    let tables = config::configs::get();
+    let item = tables
+        .item
+        .get(item_id as i32)
+        .ok_or(AppError::InvalidRequest)?;
+    let mut allowed: Vec<i32> = item
+        .effect
+        .split('#')
+        .filter_map(|s| s.parse().ok())
+        .filter(|id| tables.character.get(*id).is_some_and(|hero| hero.rare == 5))
+        .collect();
+    allowed.sort_unstable();
+    allowed.dedup();
+    if allowed.is_empty() {
+        return Err(AppError::InvalidRequest);
+    }
+    let mut tx = db.begin().await?;
+    let consumed = reward::consume(
+        &mut tx,
+        player_id,
+        &reward::RewardSet {
+            items: vec![(item_id, 1)],
+            ..Default::default()
+        },
+    )
+    .await?;
+    let owned: Vec<i32> = sqlx::query_scalar("SELECT hero_id FROM heroes WHERE user_id = ?")
+        .bind(player_id)
+        .fetch_all(&mut *tx)
+        .await?;
+    let unowned: Vec<i32> = allowed
+        .iter()
+        .copied()
+        .filter(|id| !owned.contains(id))
+        .collect();
+    let selected = if let Some(target) = target_id.filter(|id| *id > 0) {
+        let target = i32::try_from(target).map_err(|_| AppError::InvalidRequest)?;
+        // The native view offers an explicit choice only after owning the
+        // whole configured pool. A partially collected pool must award NEW.
+        if !unowned.is_empty() || !allowed.contains(&target) {
+            return Err(AppError::InvalidRequest);
+        }
+        target
+    } else {
+        unowned
+            .choose(&mut rand::rng())
+            .copied()
+            .ok_or(AppError::InvalidRequest)?
+    };
+    let set = reward::RewardSet {
+        heroes: vec![(selected, 1)],
+        ..Default::default()
+    };
+    let material_changes = set.material_changes();
+    let applied = reward::apply_in_transaction(&mut tx, db, player_id, set).await?;
+    tx.commit().await?;
+    Ok((
+        UseItemReply {
+            entry: entries,
+            target_id,
+        },
+        applied,
         consumed.item_ids,
         material_changes,
     ))

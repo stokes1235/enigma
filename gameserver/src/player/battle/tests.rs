@@ -2,6 +2,169 @@ use super::*;
 use flate2::read::GzDecoder;
 
 #[tokio::test]
+async fn focus_stage_two_grants_glow_only_to_eligible_teams_and_survives_reconnect() {
+    config::init(&format!(
+        "{}/../data/excel2json",
+        env!("CARGO_MANIFEST_DIR")
+    ))
+    .unwrap();
+    let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
+    database::run_migrations(&pool).await.unwrap();
+    sqlx::query(
+        "INSERT INTO users (id,username,created_at,updated_at) VALUES (79,'focus-start',0,0)",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    database::db::starter_data::load_all_starter_data(&pool, 79)
+        .await
+        .unwrap();
+    let heroes = database::models::game::heros::UserHeroModel::new(79, pool.clone());
+    let mut hero_list = Vec::new();
+    for id in [3111, 3116, 3157, 3121] {
+        hero_list.push(heroes.create_hero(id).await.unwrap());
+    }
+    let glow_hero = heroes.create_hero(3139).await.unwrap();
+    sqlx::query(
+        "UPDATE heroes SET level=180, rank=4, ex_skill_level=5,
+         destiny_rank=CASE WHEN hero_id IN (3111,3116,3121) THEN 4 ELSE 0 END,
+         destiny_stone=CASE WHEN hero_id IN (3111,3116,3121) THEN hero_id*100+1 ELSE 0 END
+         WHERE user_id=79 AND hero_id IN (3111,3116,3157,3121,3139)",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let activity = crate::logic::activity::ActivityManager::new(79);
+    for (skill, with_glow) in [(1011, false), (1201, false), (1012, true), (1012, false)] {
+        let mut group = sonettobuf::FightGroup {
+            cloth_id: Some(6),
+            hero_list: hero_list.clone(),
+            ..Default::default()
+        };
+        if with_glow {
+            group.hero_list[3] = glow_hero;
+        }
+        activity
+            .modify_act229_skill(&pool, 14010, 2, vec![skill])
+            .await
+            .unwrap();
+        let selected = activity
+            .act229_selected_skill(&pool, 14010, 2)
+            .await
+            .unwrap();
+        let built = crate::logic::battle_setup::dungeon::build_fight(
+            &pool,
+            79,
+            2290119,
+            116400002,
+            &group,
+            ::battle::dungeon::FightOptions::default(),
+            None,
+        )
+        .await
+        .unwrap();
+        let mut active = ActiveBattle::prepare_from_built(
+            StartDungeonRequest {
+                episode_id: Some(2290119),
+                chapter_id: Some(22901),
+                fight_group: Some(group),
+                ..Default::default()
+            },
+            built,
+            None,
+            Some(Act229BattleContext {
+                activity_id: 14010,
+                stage_id: 2,
+                skill_id: selected,
+            }),
+            Some(42),
+        )
+        .unwrap_or_else(|err| panic!("amplification {skill}: {err:?}"));
+        assert_eq!(
+            active
+                .start_reply()
+                .fight
+                .unwrap()
+                .attacker
+                .unwrap()
+                .entitys
+                .len(),
+            4
+        );
+        let team = active.reconnect_reply().fight.unwrap().attacker.unwrap();
+        assert_eq!(
+            team.heat_scale.and_then(|scale| scale.value),
+            with_glow.then_some(300)
+        );
+        let cards = active.card_info_push().card_group;
+        let mut hiss = cards
+            .iter()
+            .enumerate()
+            .filter(|(_, card)| matches!(card.skill_id, Some(31160204..=31160206)));
+        let (index, card) = hiss.next().expect("Hiss at opening");
+        assert_eq!(
+            (card.skill_id, card.temp_card),
+            (Some(31160205), Some(false))
+        );
+        assert!(hiss.next().is_none());
+        if skill == 1012 && !with_glow {
+            active
+                .activate(&pool, 79, &Default::default())
+                .await
+                .unwrap();
+            let record = battle::load_active_fight(&pool, 79).await.unwrap().unwrap();
+            let mut restored = ActiveBattle::restore(&pool, 79, record).await.unwrap();
+            assert_eq!(restored.reconnect_reply(), active.reconnect_reply());
+            assert_eq!(restored.card_info_push().card_group, cards);
+            let (_, reply) = restored
+                .clone()
+                .advance_round_candidate(BeginRoundRequest {
+                    opers: vec![sonettobuf::BeginRoundOper {
+                        oper_type: Some(2),
+                        param1: Some(index as i32 + 1),
+                        to_id: Some(-1),
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                })
+                .unwrap();
+            let round = reply.round.unwrap();
+            assert!(
+                round
+                    .fight_step
+                    .iter()
+                    .any(|step| step.act_id == Some(31160205))
+            );
+            fn grants_direction(step: &sonettobuf::FightStep) -> bool {
+                step.act_effect.iter().any(|effect| {
+                    effect
+                        .buff
+                        .as_ref()
+                        .is_some_and(|b| b.buff_id == Some(31110203) && b.layer == Some(1))
+                        || effect
+                            .fight_step
+                            .as_ref()
+                            .is_some_and(|nested| grants_direction(nested))
+                })
+            }
+            assert!(round.fight_step.iter().any(grants_direction));
+            restored.begin_round(BeginRoundRequest::default()).unwrap();
+            assert_eq!(restored.current_round(), 2);
+            assert!(
+                restored
+                    .reconnect_reply()
+                    .fight
+                    .unwrap()
+                    .attacker
+                    .unwrap()
+                    .heat_scale
+                    .is_none()
+            );
+        }
+    }
+}
+
+#[tokio::test]
 async fn focus_selected_amplification_survives_reconnect_and_later_loadout_changes() {
     let _ = config::init(&format!(
         "{}/../data/excel2json",

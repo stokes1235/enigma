@@ -59,7 +59,7 @@ impl Destiny {
         }
         let mut exchanges = HashMap::new();
         for row in rows {
-            Self::parse_exchange_into(&row.exchange_skills, &mut exchanges);
+            Self::parse_exchange_into(facets_id, row.level, &row.exchange_skills, &mut exchanges);
         }
         Some(exchanges)
     }
@@ -155,12 +155,19 @@ impl Destiny {
             })
     }
 
-    fn parse_exchange_into(s: &str, map: &mut HashMap<i32, i32>) {
+    fn parse_exchange_into(facets_id: i32, level: i32, s: &str, map: &mut HashMap<i32, i32>) {
         for pair in s.split('|') {
             if let Some((old, new)) = pair.split_once('#')
                 && let (Ok(o), Ok(n)) = (old.parse(), new.parse())
             {
                 map.insert(o, n);
+            }
+        }
+        // The 4.0 level-two row upgrades Bull's Eye only for P0/1. The
+        // P2 and P4 channels have the same upgrade, listed one level late.
+        if facets_id == 310201 && level == 2 && map.get(&31020121) == Some(&310201211) {
+            for skill in 31020124..=31020129 {
+                map.entry(skill).or_insert(skill * 10 + 1);
             }
         }
     }
@@ -185,7 +192,7 @@ fn build_cache() -> DestinyCache {
 
         let mut cumulative = HashMap::new();
         for (level, exchange_skills) in rows {
-            Destiny::parse_exchange_into(exchange_skills, &mut cumulative);
+            Destiny::parse_exchange_into(facets_id, level, exchange_skills, &mut cumulative);
             cache.insert((facets_id, level), cumulative.clone());
         }
     }

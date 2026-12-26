@@ -352,6 +352,16 @@ impl ConduitManager {
             .collect()
     }
 
+    pub(crate) fn remaining(&self, team: i32) -> i32 {
+        self.areas
+            .get(&team)
+            .into_iter()
+            .flat_map(|a| a.powers.iter())
+            .filter(|p| p.id != 999)
+            .map(|p| p.value.max(0))
+            .fold(0, i32::saturating_add)
+    }
+
     pub fn power(&self, team: i32, power_id: i32) -> i32 {
         self.areas
             .get(&team)

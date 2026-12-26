@@ -65,6 +65,10 @@ pub(in crate::engine::auto_battle) fn operations(
             simulation,
             &opers,
             devices,
+            None,
+            false,
+            false,
+            0,
         ) else {
             break;
         };

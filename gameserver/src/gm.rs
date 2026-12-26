@@ -19,6 +19,9 @@ use tokio::{
 };
 use tracing::{info, warn};
 
+#[cfg(test)]
+mod college_tests;
+
 use crate::{
     logic::reward,
     net::{app::AppState, outbound::CommandPacket},
@@ -635,6 +638,13 @@ async fn grant(state: &'static AppState, player_id: i64, args: &[&str]) -> Resul
     let id = parse_positive(args[1], "material id")?;
     let amount = parse_positive(args[2], "amount")?;
 
+    // College has its own bag and update protocol. Sending these IDs through
+    // ItemChangePush would populate the ordinary inventory without granting
+    // usable College resources.
+    if kind == MaterialKind::Item && state.tables.college_item.get(id).is_some() {
+        return grant_college_item(state, player_id, id, amount).await;
+    }
+
     let mut data = GrantData {
         user_id: player_id,
         rewards: vec![RewardData {
@@ -736,6 +746,29 @@ async fn grant(state: &'static AppState, player_id: i64, args: &[&str]) -> Resul
     Ok(GmResponse::ok_data(
         format!("granted {amount} of {}#{id} to {player_id}", kind.id()),
         data,
+    ))
+}
+
+async fn grant_college_item(
+    state: &'static AppState,
+    player_id: i64,
+    id: i32,
+    amount: i32,
+) -> Result<GmResponse> {
+    let grant = crate::logic::college::grant_item(state.db, player_id, id, amount).await?;
+    if !grant.pushes.pushs.is_empty() {
+        send_push(state, player_id, CmdId::CollegePushsCmd, grant.pushes).await?;
+    }
+    Ok(GmResponse::ok_data(
+        format!(
+            "仙境物品 {id}：实际发放 {}，当前 {}/{}（请求 {}）",
+            grant.added, grant.quantity, grant.limit, grant.requested
+        ),
+        serde_json::json!({
+            "scope": "college", "userId": player_id, "itemId": grant.item_id,
+            "requestedAmount": grant.requested, "grantedAmount": grant.added,
+            "quantity": grant.quantity, "limit": grant.limit,
+        }),
     ))
 }
 

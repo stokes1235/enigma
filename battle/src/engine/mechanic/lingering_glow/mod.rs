@@ -75,6 +75,13 @@ pub const fn key(team: i32) -> GaugeKey {
     }
 }
 
+// The three crystal markers have no AddPassiveSkills feature in the 4.0
+// data. Their shared settlement rule checks the markers and grants one
+// point of Moxie at round end, even if the ultimate was cast afterwards.
+pub(crate) fn crystal_settlement_skill(buff_id: i32) -> Option<i32> {
+    matches!(buff_id, 313401612 | 313401642 | 313401692).then_some(31340202)
+}
+
 /// Automatic crystal attacks focus the living enemy with the most Halo.
 /// The player's selection only breaks ties; it must not override more Halo.
 pub fn crystal_focus_target(
@@ -205,10 +212,19 @@ fn attribute_snapshot_rule_ops_for_team(
             continue;
         };
         let buff_id = attribute_buff.buff_id;
-        let act_id = attribute_buff.origin.key.opcode;
         if state.current <= 0 {
             continue;
         }
+        // Snapshot the configured attribute before halving the shared pool.
+        // Its rate happens to equal current / 2 at ordinary pool sizes, but
+        // Drake can raise the pool above the attribute feature's own cap.
+        let Some(act_info) = buff_act::attr_by_heat_scale::definition_snapshot(
+            &managers.buff,
+            buff_id,
+            state.current,
+        ) else {
+            continue;
+        };
         let buff_origin = attribute_buff.origin;
         let remaining = state.current / 2;
         let depleted = state.current - remaining;
@@ -231,11 +247,7 @@ fn attribute_snapshot_rule_ops_for_team(
                 buff_id,
                 amount: Some(0),
                 params: None,
-                act_info: Some(vec![BuffActInfo {
-                    act_id: Some(act_id),
-                    param: vec![remaining],
-                    str_param: Some(String::new()),
-                }]),
+                act_info: Some(act_info.clone()),
             };
             RuleOp::Command(BattleCommand::Buff(
                 if managers.buff.has_buff_id(target_uid, buff_id) {

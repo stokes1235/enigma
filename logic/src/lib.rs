@@ -11,6 +11,7 @@ pub mod battle_setup;
 pub mod bp;
 pub mod charge;
 pub mod collection;
+pub mod college;
 pub mod command_post;
 pub mod critter;
 pub mod dungeon;

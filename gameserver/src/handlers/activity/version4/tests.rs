@@ -243,3 +243,182 @@ async fn version4_shop_skin_purchase_persists_and_updates_the_owned_wardrobe() {
             .unwrap();
     assert_eq!(currency, 3320);
 }
+
+#[tokio::test]
+async fn new_six_star_invitation_sends_the_native_completion_push_before_reply() {
+    let (mut ctx, mut receiver) = connection().await;
+    database::db::game::items::add_item_quantity(ctx.state.db, 1, 401001, 1)
+        .await
+        .unwrap();
+    crate::handlers::inventory::on_use_item(
+        &mut ctx,
+        request(
+            CmdId::UseItemCmd,
+            UseItemRequest {
+                entry: vec![M2qEntry {
+                    material_id: Some(401001),
+                    quantity: Some(1),
+                    ..Default::default()
+                }],
+                target_id: None,
+            },
+        ),
+    )
+    .await
+    .unwrap();
+    let packets = drain(&mut receiver);
+    let Some(CommandPacket::Reply {
+        cmd_id: CmdId::UseItemCmd,
+        result_code: 0,
+        ..
+    }) = packets.last()
+    else {
+        panic!("item use must finish successfully")
+    };
+    let (gain_index, gain) = packets
+        .iter()
+        .enumerate()
+        .find_map(|(i, p)| match p {
+            CommandPacket::Push {
+                cmd_id: CmdId::ItemSubTypeUsePushCmd,
+                body,
+                ..
+            } => Some((i, ItemSubTypeUsePush::decode(&**body).unwrap())),
+            _ => None,
+        })
+        .expect("native ItemRpc waits for this exact subtype push");
+    assert_eq!(gain.item_id, Some(401001));
+    assert_eq!(gain.num, Some(1));
+    let hero: i32 = gain.msg.as_ref().unwrap().parse().unwrap();
+    assert_eq!(gain.target_id, Some(hero as u64));
+    assert!(packets[..gain_index].iter().any(|p| matches!(
+        p,
+        CommandPacket::Push {
+            cmd_id: CmdId::HeroHeroUpdatePushCmd,
+            ..
+        }
+    )));
+    assert!(packets[..gain_index].iter().any(|p| matches!(
+        p,
+        CommandPacket::Push {
+            cmd_id: CmdId::ItemChangePushCmd,
+            ..
+        }
+    )));
+    assert_eq!(
+        packets
+            .iter()
+            .filter(|p| matches!(
+                p,
+                CommandPacket::Push {
+                    cmd_id: CmdId::ItemSubTypeUsePushCmd,
+                    ..
+                }
+            ))
+            .count(),
+        1
+    );
+    if let Some(dir) = std::env::var_os("ENIGMA_SUMMON_NATIVE_AUDIT") {
+        std::fs::write(
+            std::path::PathBuf::from(dir).join("invitation-push.json"),
+            serde_json::to_vec_pretty(&gain).unwrap(),
+        )
+        .unwrap();
+    }
+}
+
+#[tokio::test]
+async fn new_six_star_invitation_from_candy_room_can_be_redeemed_after_the_big_prize() {
+    let (mut ctx, mut receiver) = connection().await;
+    on_act245_get_info(
+        &mut ctx,
+        request(
+            CmdId::Act245GetInfoCmd,
+            Act245GetInfoRequest {
+                activity_id: Some(14021),
+            },
+        ),
+    )
+    .await
+    .unwrap();
+    drain(&mut receiver);
+    sqlx::query("UPDATE currencies SET quantity=16 WHERE user_id=1 AND currency_id=4002")
+        .execute(ctx.state.db)
+        .await
+        .unwrap();
+    on_act245_summon(
+        &mut ctx,
+        request(
+            CmdId::Act245SummonCmd,
+            Act245SummonRequest {
+                activity_id: Some(14021),
+                count: Some(16),
+            },
+        ),
+    )
+    .await
+    .unwrap();
+    let packets = drain(&mut receiver);
+    let Some(CommandPacket::Reply {
+        cmd_id: CmdId::Act245SummonCmd,
+        body,
+        ..
+    }) = packets.last()
+    else {
+        panic!("lottery reply")
+    };
+    assert!(
+        Act245SummonReply::decode(&**body)
+            .unwrap()
+            .reward_ids
+            .contains(&101)
+    );
+    assert_eq!(
+        database::db::game::items::get_item(ctx.state.db, 1, 401001)
+            .await
+            .unwrap()
+            .unwrap()
+            .quantity,
+        1
+    );
+    crate::handlers::inventory::on_use_item(
+        &mut ctx,
+        request(
+            CmdId::UseItemCmd,
+            UseItemRequest {
+                entry: vec![M2qEntry {
+                    material_id: Some(401001),
+                    quantity: Some(1),
+                    ..Default::default()
+                }],
+                target_id: None,
+            },
+        ),
+    )
+    .await
+    .unwrap();
+    let packets = drain(&mut receiver);
+    assert!(packets.iter().any(|p| matches!(
+        p,
+        CommandPacket::Push {
+            cmd_id: CmdId::ItemSubTypeUsePushCmd,
+            ..
+        }
+    )));
+    assert!(matches!(
+        packets.last(),
+        Some(CommandPacket::Reply {
+            cmd_id: CmdId::UseItemCmd,
+            result_code: 0,
+            ..
+        })
+    ));
+    assert_eq!(
+        database::db::game::items::get_item(ctx.state.db, 1, 401001)
+            .await
+            .unwrap()
+            .unwrap()
+            .quantity,
+        0
+    );
+}

@@ -505,7 +505,7 @@ impl TargetResolver {
         managers: Option<&BattleManagers>,
         context: TargetContext,
     ) -> Vec<i64> {
-        let targets = Self::resolve_with_managers_and_context(
+        let mut targets = Self::resolve_with_managers_and_context(
             request,
             skill_id,
             source_uid,
@@ -514,6 +514,20 @@ impl TargetResolver {
             managers,
             context,
         );
+        // Scylla aims at the front slot (222). After a KO the remaining
+        // formation keeps its original positions. Use the frontmost living
+        // fighter for the attack, keeping slot-specific effect queries exact.
+        if request.code == 222
+            && context.active_skill_is_attack
+            && targets.is_empty()
+            && let Some(front) = pool
+                .enemies(source_uid, true)
+                .iter()
+                .filter(|enemy| enemy.current_hp > 0)
+                .min_by_key(|enemy| enemy.position)
+        {
+            targets.push(front.uid);
+        }
         let targets = prioritize_provoked_target(targets, source_uid, pool, context);
         let targets = redirect_taunted_single_target(targets, source_uid, pool, context);
         redirect_mock_taunted_single_target(targets, source_uid, pool, context)

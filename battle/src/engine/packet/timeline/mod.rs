@@ -1370,7 +1370,11 @@ fn project_change(
             else {
                 panic!("configured Skill 3 commits use SpCardAdd operations")
             };
-            vec![CardPacket::configured_skill3_card(card, *team_type)]
+            let mut effects = vec![CardPacket::configured_skill3_card(card, *team_type)];
+            if !changes.composed_owners.is_empty() {
+                effects.push(CardPacket::cards_compose(Vec::new()));
+            }
+            effects
         }
         BattleChange::Card(changes) if changes.kind == CardChangeKind::Enchanted => changes
             .operation

@@ -1,5 +1,6 @@
 use crate::engine::{
     manager::BattleManagers,
+    mechanic::card::CardMechanic,
     skill::{
         condition::{
             ConditionCompare, EntityCountScope, ParsedCondition, ParsedConditionKind,
@@ -847,17 +848,17 @@ fn condition_kind_matches(
                     >= *threshold
             }),
         ParsedConditionKind::BurnOverflow => context.buff_overflow_amount > 0,
-        ParsedConditionKind::PerBuffTypeLayer { type_ids, min, .. } => {
-            managers.is_some_and(|managers| {
-                condition_targets.iter().any(|uid| {
-                    type_ids
-                        .iter()
-                        .map(|type_id| managers.buff.buff_type_amount(*uid, *type_id))
-                        .sum::<i32>()
-                        >= *min
-                })
+        ParsedConditionKind::PerBuffTypeLayer {
+            type_ids, divisor, ..
+        } => managers.is_some_and(|managers| {
+            condition_targets.iter().any(|uid| {
+                type_ids
+                    .iter()
+                    .map(|type_id| managers.buff.buff_type_amount(*uid, *type_id))
+                    .sum::<i32>()
+                    >= *divisor
             })
-        }
+        }),
         ParsedConditionKind::BuffStatusCount {
             status_ids,
             compare,
@@ -1546,7 +1547,7 @@ fn condition_kind_matches(
                     })
                     .is_some_and(|source| {
                         managers.is_some_and(|managers| {
-                            crate::engine::mechanic::card::CardMechanic.is_ultimate_skill(
+                            CardMechanic.counts_as_ultimate_for_triggers(
                                 managers,
                                 context.active_skill_id,
                                 source,
@@ -1559,7 +1560,7 @@ fn condition_kind_matches(
                 && ally.uid == context.active_skill_source_uid
                 && ally.ex_skill != 0
                 && managers.is_some_and(|managers| {
-                    crate::engine::mechanic::card::CardMechanic.is_ultimate_skill(
+                    CardMechanic.counts_as_ultimate_for_triggers(
                         managers,
                         context.active_skill_id,
                         ally,

@@ -482,7 +482,9 @@ pub async fn on_reconnect_fight(
         .battle
         .discard_retired_rouge(db, player_id)
         .await?;
-    if !ctx.player()?.battle.has_active() {
+    if ctx.player()?.battle.has_active() {
+        ctx.player()?.battle.refresh_advisor();
+    } else {
         match dungeon::restore_active_fight(ctx.state.db, player_id).await? {
             dungeon::ActiveFightRestore::Missing => {}
             dungeon::ActiveFightRestore::Active(active) => {

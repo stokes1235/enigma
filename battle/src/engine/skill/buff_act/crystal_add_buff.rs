@@ -41,8 +41,10 @@ pub fn rule_ops(
     if *buff_id <= 0 {
         return Some(Vec::new());
     }
+    // Chant attacks are emitted as NestedExtra even when the damage row
+    // carries no isExtra tag. Explicit counter or reinforced tags still win.
     let is_extra_action = skill_kind_from_is_extra(action.extra_skill_kind)
-        .is_some_and(|kind| kind.is_extra_action());
+        .map_or(action.mode == SkillExecutionMode::NestedExtra, |kind| kind.is_extra_action());
     let blue = if is_extra_action { *blue_layer } else { 0 };
     let purple = if !is_extra_action
         && matches!(
@@ -276,6 +278,15 @@ mod tests {
         assert_eq!(granted_layer(event(1, 1)), Some(1));
         assert_eq!(granted_layer(event(2, 0)), Some(3));
         assert_eq!(granted_layer(event(3, 1)), Some(3));
+        let chant = |extra_skill_kind| BattleEvent::SkillAction(SkillActionEvent {
+            skill_id: 31580184,
+            mode: SkillExecutionMode::NestedExtra,
+            rank: 1,
+            extra_skill_kind,
+            ..action()
+        });
+        assert_eq!(granted_layer(chant(0)), Some(1));
+        assert_eq!(granted_layer(chant(3)), None);
     }
 
     #[test]

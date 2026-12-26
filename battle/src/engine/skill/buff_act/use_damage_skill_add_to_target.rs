@@ -49,11 +49,18 @@ pub fn rule_ops(
         .buff
         .snapshot(subscriber.owner_uid, subscriber.buff_uid)?;
     let activation_count = stored.count.unwrap_or_default();
-    if activation_count <= 0 {
+    // Lorentz's team buff lasts for a number of turns and has no charges
+    // or layers. A zero count on a charge-based carrier still means spent.
+    let timed = managers.catalog().game_data().skill_buff.get(subscriber.buff_id)
+        .is_some_and(|row| row.effect_count == 0 && row.during_time > 0);
+    if !timed && activation_count <= 0 {
         return Some(Vec::new());
     }
     let origin = super::command_origin(subscriber)?;
     if target_uids.is_none() {
+        if timed {
+            return Some(Vec::new());
+        }
         return Some(vec![super::BuffActRuleOp::subscriber_from_applier(
             RuleOp::Command(BattleCommand::Buff(BuffCommand::ConsumeCount(
                 BuffConsume {
@@ -66,7 +73,7 @@ pub fn rule_ops(
             ))),
         )]);
     }
-    let stacks = stored.layer.unwrap_or_default().max(0);
+    let stacks = stored.layer.unwrap_or_default().max(i32::from(timed));
     if stacks == 0 || *buff_id <= 0 {
         return Some(Vec::new());
     }

@@ -163,8 +163,10 @@ mod cold_saturday_noire;
 mod cheng_heguang;
 
 mod lorentz;
+mod drake;
 
 mod moldir;
+mod quartet;
 
 mod tower_250;
 

@@ -11,6 +11,8 @@ pub struct ImpromptuResolution {
 pub struct ImpromptuResult {
     pub drain: DrainResult,
     pub card_energy_finalized: bool,
+    /// Inspiration, attacks actually performed, per-attack base coefficient (per mille).
+    pub impromptu: Option<(i32, i32, i32)>,
 }
 
 pub fn run_player_actions_resolved(
@@ -127,6 +129,7 @@ pub fn run_impromptu(
         )?,
     );
     let mut critical_action_count = 0;
+    let mut summary = None;
     if let Some(plan) = impromptu::build_plan(managers, team, emitter_uid) {
         for attack_index in 1..=plan.attack_count {
             if pool
@@ -213,6 +216,13 @@ pub fn run_impromptu(
                 prelude,
                 invocation,
             )?;
+            summary = Some((
+                plan.inspiration,
+                attack_index,
+                catalog
+                    .damage_rate(plan.skill_id)
+                    .saturating_add(plan.damage_rate),
+            ));
             critical_action_count += i32::from(attack.outcomes.iter().any(|outcome| {
                 matches!(
                     outcome,
@@ -248,6 +258,7 @@ pub fn run_impromptu(
         );
     }
     Ok(ImpromptuResult {
+        impromptu: summary,
         drain: result,
         card_energy_finalized,
     })

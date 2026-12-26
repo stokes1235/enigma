@@ -136,11 +136,17 @@ fn consume_command(managers: &BattleManagers, feature: &ActiveBuffFeature) -> Op
     managers
         .buff
         .snapshot(feature.owner_uid, feature.buff_uid)?;
+    // Ceremonious stacks amplify a single ultimate attack together.
+    // Bullets and the other counted modifiers spend one charge per attack.
+    let amount = match feature.values.as_slice() {
+        [1001, _, _, 1, 1] => feature.amount.max(1),
+        _ => 1,
+    };
     Some(BuffCommand::Consume(BuffConsume {
         origin: super::feature_command_origin(feature)?,
         target_uid: feature.owner_uid,
         selector: BuffSelector::Uid(feature.buff_uid),
-        amount: 1,
+        amount,
         depleted: DepletedBuff::Remove,
     }))
 }

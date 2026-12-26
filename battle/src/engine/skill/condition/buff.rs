@@ -188,7 +188,7 @@ pub fn self_buff_type_target_buff_types(
 
 pub fn per_type_layer(_: i32, _: &str, raw_args: &[String]) -> Option<ParsedConditionKind> {
     Some(ParsedConditionKind::PerBuffTypeLayer {
-        min: raw_args.first()?.parse().ok()?,
+        divisor: raw_args.first()?.parse().ok()?,
         max: raw_args.get(1)?.parse().ok()?,
         type_ids: parse_buff_ids(raw_args.get(2..3)?)?,
     })
@@ -723,7 +723,11 @@ pub fn per_type_layer_count(
     conditions
         .iter()
         .filter_map(|condition| match &condition.kind {
-            ParsedConditionKind::PerBuffTypeLayer { type_ids, min, max } => {
+            ParsedConditionKind::PerBuffTypeLayer {
+                type_ids,
+                divisor,
+                max,
+            } => {
                 let count = targets
                     .iter()
                     .map(|uid| {
@@ -733,12 +737,9 @@ pub fn per_type_layer_count(
                             .sum::<i32>()
                     })
                     .sum::<i32>();
-                let min = (*min).max(0);
-                Some(if count < min {
-                    0
-                } else {
-                    count.min((*max).max(min))
-                })
+                // Only complete groups count, e.g. 25 Readiness grants six
+                // extra stacks at four per group.
+                Some((count / (*divisor).max(1)).clamp(0, (*max).max(0)))
             }
             _ => None,
         })
@@ -891,7 +892,7 @@ mod tests {
             type_name: String::new(),
             kind: ParsedConditionKind::PerBuffTypeLayer {
                 type_ids: vec![31340002],
-                min: 1,
+                divisor: 1,
                 max: 20,
             },
             raw_args: Vec::new(),
@@ -904,7 +905,7 @@ mod tests {
         let below_minimum = ParsedCondition {
             kind: ParsedConditionKind::PerBuffTypeLayer {
                 type_ids: vec![31340002],
-                min: 8,
+                divisor: 8,
                 max: 20,
             },
             ..condition

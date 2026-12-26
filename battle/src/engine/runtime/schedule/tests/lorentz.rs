@@ -59,6 +59,14 @@ fn standalone_glow_team(
     hero: i32,
     portrait: i32,
 ) -> (BattleManagers, TargetPool, SkillEffectCatalog) {
+    standalone_glow_team_against(hero, portrait, vec![combatant(-1, 1001, 2, 1)])
+}
+
+fn standalone_glow_team_against(
+    hero: i32,
+    portrait: i32,
+    enemies: Vec<FightEntityInfo>,
+) -> (BattleManagers, TargetPool, SkillEffectCatalog) {
     let game = crate::test_support::game_data();
     let stone = hero * 100 + 1;
     let fight = Fight {
@@ -77,7 +85,7 @@ fn standalone_glow_team(
             ..Default::default()
         }),
         defender: Some(FightTeam {
-            entitys: vec![combatant(-1, 1001, 2, 1)],
+            entitys: enemies,
             ..Default::default()
         }),
         ..Default::default()
@@ -216,6 +224,411 @@ fn standalone_glow_isolde_stores_and_refunds_the_selected_portrait_rate() {
         assert_eq!(stored(&managers), Some(0));
         assert!(managers.gauge.raw_value(key).unwrap() >= remaining + refund);
     }
+}
+
+#[test]
+fn isolde_ultimate_additional_burn_follows_the_selected_main_enemy() {
+    let (mut managers, pool, mut catalog) = standalone_glow_team_against(
+        3081,
+        5,
+        vec![
+            combatant(-1, 1001, 2, 1),
+            combatant(-2, 1001, 2, 2),
+            combatant(-3, 1001, 2, 3),
+        ],
+    );
+    catalog.extend_roots(crate::test_support::game_data(), [30810413], []);
+    let before: Vec<_> = [-1, -2, -3]
+        .into_iter()
+        .map(|uid| managers.buff.buff_id_or_type_amount(uid, 4150001))
+        .collect();
+    let mut invocation = SkillInvocation::from(SkillRequest {
+        source_uid: 10,
+        skill_id: 30810413,
+    });
+    invocation.mode = SkillExecutionMode::Active;
+    invocation.target = SkillTarget::Explicit(-2);
+    let result = drain::run_action(
+        &mut managers,
+        &pool,
+        &catalog,
+        &mut RoundDeterminism::with_seed(42),
+        TargetContext::default(),
+        [],
+        invocation,
+    )
+    .unwrap();
+    let steps = crate::engine::packet::timeline::project_for_version(&result.frames, 7).unwrap();
+    let ultimate = steps
+        .iter()
+        .find(|step| step.act_id == Some(30810413))
+        .unwrap();
+    assert_eq!(ultimate.to_id, Some(-2));
+    for (index, uid) in [-1, -2, -3].into_iter().enumerate() {
+        let max_burn = ultimate
+            .act_effect
+            .iter()
+            .filter(|effect| effect.target_id == Some(uid))
+            .filter_map(|effect| effect.buff.as_ref())
+            .filter(|buff| buff.buff_id == Some(4150001))
+            .filter_map(|buff| buff.layer)
+            .max()
+            .unwrap_or(before[index]);
+        assert_eq!(
+            max_burn,
+            before[index] + if uid == -2 { 10 } else { 5 },
+            "selected main target is -2; actual recipient {uid}"
+        );
+    }
+}
+
+#[test]
+fn isolde_ultimate_burn_overflow_grants_only_the_main_targets_temporary_bonus() {
+    for main_overflows in [true, false] {
+        let (mut managers, pool, mut catalog) = standalone_glow_team_against(
+            3081,
+            5,
+            vec![
+                combatant(-1, 1001, 2, 1),
+                combatant(-2, 1001, 2, 2),
+                combatant(-3, 1001, 2, 3),
+            ],
+        );
+        catalog.extend_roots(crate::test_support::game_data(), [30810413], []);
+        let mut rng = RoundDeterminism::with_seed(42);
+        for uid in [-1, -2, -3] {
+            if (uid == -2) != main_overflows {
+                continue;
+            }
+            drain::run(
+                &mut managers,
+                &pool,
+                &catalog,
+                &mut rng,
+                TargetContext::default(),
+                [RuleOp::Command(BattleCommand::Buff(BuffCommand::Grant(
+                    BuffGrant {
+                        origin: CommandOrigin {
+                            domain: RuleDomain::Behavior,
+                            key: DefinitionKey::new(1, "AddBuff"),
+                        },
+                        source_uid: 10,
+                        target_uid: uid,
+                        buff_id: 4150001,
+                        amount: Some(60),
+                        occurrences: 1,
+                        child_uid_reservations: 0,
+                    },
+                )))],
+            )
+            .unwrap();
+            assert_eq!(managers.buff.buff_id_or_type_amount(uid, 4150001), 30);
+        }
+        let mut invocation = SkillInvocation::from(SkillRequest {
+            source_uid: 10,
+            skill_id: 30810413,
+        });
+        invocation.mode = SkillExecutionMode::Active;
+        invocation.target = SkillTarget::Explicit(-2);
+        let result = drain::run_action(
+            &mut managers,
+            &pool,
+            &catalog,
+            &mut rng,
+            TargetContext::default(),
+            [],
+            invocation,
+        )
+        .unwrap();
+        let steps =
+            crate::engine::packet::timeline::project_for_version(&result.frames, 7).unwrap();
+        let ultimate = steps
+            .iter()
+            .find(|step| step.act_id == Some(30810413))
+            .unwrap();
+        let got_bonus = ultimate.act_effect.iter().any(|effect| {
+            effect.target_id == Some(10)
+                && effect
+                    .buff
+                    .as_ref()
+                    .is_some_and(|buff| buff.buff_id == Some(30810406))
+        });
+        assert_eq!(
+            got_bonus, main_overflows,
+            "main target overflows: {main_overflows}"
+        );
+        assert_eq!(
+            managers.buff.buff_id_or_type_amount(10, 30810109),
+            0,
+            "ultimate bonus must not survive its Intermezzo"
+        );
+    }
+}
+
+#[test]
+fn isolde_ultimate_overflow_increases_intermezzo_damage_per_excess_layer() {
+    use crate::engine::manager::gauge::{GaugeCommand, GaugeOperation};
+    let mut damage = Vec::new();
+    for initial_burn in [20, 29, 30] {
+        let mut arena = super::arena::Arena::new(3081, 5, 4);
+        let amount = initial_burn - arena.managers.buff.buff_id_or_type_amount(-2, 4150001);
+        drain::run(
+            &mut arena.managers,
+            &arena.pool,
+            &arena.catalog,
+            &mut arena.random,
+            TargetContext::default(),
+            [RuleOp::Command(BattleCommand::Buff(BuffCommand::Grant(
+                BuffGrant {
+                    origin: CommandOrigin {
+                        domain: RuleDomain::Behavior,
+                        key: DefinitionKey::new(1, "AddBuff"),
+                    },
+                    source_uid: 10,
+                    target_uid: -2,
+                    buff_id: 4150001,
+                    amount: Some(amount),
+                    occurrences: 1,
+                    child_uid_reservations: 0,
+                },
+            )))],
+        )
+        .unwrap();
+        arena
+            .managers
+            .execute_gauge(GaugeCommand::new(
+                CommandOrigin {
+                    domain: RuleDomain::Behavior,
+                    key: DefinitionKey::new(60254, "AddHeatScaleFromBuff"),
+                },
+                lingering_glow::key(1),
+                GaugeOperation::ChangeValue { delta: 750 },
+            ))
+            .unwrap();
+        let hp = arena.managers.hp.current(-2);
+        arena.cast(10, arena.hero.ex_skill.unwrap(), -2);
+        assert_eq!(arena.managers.buff.buff_id_or_type_amount(-2, 4150001), 30);
+        damage.push(hp - arena.managers.hp.current(-2));
+    }
+    assert!(
+        damage[0] > 0 && damage[0] < damage[1] && damage[1] < damage[2],
+        "0/9/10 overflow layers, otherwise identical final Burn and Glow: {damage:?}"
+    );
+}
+
+#[test]
+fn isolde_euphoria_debuffs_check_each_enemys_burn_without_consuming_it() {
+    use crate::engine::manager::buff::{BuffRemove, BuffRemoveSelector};
+    let mut arena = super::arena::Arena::new(3081, 5, 4);
+    arena
+        .managers
+        .execute_buff(BuffCommand::Remove(BuffRemove {
+            origin: CommandOrigin {
+                domain: RuleDomain::Behavior,
+                key: DefinitionKey::new(60010, "RemoveBuff"),
+            },
+            target_uid: -1,
+            selector: BuffRemoveSelector::IdOrType(4150001),
+        }))
+        .unwrap();
+    let before = arena.managers.buff.buff_id_or_type_amount(-2, 4150001);
+    assert!(before > 0);
+    arena.cast(10, arena.hero.skill_group2[0], -2);
+    for (uid, reality, mental) in [(-1, 302201, 731702), (-2, 302204, 731704)] {
+        for buff in [30810105, reality, mental] {
+            assert!(
+                arena.managers.buff.has_active_buff_id(uid, buff),
+                "enemy {uid}, buff {buff}"
+            );
+        }
+    }
+    assert_eq!(arena.managers.buff.buff_id_or_type_amount(-1, 4150001), 0);
+    assert_eq!(
+        arena.managers.buff.buff_id_or_type_amount(-2, 4150001),
+        before
+    );
+}
+
+#[test]
+fn isolde_insights_and_euphoria_advance_at_eight_and_twenty_heat() {
+    use crate::engine::{
+        entity::attr::AttrId,
+        manager::gauge::{GaugeCommand, GaugeOperation},
+    };
+    let mut arena = super::arena::Arena::new(3081, 5, 4);
+    assert_eq!(
+        arena
+            .managers
+            .persistent_attribute_delta(10, AttrId::Attack),
+        50
+    );
+    for uid in [10, 11] {
+        assert_eq!(arena.managers.buff.buff_id_or_type_amount(uid, 4150002), 4);
+    }
+    for uid in [-1, -2] {
+        assert_eq!(arena.managers.buff.buff_id_or_type_amount(uid, 4150001), 3);
+    }
+    for (round, heat, stage) in [
+        (2, 7, 30810416),
+        (3, 8, 30810426),
+        (4, 19, 30810426),
+        (5, 20, 30810436),
+    ] {
+        let amount = heat - arena.managers.buff.buff_id_or_type_amount(10, 30810108);
+        if amount > 0 {
+            drain::run(
+                &mut arena.managers,
+                &arena.pool,
+                &arena.catalog,
+                &mut arena.random,
+                TargetContext::default(),
+                [RuleOp::Command(BattleCommand::Buff(BuffCommand::Grant(
+                    BuffGrant {
+                        origin: CommandOrigin {
+                            domain: RuleDomain::Behavior,
+                            key: DefinitionKey::new(1, "AddBuff"),
+                        },
+                        source_uid: 10,
+                        target_uid: 10,
+                        buff_id: 30810108,
+                        amount: Some(amount),
+                        occurrences: 1,
+                        child_uid_reservations: 0,
+                    },
+                )))],
+            )
+            .unwrap();
+        }
+        arena
+            .managers
+            .execute_gauge(GaugeCommand::new(
+                CommandOrigin {
+                    domain: RuleDomain::Behavior,
+                    key: DefinitionKey::new(60254, "AddHeatScaleFromBuff"),
+                },
+                lingering_glow::key(1),
+                GaugeOperation::ChangeValue { delta: 100 },
+            ))
+            .unwrap();
+        run_round_start_split(
+            &mut arena.managers,
+            &arena.pool,
+            &arena.catalog,
+            &mut arena.random,
+            TargetContext {
+                current_round: round,
+                ..Default::default()
+            },
+            0,
+        )
+        .unwrap();
+        assert!(
+            arena.managers.buff.has_active_buff_id(10, stage),
+            "heat {heat}, stage {stage}"
+        );
+        if heat >= 8 {
+            assert!(arena.managers.buff.has_active_buff_id(10, 30810404));
+        }
+        if heat == 20 {
+            assert!(arena.managers.buff.has_active_buff_id(10, 30810405));
+            for uid in [10, 11] {
+                assert!(arena.managers.buff.has_active_buff_id(uid, 30810400));
+                assert!(arena.managers.buff.has_active_buff_id(uid, 30810401));
+                let glow_buff = arena
+                    .managers
+                    .buff
+                    .active_for(uid)
+                    .find(|buff| buff.buff_id == Some(30810401))
+                    .unwrap();
+                assert!(
+                    glow_buff
+                        .act_info
+                        .iter()
+                        .any(|info| info.act_id == Some(1053)
+                            && info.param.first().is_some_and(|value| *value > 0))
+                );
+            }
+        }
+    }
+    assert!(arena.managers.buff.has_active_buff_id(10, 30810403));
+}
+
+#[test]
+fn isolde_all_portraits_and_euphoria_ranks_select_and_execute_their_actual_skills() {
+    for portrait in 0..=5 {
+        for destiny in 0..=4 {
+            let mut arena = super::arena::Arena::new(3081, portrait, destiny);
+            let skills = arena
+                .hero
+                .skill_group1
+                .iter()
+                .chain(&arena.hero.skill_group2)
+                .copied()
+                .chain(arena.hero.ex_skill)
+                .chain(arena.hero.passive_skill.iter().copied())
+                .collect::<Vec<_>>();
+            for skill in skills {
+                assert!(
+                    arena.catalog.get(skill).is_some(),
+                    "portrait {portrait}, euphoria {destiny}, skill {skill}"
+                );
+            }
+            for skill in arena.catalog.audit_reachable_ids().0 {
+                assert!(arena.catalog.issues(skill).is_empty(),
+                    "portrait {portrait}, euphoria {destiny}, reachable skill {skill}: {:?}", arena.catalog.issues(skill));
+            }
+            for skill in arena
+                .hero
+                .skill_group1
+                .clone()
+                .into_iter()
+                .chain(arena.hero.skill_group2.clone())
+                .chain(arena.hero.ex_skill)
+            {
+                arena.cast(10, skill, -2);
+            }
+            assert!(arena.managers.hp.current(-1) < 1_000_000);
+            assert!(arena.managers.hp.current(-2) < 1_000_000);
+        }
+    }
+}
+
+#[test]
+fn isolde_finale_refunds_all_three_glow_counters_once() {
+    use crate::engine::manager::gauge::{GaugeCommand, GaugeOperation};
+    let mut arena = super::arena::Arena::new(3081, 5, 4);
+    drain::run(&mut arena.managers, &arena.pool, &arena.catalog, &mut arena.random, TargetContext::default(),
+        [RuleOp::Command(BattleCommand::Buff(BuffCommand::Grant(BuffGrant {
+            origin: CommandOrigin { domain: RuleDomain::Behavior, key: DefinitionKey::new(1, "AddBuff") },
+            source_uid: 10, target_uid: 10, buff_id: 30810108, amount: Some(20), occurrences: 1, child_uid_reservations: 0,
+        })))],
+    ).unwrap();
+    run_round_start_split(&mut arena.managers, &arena.pool, &arena.catalog, &mut arena.random,
+        TargetContext { current_round: 2, ..Default::default() }, 0).unwrap();
+    assert!(arena.managers.buff.has_active_buff_id(10, 30810436));
+    let stored = |managers: &BattleManagers| managers.buff.active_for(10)
+        .filter(|buff| matches!(buff.buff_id, Some(30810403 | 30810404 | 30810405)))
+        .flat_map(|buff| &buff.act_info).filter(|info| info.act_id == Some(1062))
+        .filter_map(|info| info.param.first().copied()).sum::<i32>();
+    let key = lingering_glow::key(1);
+    arena.managers.execute_gauge(GaugeCommand::new(
+        CommandOrigin { domain: RuleDomain::Behavior, key: DefinitionKey::new(60254, "AddHeatScaleFromBuff") },
+        key, GaugeOperation::ChangeValue { delta: 500 },
+    )).unwrap();
+    let initial = arena.managers.gauge.raw_value(key).unwrap();
+    let previous = stored(&arena.managers);
+    run_round_start_split(&mut arena.managers, &arena.pool, &arena.catalog, &mut arena.random,
+        TargetContext { current_round: 3, ..Default::default() }, 0).unwrap();
+    let remaining = arena.managers.gauge.raw_value(key).unwrap();
+    let depleted = initial - remaining;
+    assert!(depleted > 0);
+    let refund = previous + depleted * 100 / 1000 + 2 * (depleted * 50 / 1000);
+    assert_eq!(stored(&arena.managers), refund, "portrait five Finale stores 10% + 5% + 5% of the depleted Glow");
+    arena.cast(10, 30810403, -2);
+    assert_eq!(stored(&arena.managers), 0);
+    assert!(arena.managers.gauge.raw_value(key).unwrap() >= remaining + refund);
+    arena.cast(10, 30810403, -2);
+    assert_eq!(stored(&arena.managers), 0, "a second Intermezzo cannot refund the same counters twice");
 }
 
 #[test]
@@ -733,6 +1146,377 @@ fn beryl_doom_focus_follows_the_most_halo_instead_of_the_first_enemy() {
                 [-1,-2,-3].map(damage));
             assert_eq!(others[0], others[1], "only the most-Halo enemy receives the extra coefficient");
         }
+    }
+}
+
+#[test]
+fn lorentz_timed_attack_buff_grants_burn_each_time_without_spending_charges() {
+    let game = crate::test_support::game_data();
+    let mut ally = combatant(10, 3134, 1, 1);
+    ally.skill_group1 = vec![313451514, 31340121];
+    ally.buffs.push(BuffInfo {
+        uid: Some(101),
+        buff_id: Some(31390123),
+        from_uid: Some(11),
+        duration: Some(3),
+        count: Some(0),
+        layer: Some(0),
+        ..Default::default()
+    });
+    let fight = Fight {
+        version: Some(7),
+        attacker: Some(FightTeam {
+            entitys: vec![ally, combatant(11, 3139, 1, 2)],
+            ..Default::default()
+        }),
+        defender: Some(FightTeam {
+            entitys: vec![combatant(-1, 1001, 2, 1), combatant(-2, 1001, 2, 2)],
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let pool = TargetPool::from_fight(&fight);
+    let catalog = SkillEffectCatalog::from_fight(game, &fight);
+    let mut managers = BattleManagers::seeded(&fight);
+    let mut rng = RoundDeterminism::with_seed(42);
+    for (skill_id, stacks) in [(31340121, 0), (313451514, 1), (313451514, 2)] {
+        let mut skill = SkillInvocation::from(SkillRequest {
+            source_uid: 10,
+            skill_id,
+        });
+        skill.mode = SkillExecutionMode::Active;
+        skill.target = SkillTarget::Explicit(-1);
+        drain::run_action(
+            &mut managers,
+            &pool,
+            &catalog,
+            &mut rng,
+            TargetContext::default(),
+            [],
+            skill,
+        )
+        .unwrap();
+        for target in [-1, -2] {
+            assert_eq!(
+                managers.buff.buff_id_or_type_amount(target, 4150001),
+                stacks
+            );
+        }
+        assert!(managers.buff.has_buff_id(10, 31390123));
+    }
+}
+
+#[test]
+fn beryl_crystal_returns_one_moxie_only_during_its_turn() {
+    let game = crate::test_support::game_data();
+    for marker in [313401612, 313401642, 313401692] {
+        let mut beryl = combatant(10, 3134, 1, 1);
+        beryl.ex_point = Some(0);
+        beryl.ex_point_type = Some(0);
+        beryl.ex_skill = Some(313451314);
+        beryl.buffs.push(BuffInfo {
+            uid: Some(100),
+            buff_id: Some(marker),
+            from_uid: Some(10),
+            layer: Some(3),
+            duration: Some(1),
+            ..Default::default()
+        });
+        let fight = Fight {
+            version: Some(7),
+            attacker: Some(FightTeam {
+                entitys: vec![beryl],
+                ..Default::default()
+            }),
+            defender: Some(FightTeam {
+                entitys: vec![combatant(-1, 1001, 2, 1)],
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let pool = TargetPool::from_fight(&fight);
+        let catalog = SkillEffectCatalog::from_fight(game, &fight);
+        let mut managers = BattleManagers::seeded(&fight);
+        let mut rng = RoundDeterminism::with_seed(42);
+        for round in [1, 2] {
+            if round == 2 {
+                run_round_start_split(
+                    &mut managers,
+                    &pool,
+                    &catalog,
+                    &mut rng,
+                    TargetContext {
+                        current_round: round,
+                        ..Default::default()
+                    },
+                    0,
+                )
+                .unwrap();
+                assert!(!managers.buff.has_buff_id(10, marker));
+            }
+            run_entity_settlement(
+                &mut managers,
+                &pool,
+                &catalog,
+                &mut rng,
+                TargetContext {
+                    current_round: round,
+                    ..Default::default()
+                },
+                &[10],
+                SettlementSide::Attacker,
+            )
+            .unwrap();
+            assert_eq!(
+                managers.ex_point.get(10),
+                1,
+                "marker {marker}, round {round}"
+            );
+        }
+    }
+}
+
+#[test]
+fn drake_mark_adds_burn_to_incoming_attacks_and_credits_the_attackers_glow() {
+    let game = crate::test_support::game_data();
+    for (skill_id, bonus) in [(31580111, 1), (31580117, 2)] {
+        let mut drake = combatant(10, 3158, 1, 1);
+        drake.skill_group1 = vec![skill_id];
+        drake.passive_skill = vec![31580145];
+        let mut ally = combatant(11, 3110, 1, 2);
+        ally.skill_group1 = vec![31100111];
+        let mut enemy = combatant(-1, 1001, 2, 1);
+        enemy.skill_group1 = vec![31100111];
+        let fight = Fight {
+            version: Some(7),
+            attacker: Some(FightTeam {
+                entitys: vec![drake, ally],
+                ..Default::default()
+            }),
+            defender: Some(FightTeam {
+                entitys: vec![enemy],
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let pool = TargetPool::from_fight(&fight);
+        let catalog = SkillEffectCatalog::from_fight(game, &fight);
+        let mut managers = BattleManagers::seeded(&fight);
+        let mut rng = RoundDeterminism::with_seed(42);
+        let context = TargetContext {
+            current_round: 1,
+            ..Default::default()
+        };
+        run_start(
+            managers.catalog(),
+            &mut managers,
+            &pool,
+            &catalog,
+            &mut rng,
+            context,
+            CardSetup {
+                hand: vec![],
+                draw_pile: vec![],
+                deck_num: 0,
+            },
+            0,
+        )
+        .unwrap();
+        let mut cast = |source_uid, skill_id, target, mode| {
+            let mut skill = SkillInvocation::from(SkillRequest {
+                source_uid,
+                skill_id,
+            });
+            skill.mode = mode;
+            skill.target = SkillTarget::Explicit(target);
+            drain::run_action(&mut managers, &pool, &catalog, &mut rng, context, [], skill)
+                .unwrap();
+            (
+                managers.buff.buff_id_or_type_amount(-1, 4150001),
+                managers.gauge.get(lingering_glow::key(1)).unwrap().current,
+            )
+        };
+        assert_eq!(cast(10, skill_id, -1, SkillExecutionMode::Active), (8, 40));
+        assert_eq!(cast(-1, 31100111, 10, SkillExecutionMode::Active), (8, 40));
+        assert_eq!(
+            cast(11, 31100111, -1, SkillExecutionMode::Active),
+            (8 + bonus, 40 + 5 * bonus)
+        );
+        assert_eq!(
+            cast(11, 31100111, -1, SkillExecutionMode::NestedExtra),
+            (8 + 2 * bonus, 40 + 10 * bonus)
+        );
+    }
+}
+
+#[test]
+fn drake_grants_glow_once_per_round_when_a_glow_ally_breaks_toughness() {
+    let game = crate::test_support::game_data();
+    for (portrait, reward, follow_up) in
+        [(0, 100, 31580181), (1, 185, 31580181), (5, 325, 31580184)]
+    {
+        let mut drake = combatant(10, 3158, 1, 1);
+        drake.ex_skill_level = Some(portrait);
+        drake.passive_skill = Passive::ranked(game, 3158, 4, portrait, None, None)
+            .into_iter()
+            .map(|p| p.skill_id)
+            .collect();
+        drake.skill_group1 = vec![follow_up];
+        let mut beryl = combatant(11, 3134, 1, 2);
+        // Use the real follow-up without the field so Halo cannot add its own glow.
+        beryl.skill_group1 = vec![313451514];
+        let mut other = combatant(12, 3110, 1, 3);
+        other.skill_group1 = vec![31100111];
+        let mut enemy = combatant(-1, 1001, 2, 1);
+        enemy.toughness_value = Some(1);
+        enemy.toughness_point = Some(1);
+        let fight = Fight {
+            version: Some(7),
+            attacker: Some(FightTeam {
+                entitys: vec![drake, beryl, other],
+                ..Default::default()
+            }),
+            defender: Some(FightTeam {
+                entitys: vec![enemy.clone()],
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let pool = TargetPool::from_fight(&fight);
+        let catalog = SkillEffectCatalog::from_fight(game, &fight);
+        let mut managers = BattleManagers::seeded(&fight);
+        let mut rng = RoundDeterminism::with_seed(42);
+        let context = TargetContext {
+            current_round: 1,
+            ..Default::default()
+        };
+        run_start(
+            managers.catalog(),
+            &mut managers,
+            &pool,
+            &catalog,
+            &mut rng,
+            context,
+            CardSetup {
+                hand: vec![],
+                draw_pile: vec![],
+                deck_num: 0,
+            },
+            0,
+        )
+        .unwrap();
+        let key = lingering_glow::key(1);
+        let cast = |managers: &mut BattleManagers,
+                    rng: &mut RoundDeterminism,
+                    source_uid,
+                    skill_id,
+                    mode,
+                    round| {
+            let mut skill = SkillInvocation::from(SkillRequest {
+                source_uid,
+                skill_id,
+            });
+            skill.mode = mode;
+            skill.target = SkillTarget::Explicit(-1);
+            drain::run_action(
+                managers,
+                &pool,
+                &catalog,
+                rng,
+                TargetContext {
+                    current_round: round,
+                    ..context
+                },
+                [],
+                skill,
+            )
+            .unwrap();
+            assert!(managers.toughness.is_broken(-1));
+            managers.gauge.get(key).unwrap().current
+        };
+        assert_eq!(
+            cast(
+                &mut managers,
+                &mut rng,
+                12,
+                31100111,
+                SkillExecutionMode::Active,
+                1
+            ),
+            0,
+            "an ally without battle tag 114 cannot earn the reward"
+        );
+        assert_eq!(
+            cast(
+                &mut managers,
+                &mut rng,
+                11,
+                313451514,
+                SkillExecutionMode::Active,
+                1
+            ),
+            0,
+            "hitting an already broken enemy is not a new break"
+        );
+        managers.toughness.register_with_game_data(game, &enemy);
+        assert_eq!(
+            cast(
+                &mut managers,
+                &mut rng,
+                11,
+                313451514,
+                SkillExecutionMode::Active,
+                1
+            ),
+            reward,
+            "Beryl's follow-up must trigger Drake's portrait {portrait} reward"
+        );
+        for uid in [10, 11, 12] {
+            assert!(
+                managers.buff.has_buff_id(uid, 31580180),
+                "missing team lock on {uid}"
+            );
+        }
+        managers.toughness.register_with_game_data(game, &enemy);
+        assert_eq!(
+            cast(
+                &mut managers,
+                &mut rng,
+                10,
+                follow_up,
+                SkillExecutionMode::NestedExtra,
+                1
+            ),
+            reward,
+            "another attacker cannot trigger the team reward twice"
+        );
+        run_round_start_split(
+            &mut managers,
+            &pool,
+            &catalog,
+            &mut rng,
+            TargetContext {
+                current_round: 2,
+                ..context
+            },
+            0,
+        )
+        .unwrap();
+        assert!(!managers.buff.has_buff_id(10, 31580180));
+        managers.toughness.register_with_game_data(game, &enemy);
+        let before = managers.gauge.get(key).unwrap().current;
+        assert_eq!(
+            cast(
+                &mut managers,
+                &mut rng,
+                10,
+                follow_up,
+                SkillExecutionMode::NestedExtra,
+                2
+            ),
+            before + reward,
+            "Drake's extra action can earn a fresh reward next round"
+        );
     }
 }
 
